@@ -12,7 +12,10 @@ import { dressMap } from '../kit/dress.ts';
 import { art, artReady, loadArt, mapKit, materialsNamed, type ArtName } from './assets.ts';
 import { animateFrame, animFire, animHit, animReset } from './frameanim.ts';
 import { buildFrame, buildPickup, buildThrowable, buildViewWeapons, PICKUP_GLOW, TEAM_COLORS, type FrameModel, type ViewWeapon } from './models.ts';
-import { concrete, container, gasGiant, grating, hazard, softDot, steelPanels } from './textures.ts';
+import { concrete, container, grating, hazard, softDot, steelPanels } from './textures.ts';
+import { Post, type Quality } from './post.ts';
+import { HDR, Marks, Shockwaves, Sparks } from './fx.ts';
+import { buildEnvironment, buildSky, fogColor, Skyline } from './sky.ts';
 
 export interface ViewSpec {
   /** 'first': through a frame's eyes. 'chase': behind a frame. 'orbit': slow fly-around (menus). 'free': dev free camera at `pos`. */
@@ -87,6 +90,9 @@ function kickFor(weapon: number, alt: boolean): { vm: number; pitch: number; yaw
       return { vm: 0, pitch: alt ? -0.015 : 0, yaw: alt ? 0 : 0.012 };
   }
 }
+/** Image-based fill from the env map, and the hemisphere light that tops it up (they share the ambient budget). */
+const ENV_INTENSITY = 0.6;
+const HEMI_INTENSITY = 0.45;
 /** Phones/tablets: go a bit easier on the GPU. */
 const TOUCH = typeof matchMedia !== 'undefined' && !matchMedia('(pointer: fine)').matches;
 
@@ -151,6 +157,13 @@ export class Renderer {
   private spineBlink = 0;
   /** Killcam: zoom towards the killer while the link is severed (0..1). */
   private killZoom = 0;
+  private post: Post | null = null;
+  private marks: Marks;
+  private sparks: Sparks;
+  private waves: Shockwaves;
+  private skyline: Skyline | null = null;
+  private envMap: THREE.Texture;
+  private size = { w: 1280, h: 720 };
   fov = 75;
   /** Look-speed scale for the current ADS zoom (1 at the hip; main.ts hands it to the input). */
   aimScale = 1;
@@ -168,7 +181,14 @@ export class Renderer {
     this.camera.rotation.order = 'YXZ';
     this.vmCam = new THREE.PerspectiveCamera(55, 16 / 9, 0.01, 10);
 
-    this.buildSky();
+    // Reflections and soft fill from the night sky + the works' floodlights.
+    this.envMap = buildEnvironment(this.gl);
+    this.scene.environment = this.envMap;
+    this.scene.environmentIntensity = ENV_INTENSITY;
+    this.vmScene.environment = this.envMap;
+    this.vmScene.environmentIntensity = 0.9;
+    buildSky(this.scene);
+    this.fitFog();
     this.buildLights();
     this.buildLevel();
     for (const p of world.players) this.addFrame(p);
@@ -177,17 +197,20 @@ export class Renderer {
     this.buildViewmodels();
     this.vmRoot.scale.setScalar(0.55);
     this.vmScene.add(this.vmRoot);
-    this.vmScene.add(new THREE.HemisphereLight(0xc8d4ff, 0x40352a, 1.6));
+    this.vmScene.add(new THREE.HemisphereLight(0xc8d4ff, 0x40352a, 0.9));
     const vmSun = new THREE.DirectionalLight(0xffe2c0, 2.2);
     vmSun.position.set(-1, 2, 1);
     this.vmScene.add(vmSun);
     this.muzzleFlash = new THREE.Sprite(
-      new THREE.SpriteMaterial({ map: this.dot, color: 0xffd27a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }),
+      new THREE.SpriteMaterial({ map: this.dot, color: new THREE.Color(0xffd27a).multiplyScalar(HDR), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }),
     );
     this.muzzleFlash.scale.setScalar(0.25);
     this.muzzleFlash.visible = false;
     this.vmScene.add(this.muzzleFlash);
 
+    this.marks = new Marks(this.scene, this.dot, TOUCH);
+    this.sparks = new Sparks(this.scene, TOUCH ? 200 : 500);
+    this.waves = new Shockwaves(this.scene);
     for (let i = 0; i < 4; i++) {
       const light = new THREE.PointLight(0xffa040, 0, 18, 1.5);
       this.scene.add(light);
@@ -484,6 +507,7 @@ export class Renderer {
     this.projMeshes.clear();
     for (const d of this.debris) this.scene.remove(d.mesh);
     this.debris = [];
+    this.marks.clear();
     const mapChanged = world.map !== this.world.map;
     this.world = world;
     if (mapChanged) {
@@ -506,8 +530,26 @@ export class Renderer {
     return a ? (end === 0 ? a.attackers : a.defenders) : end;
   }
 
+  /** WebGL is running on a software rasteriser (SwiftShader, llvmpipe): no GPU. */
+  get software(): boolean {
+    const ctx = this.gl.getContext();
+    const ext = ctx.getExtension('WEBGL_debug_renderer_info');
+    const name = String(ext ? ctx.getParameter(ext.UNMASKED_RENDERER_WEBGL) : ctx.getParameter(ctx.RENDERER));
+    return /swiftshader|llvmpipe|software/i.test(name);
+  }
+
+  /** Graphics quality (post-processing pipeline); 'low' draws straight to the screen. */
+  setQuality(q: Quality): void {
+    if (this.post?.quality === q) return;
+    this.post?.dispose();
+    this.post = new Post(this.gl, this.scene, this.camera, this.vmScene, this.vmCam, q);
+    this.post.setSize(this.size.w, this.size.h);
+  }
+
   resize(w: number, h: number): void {
+    this.size = { w, h };
     this.gl.setSize(w, h, false);
+    this.post?.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.vmCam.aspect = w / h;
@@ -516,41 +558,17 @@ export class Renderer {
 
   // ------------------------------------------------------------- static scene
 
-  private buildSky(): void {
-    const sky = new THREE.Mesh(
-      new THREE.SphereGeometry(600, 32, 16),
-      new THREE.ShaderMaterial({
-        side: THREE.BackSide,
-        depthWrite: false,
-        fog: false,
-        uniforms: {},
-        vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-        fragmentShader:
-          'varying vec3 vP; void main(){ float h = clamp(vP.y, -0.2, 1.0); vec3 hor = vec3(0.16,0.13,0.14); vec3 zen = vec3(0.01,0.012,0.025); vec3 c = mix(hor, zen, pow(max(h,0.0), 0.45)); gl_FragColor = vec4(c,1.0); }',
-      }),
-    );
-    this.scene.add(sky);
-    const starGeo = new THREE.BufferGeometry();
-    const pts: number[] = [];
-    for (let i = 0; i < 1800; i++) {
-      const u = Math.random() * 2 - 1;
-      const th = Math.random() * Math.PI * 2;
-      const r = Math.sqrt(1 - u * u);
-      const y = Math.abs(u);
-      pts.push(Math.cos(th) * r * 550, y * 550, Math.sin(th) * r * 550);
-    }
-    starGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-    this.scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xcfd8ff, size: 1.4, sizeAttenuation: false, fog: false })));
-    const planet = new THREE.Mesh(new THREE.SphereGeometry(110, 48, 32), new THREE.MeshBasicMaterial({ map: gasGiant(), fog: false }));
-    planet.position.set(-230, 170, -380);
-    planet.rotation.z = 0.35;
-    this.scene.add(planet);
-    this.fitFog();
-  }
-
+  /** Fog depth and the refinery skyline, sized to the map. */
   private fitFog(): void {
     const mb = mapBounds(this.world.map);
-    this.scene.fog = new THREE.Fog(0x15161b, 70, Math.max(190, Math.hypot(mb.maxX - mb.minX, mb.maxZ - mb.minZ) * 1.4));
+    const diag = Math.hypot(mb.maxX - mb.minX, mb.maxZ - mb.minZ);
+    this.scene.fog = new THREE.Fog(fogColor(), 55, Math.max(190, diag * 1.4));
+    if (this.skyline) {
+      this.scene.remove(this.skyline.group);
+      this.skyline.dispose();
+    }
+    this.skyline = new Skyline(this.dot, diag / 2 + 45, TOUCH);
+    this.scene.add(this.skyline.group);
   }
 
   private addLight(...o: THREE.Object3D[]): void {
@@ -559,7 +577,7 @@ export class Renderer {
   }
 
   private buildLights(): void {
-    this.addLight(new THREE.HemisphereLight(0x8c9cc8, 0x3a3027, 1.1));
+    this.addLight(new THREE.HemisphereLight(0x8c9cc8, 0x3a3027, HEMI_INTENSITY));
     // Light from the gas giant's direction, warm.
     const sun = new THREE.DirectionalLight(0xffdcb4, 2.4);
     const mb = mapBounds(this.world.map);
@@ -596,7 +614,7 @@ export class Renderer {
     // Base lights in team colours (recoloured with the level: see buildMap).
     for (const end of [0, 1]) {
       const x = end === 0 ? mb.minX + 5 : mb.maxX - 5;
-      const l = new THREE.PointLight(TEAM_COLORS[end].light, 60, 35, 1.6);
+      const l = new THREE.PointLight(TEAM_COLORS[end].light, 32, 40, 1.6);
       l.position.set(x, 7, 0);
       l.userData.end = end;
       this.addLight(l);
@@ -842,6 +860,8 @@ export class Renderer {
     p.drag = opts.drag ?? 0;
     p.alpha = opts.alpha ?? 1;
     p.mat.color.setHex(color);
+    // Additive sparks and flashes go over the bloom threshold; smoke stays matte.
+    if (opts.additive !== false) p.mat.color.multiplyScalar(HDR);
     p.mat.blending = opts.additive === false ? THREE.NormalBlending : THREE.AdditiveBlending;
     p.mat.opacity = p.alpha;
     p.sprite.scale.setScalar(s0);
@@ -863,6 +883,19 @@ export class Renderer {
     }
   }
 
+  /** A blast's lasting marks: scorch on the floor below, a shockwave ring along it, shrapnel sparks. */
+  private blastMarks(pos: THREE.Vector3, radius: number, color: number, shrapnel: boolean): void {
+    const g = this.groundBelow(pos.x, pos.y + 0.2, pos.z);
+    if (g !== null && pos.y - g < radius * 0.7) {
+      const at = new THREE.Vector3(pos.x, g, pos.z);
+      this.marks.scorch(at, new THREE.Vector3(0, 1, 0), Math.min(4.5, radius * 0.9));
+      this.waves.emit(at.setY(g + 0.08), radius * 1.1, color);
+    }
+    // A white-hot core that pops and fades before the fireball sprites take over.
+    this.particle(pos, new THREE.Vector3(), 0xffe0b0, 0.1, radius * 0.3, radius * 0.65, { alpha: 0.9 });
+    if (shrapnel) this.sparks.emit(pos, new THREE.Vector3(0, 0.4, 0), 26, 22, 0xffc070, 1.6, 0.55, 0.025);
+  }
+
   private beam(from: THREE.Vector3, to: THREE.Vector3, color: number, width: number, life: number): void {
     let b = this.beams.find((x) => x.life <= 0);
     if (!b) {
@@ -876,7 +909,7 @@ export class Renderer {
     b.mesh.position.copy(from).add(to).multiplyScalar(0.5);
     b.mesh.lookAt(to);
     b.mesh.scale.set(width, width, len);
-    b.mat.color.setHex(color);
+    b.mat.color.setHex(color).multiplyScalar(HDR);
     b.mat.opacity = 1;
     b.mesh.visible = true;
     b.life = b.max = life;
@@ -995,8 +1028,14 @@ export class Renderer {
         }
         case 'impact': {
           const pos = new THREE.Vector3(e.pos.x, e.pos.y, e.pos.z);
-          this.burst(pos, e.weapon === W.Scatter || e.weapon === W.Smg ? 2 : e.weapon === W.Rail ? 10 : 4, e.weapon === W.Rail ? 0xc890ff : 0xffc070, 5, 0.25, 0.12, 12);
-          if (Math.random() < 0.4) this.smoke(pos, 1, 0.3, 0.6, 0x5a5550);
+          const n = new THREE.Vector3(e.normal.x, e.normal.y, e.normal.z);
+          const rail = e.weapon === W.Rail;
+          const small = e.weapon === W.Scatter || e.weapon === W.Smg;
+          // Streaking sparks thrown off the surface, a hot pit that cools to soot, a puff of grit.
+          this.sparks.emit(pos, n, rail ? 14 : small ? 3 : 6, rail ? 9 : 7, rail ? 0xc890ff : 0xffb060, 0.9, rail ? 0.5 : 0.3);
+          this.particle(pos.clone().addScaledVector(n, 0.05), new THREE.Vector3(), rail ? 0xd0a0ff : 0xffd090, 0.07, rail ? 0.6 : 0.3, 0.1);
+          this.marks.pit(pos, n, rail ? 0.32 : e.weapon === W.Pistol ? 0.2 : small ? 0.12 : 0.16, rail ? 1 : small ? 0.5 : 0.8);
+          if (Math.random() < (small ? 0.25 : 0.5)) this.smoke(pos.clone().addScaledVector(n, 0.1), 1, 0.35, 0.7, 0x5a5550);
           break;
         }
         case 'explode': {
@@ -1040,6 +1079,7 @@ export class Renderer {
             this.burst(pos, 24, 0x9fd8ff, 10, 0.4, 0.12, 4);
             this.flash(pos, 0x6fb8ff, 30, 0.3);
           }
+          if (e.kind !== 'emp') this.blastMarks(pos, e.radius, e.kind === 'mortar' || e.kind === 'sticky' ? 0x8fd0ff : 0xffa050, e.kind === 'shard' || e.kind === 'mine' || e.kind === 'rocket');
           const d = this.camera.position.distanceTo(pos);
           const big = e.kind === 'rocket' || e.kind === 'shard' || e.kind === 'mine' || e.kind === 'sticky' || e.kind === 'mortar';
           this.shake = Math.max(this.shake, (big ? 0.5 : 0.25) * Math.max(0, 1 - d / 14));
@@ -1235,7 +1275,7 @@ export class Renderer {
       v.item.visible = pk.available;
       v.item.rotation.y = this.time * 1.4 + i;
       v.item.position.y = v.base + 0.7 + Math.sin(this.time * 2 + i) * 0.08;
-      (v.ring.material as THREE.MeshStandardMaterial).emissiveIntensity = pk.available ? 1.2 : 0.15;
+      (v.ring.material as THREE.MeshStandardMaterial).emissiveIntensity = pk.available ? 0.65 : 0.1;
     });
 
     for (const g of this.padGlows) g.emissiveIntensity = 1.6 + Math.sin(this.time * 4) * 0.6;
@@ -1353,11 +1393,17 @@ export class Renderer {
     }
     cam.updateMatrixWorld();
 
+    this.skyline?.update(dt, this.time);
+    // Rail Rifle optics: through the scope, no gun in the way.
+    const gun = !!me && me.alive && !(me.weapon === W.Rail && me.ads > 0.6);
+    if (gun) this.updateViewmodel(me!, dt);
+    if (this.post?.active) {
+      this.post.render(dt, gun);
+      return;
+    }
     this.gl.clear();
     this.gl.render(this.scene, cam);
-    // Rail Rifle optics: through the scope, no gun in the way.
-    if (me && me.alive && !(me.weapon === W.Rail && me.ads > 0.6)) {
-      this.updateViewmodel(me, dt);
+    if (gun) {
       this.gl.clearDepth();
       this.gl.render(this.vmScene, this.vmCam);
     }
@@ -1606,6 +1652,9 @@ export class Renderer {
   }
 
   private stepEffects(dt: number): void {
+    this.marks.update(dt);
+    this.sparks.update(dt);
+    this.waves.update(dt);
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life -= dt;

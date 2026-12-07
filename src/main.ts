@@ -7,6 +7,7 @@ import { InputState } from './client/input.ts';
 import { PracticeHud } from './client/practicehud.ts';
 import { loadPrefs, PracticeMenu, savePrefs } from './client/practicemenu.ts';
 import { Renderer, type ViewSpec } from './client/render.ts';
+import { QUALITIES, type Quality } from './client/post.ts';
 import { ScreenAwake } from './client/wakelock.ts';
 import { DebugOverlays } from './dev/overlay.ts';
 import { devPanel } from './dev/panel.ts';
@@ -32,14 +33,19 @@ interface Settings {
   invertY: boolean;
   /** Keep the screen on while playing or watching (Screen Wake Lock). */
   keepAwake: boolean;
+  /** Post-processing level (high: AO + bloom; medium: bloom; low: none). */
+  graphics: Quality;
   /** Map id picked on the menu (?map= overrides it for that visit). */
   map?: string;
 }
 
 const KEY = 'tethered.settings';
-const settings: Settings = { team: 0, difficulty: 'normal', sens: 1, fov: 90, volume: 0.7, invertY: false, keepAwake: true };
+const settings: Settings = { team: 0, difficulty: 'normal', sens: 1, fov: 90, volume: 0.7, invertY: false, keepAwake: true, graphics: matchMedia('(pointer: fine)').matches ? 'high' : 'medium' };
+let chosenGraphics = false;
 try {
-  Object.assign(settings, JSON.parse(localStorage.getItem(KEY) ?? '{}'));
+  const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}');
+  chosenGraphics = 'graphics' in saved;
+  Object.assign(settings, saved);
 } catch {
   // ignore bad saved settings
 }
@@ -78,6 +84,8 @@ function createMatch(o: MatchOptions): Match {
 const practice = (): Practice | null => (match instanceof Practice ? match : null);
 let match = createMatch({ difficulty: settings.difficulty, humanTeam: -1, seed });
 const renderer = new Renderer(canvas, match.world);
+// Software WebGL (no GPU) can't keep up with ambient occlusion: start it on Medium unless the player picked.
+if (!chosenGraphics && renderer.software && settings.graphics === 'high') settings.graphics = 'medium';
 // Menu text follows the map (?map= or the menu's map picker).
 function modeNote(): void {
   const w = match.world;
@@ -133,6 +141,7 @@ function applySettings(): void {
   renderer.fov = vFov(settings.fov);
   audio.setVolume(settings.volume);
   awake.enabled = settings.keepAwake;
+  renderer.setQuality(QUALITIES.includes(settings.graphics) ? settings.graphics : 'high');
   awake.sync();
 }
 
@@ -347,12 +356,14 @@ const fov = $('set-fov') as HTMLInputElement;
 const vol = $('set-vol') as HTMLInputElement;
 const inv = $('set-invert') as HTMLInputElement;
 const keepAwake = $('set-awake') as HTMLInputElement;
+const gfx = $('set-gfx') as HTMLSelectElement;
 diff.value = settings.difficulty;
 sens.value = String(settings.sens);
 fov.value = String(settings.fov);
 vol.value = String(settings.volume);
 inv.checked = settings.invertY;
 keepAwake.checked = settings.keepAwake;
+gfx.value = settings.graphics;
 const showVals = () => {
   $('out-sens').textContent = Number(sens.value).toFixed(2);
   $('out-fov').textContent = fov.value;
@@ -365,11 +376,12 @@ const onSet = () => {
   settings.volume = Number(vol.value);
   settings.invertY = inv.checked;
   settings.keepAwake = keepAwake.checked;
+  settings.graphics = gfx.value as Quality;
   showVals();
   applySettings();
   save();
 };
-for (const el of [diff, sens, fov, vol, inv, keepAwake]) el.addEventListener('input', onSet);
+for (const el of [diff, sens, fov, vol, inv, keepAwake, gfx]) el.addEventListener('input', onSet);
 $('btn-resume').addEventListener('click', resume);
 $('btn-quit').addEventListener('click', toMenu);
 $('btn-watch').addEventListener('click', () => startWatch());

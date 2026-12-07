@@ -268,6 +268,8 @@ export function buildViewWeapons(): ViewWeapon[] {
     if (loads.every((l) => l?.isMesh)) vw.loadLights = loads as THREE.Mesh[];
     if (a.glow) {
       vw.glowMat = materialsNamed(model, a.glow)[0];
+      // Viewmodel glows fill a big slice of the screen: keep them under the bloom's blow-out point.
+      if (vw.glowMat) vw.glowMat.emissiveIntensity *= VM_GLOW;
       vw.glowBase = vw.glowMat?.emissiveIntensity ?? 1;
     }
     const charge = [0, 1, 2, 3].map((n) => materialsNamed(model, `charge${n}`)[0]);
@@ -548,6 +550,9 @@ function boxPickup(kind: PickupKind): THREE.Group {
   }
   return g;
 }
+
+/** Scale on viewmodel glow materials (they sit right in front of the camera, so bloom hits them hardest). */
+const VM_GLOW = 0.5;
 
 export const PICKUP_GLOW: Record<PickupKind, number> = {
   health: 0x3dff7a,

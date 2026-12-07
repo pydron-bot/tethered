@@ -43,6 +43,13 @@
           </label>
           <label>Mouse <input id="set-sens" type="range" min="0.2" max="3" step="0.05" /> <output id="out-sens"></output></label>
           <label>FOV <input id="set-fov" type="range" min="60" max="105" step="1" /> <output id="out-fov"></output></label>
+          <label title="High: ambient occlusion + bloom. Medium: bloom. Low: no post-processing (weak devices)">Graphics
+            <select id="set-gfx">
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+            </select>
+          </label>
           <label>Volume <input id="set-vol" type="range" min="0" max="1" step="0.05" /></label>
           <label class="check"><input id="set-invert" type="checkbox" /> Invert Y</label>
           <label class="check awake" title="Stops the screen dimming or locking while you play or watch"><input id="set-awake" type="checkbox" /> Keep screen on</label>
