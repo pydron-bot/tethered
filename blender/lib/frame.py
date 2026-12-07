@@ -3,14 +3,18 @@
 
 Node contract (matches FrameModel in src/client/models.ts):
   frame                      root, origin at the feet
-    body                     whole upper body (crouch moves it down)
+    body                     pelvis + everything above it (crouch moves it down)
       hipL / hipR            leg pivots at (+-0.2, 0, 0.88); rotate about x to swing
-      armL / armR            shoulder pivots at (+-0.48, 0, 1.5); arms hang straight
+        kneeL / kneeR        knee pivots 0.47 below the hip: shin + foot (bend = -x)
+      chest                  waist pivot at (0, 0, 1.05): torso, arms, head lean/twist
+        armL / armR          shoulder pivots at (+-0.48, 0, 1.5); arms hang straight
                              down at rest, the game rotates them ~1.5 rad forward
                              to aim (armR carries the arm cannon, armL a mining claw)
-        muzzleR              (child of armR) arm cannon muzzle
-      head                   sensor head pivot at (0, 0, 1.64)
-      spineLight             uplink beacon on the back mast (own material: pulse it)
+          elbowL / elbowR    elbow pivots 0.39 below the shoulder: forearm + cannon/claw
+            muzzleR          (child of elbowR) arm cannon muzzle
+        head                 sensor head pivot at (0, 0, 1.64)
+        spineLight           uplink beacon on the back mast (own material: pulse it)
+Positions above are in frame space; pivots carry no rotation at rest.
 Materials by name: plate, trim (team colours, flashed on hit), dark, metal,
 hazard, visor, light (team glow), worklight, decal_* (alpha stencils).
 """
@@ -43,6 +47,12 @@ def mats(livery):
     )
 
 
+# Joint offsets: waist above the feet, knee below the hip, elbow below the shoulder.
+WAIST = 1.05
+KNEE = 0.47
+ELBOW = 0.39
+
+
 def build(livery):
     M = mats(livery)
     L = LIVERIES[livery]
@@ -51,9 +61,16 @@ def build(livery):
     body = empty("body", parent=root)
 
     # ---------------------------------------------------------------- torso
+    pv = Build()
+    pv.box((0.54, 0.34, 0.2), (0, 0, 0.96), M["dark"], 0.03)                      # pelvis block
+    pv.box((0.3, 0.12, 0.16), (0, 0.17, 0.94), M["trim"], 0.02, taper=(0.8, 1))  # codpiece plate
+    for sx in (-1, 1):
+        pv.cyl(0.05, 0.16, (sx * 0.3, -0.05, 1.03), M["dark"], segs=8)          # hydraulic sleeves
+    pv.object("pelvis", parent=body)
+
+    # Everything above the waist rides on the chest pivot (built in frame space, shifted back).
+    chest = empty("chest", (0, 0, WAIST), parent=body)
     b = Build()
-    b.box((0.54, 0.34, 0.2), (0, 0, 0.96), M["dark"], 0.03)                       # pelvis block
-    b.box((0.3, 0.12, 0.16), (0, 0.17, 0.94), M["trim"], 0.02, taper=(0.8, 1))   # codpiece plate
     b.cyl(0.2, 0.12, (0, 0, 1.1), M["metal"], segs=14, bevel=0.01)              # waist ring
     b.cyl(0.17, 0.08, (0, 0, 1.18), M["dark"], segs=14)
     # Main hull: wider at the top, deep chest.
@@ -71,7 +88,6 @@ def build(livery):
     # Side hydraulics: pelvis to hull.
     for sx in (-1, 1):
         b.cyl(0.035, 0.34, (sx * 0.3, -0.05, 1.12), M["metal"], segs=8)
-        b.cyl(0.05, 0.16, (sx * 0.3, -0.05, 1.03), M["dark"], segs=8)
     # Pauldrons: heavy shoulder blocks sitting over the arm pivots.
     for sx in (-1, 1):
         b.box((0.3, 0.46, 0.2), (sx * 0.5, 0, 1.68), M["trim"], 0.04, rot=(0, sx * -0.18, 0), taper=(0.85, 0.9))
@@ -101,11 +117,11 @@ def build(livery):
         # Corporate fit-out: a clean dorsal panel and a status strip.
         b.box((0.36, 0.03, 0.2), (0, -0.445, 1.45), M["plate"], 0.01)
         b.box((0.3, 0.015, 0.02), (0, -0.462, 1.53), M["light"], 0)
-    torso = b.object("torso", parent=body)
+    b.object("torso", parent=chest, loc=(0, 0, -WAIST))
 
     spine = Build()
     spine.box((0.08, 0.08, 0.08), (0, 0, 0), M["light"], 0.015)
-    spine.object("spineLight", parent=body, loc=(0, -0.4, 2.13))
+    spine.object("spineLight", parent=chest, loc=(0, -0.4, 2.13 - WAIST))
 
     # Livery stencils.
     st = material(f"decal_{livery}", (1, 1, 1), 0.1, 0.7,
@@ -113,14 +129,14 @@ def build(livery):
                   alpha=True)
     if union:
         # Hand-painted crew number on the left pauldron and big on the back pack.
-        decal("stencil_pauldron", st, 0.2, 0.2, (-0.672, 0.0, 1.67), rot=(0, 0, -math.pi / 2), parent=body)
-        decal("stencil_back", st, 0.3, 0.3, (0, -0.456, 1.4), parent=body)
+        decal("stencil_pauldron", st, 0.2, 0.2, (-0.672, 0.0, 1.67 - WAIST), rot=(0, 0, -math.pi / 2), parent=chest)
+        decal("stencil_back", st, 0.3, 0.3, (0, -0.456, 1.4 - WAIST), parent=chest)
     else:
         st_w = material("decal_company_white", (1, 1, 1), 0.1, 0.7,
                         image=save_image("stencil_company_white", stencil_texture("CO", color=srgb(0xf4f2ec), rough=False)), alpha=True)
-        decal("stencil_pauldronL", st_w, 0.24, 0.16, (-0.672, 0.0, 1.67), rot=(0, 0, -math.pi / 2), parent=body)
-        decal("stencil_pauldronR", st_w, 0.24, 0.16, (0.672, 0.0, 1.67), rot=(0, 0, math.pi / 2), parent=body)
-        decal("stencil_back", st, 0.3, 0.2, (0, -0.477, 1.45), parent=body)
+        decal("stencil_pauldronL", st_w, 0.24, 0.16, (-0.672, 0.0, 1.67 - WAIST), rot=(0, 0, -math.pi / 2), parent=chest)
+        decal("stencil_pauldronR", st_w, 0.24, 0.16, (0.672, 0.0, 1.67 - WAIST), rot=(0, 0, math.pi / 2), parent=chest)
+        decal("stencil_back", st, 0.3, 0.2, (0, -0.477, 1.45 - WAIST), parent=chest)
 
     # ----------------------------------------------------------------- legs
     for side, sx in (("L", -1), ("R", 1)):
@@ -130,6 +146,12 @@ def build(livery):
         g.box((0.22, 0.26, 0.4), (0, 0, -0.24), M["dark"], 0.03)                         # thigh frame
         g.box((0.25, 0.08, 0.32), (0, 0.15, -0.22), M["plate"], 0.025, taper=(0.9, 1))   # thigh armour
         g.box((0.06, 0.24, 0.3), (sx * 0.13, 0, -0.24), M["trim"], 0.015)                 # outer plate
+        if union and side == "L":
+            g.box((0.1, 0.02, 0.12), (0.03, 0.195, -0.2), M["metal"], 0.005, rot=(0, 0.2, 0.15))
+        g.object(f"leg{side}", parent=hip)
+        # Below the knee: hip-space coordinates, shifted back by the knee offset.
+        knee = empty(f"knee{side}", (0, 0, -KNEE), parent=hip)
+        g = Build()
         g.cyl(0.1, 0.24, (0, 0, -0.47), M["metal"], axis="X", segs=12, bevel=0.01)       # knee
         g.box((0.2, 0.1, 0.16), (0, 0.13, -0.47), M["trim"], 0.03, rot=(0.3, 0, 0))      # knee pad
         g.box((0.27, 0.3, 0.34), (0, -0.01, -0.66), M["plate"], 0.035, taper=(1.08, 1.1))  # shin
@@ -140,17 +162,19 @@ def build(livery):
         g.box((0.3, 0.44, 0.07), (0, 0.04, -0.845), M["trim"], 0.02)                     # sole plate
         g.box((0.26, 0.14, 0.06), (0, 0.2, -0.8), M["trim"], 0.02, taper=(0.9, 0.6))     # toe cap
         g.box((0.32, 0.46, 0.012), (0, 0.04, -0.874), M["rubber"], 0)                     # tread
-        if union and side == "L":
-            g.box((0.1, 0.02, 0.12), (0.03, 0.195, -0.2), M["metal"], 0.005, rot=(0, 0.2, 0.15))
-        g.object(f"leg{side}", parent=hip)
+        g.object(f"shin{side}", parent=knee, loc=(0, 0, KNEE))
 
     # ----------------------------------------------------------------- arms
     for side, sx in (("L", -1), ("R", 1)):
-        sh = empty(f"arm{side}", (sx * 0.48, 0, 1.5), parent=body)
+        sh = empty(f"arm{side}", (sx * 0.48, 0, 1.5 - WAIST), parent=chest)
         a = Build()
         a.cyl(0.1, 0.16, (sx * 0.02, 0, 0), M["metal"], axis="X", segs=12, bevel=0.01)   # shoulder joint
         a.box((0.17, 0.19, 0.34), (0, 0, -0.2), M["dark"], 0.025)                         # upper arm
         a.box((0.2, 0.08, 0.24), (sx * 0.02, 0.1, -0.2), M["plate"], 0.02)               # bicep plate
+        a.object(f"arm{side}_mesh", parent=sh)
+        # Below the elbow: shoulder-space coordinates, shifted back by the elbow offset.
+        el = empty(f"elbow{side}", (0, 0, -ELBOW), parent=sh)
+        a = Build()
         a.cyl(0.08, 0.2, (0, 0, -0.39), M["metal"], axis="X", segs=10)                   # elbow
         a.box((0.22, 0.24, 0.3), (0, 0, -0.55), M["plate"], 0.03, taper=(0.9, 0.9))       # forearm
         a.box((0.24, 0.05, 0.05), (0, 0.11, -0.47), M["hazard"], 0.005)
@@ -169,12 +193,12 @@ def build(livery):
             for fx, fy in ((-0.05, 0.06), (0.05, 0.06), (0.0, -0.07)):
                 a.box((0.05, 0.06, 0.18), (fx, fy, -0.88), M["metal"], 0.01, rot=(-0.25 if fy > 0 else 0.25, 0, 0))
                 a.box((0.045, 0.05, 0.08), (fx, fy * 1.25, -0.99), M["dark"], 0.01, taper=(0.8, 0.6))
-        arm = a.object(f"arm{side}_mesh", parent=sh)
+        a.object(f"forearm{side}", parent=el, loc=(0, 0, ELBOW))
         if side == "R":
-            empty("muzzleR", (0, -0.07, -1.24), parent=sh)
+            empty("muzzleR", (0, -0.07, -1.24 + ELBOW), parent=el)
 
     # ----------------------------------------------------------------- head
-    head = empty("head", (0, 0, 1.64), parent=body)
+    head = empty("head", (0, 0, 1.64 - WAIST), parent=chest)
     h = Build()
     h.box((0.32, 0.32, 0.24), (0, 0.02, 0.1), M["dark"], 0.035, taper=(0.9, 0.95))
     h.box((0.36, 0.1, 0.1), (0, 0.17, 0.11), M["trim"], 0.02)                         # brow

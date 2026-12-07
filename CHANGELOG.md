@@ -7,6 +7,19 @@ that the top entry matches `package.json`.
 
 Entry format: `## x.y.z — YYYY-MM-DD — Title`, then `- ` bullet lines (plain text, `**bold**` allowed).
 
+## 0.7.1 — 2026-12-07 — Frame art fix
+
+- Fixed frames sometimes showing up as **grey-box stand-ins** right after an update, when the browser still had the previous version's frame models cached. Models now always come fresh with each release.
+
+## 0.7.0 — 2026-12-07 — Frames that move like machines, not statues
+
+- **New animation for every frame**: knees bend through each stride, the feet stay planted and the body bobs as it runs.
+- Frames **lean** into sprints, stops and strafes, turn their legs toward where they're heading, and shuffle their feet to catch up after a fast turn.
+- Real **crouch**, **slide** and **jump** poses: a deep squat, lead leg out on a slide, a tuck on the way up and a springy squash on landing.
+- **Reactions**: arm cannons kick with recoil, hits make frames flinch and twist, and the Arc Blade swings.
+- The mining claw braces the cannon in a fight and pumps when sprinting.
+- New **Animation lab** page (`anim.html`) to watch and tune all of it, with a side-by-side against the old animation.
+
 ## 0.6.0 — 2026-12-07 — Attack/Defend: Deepcut Station
 
 - New mode, **Attack/Defend**, on a new and much bigger map, **Deepcut Station**: pick it from the new **Map** list on the main menu.

@@ -4,6 +4,8 @@
 // the Renderer swaps the art in when loadArt() resolves.
 // `?art=box` keeps the grey-box models (comparisons, very slow devices).
 
+declare const __VERSION__: string;
+
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { loadKit, type Kit } from '../kit/dress.ts';
@@ -71,7 +73,8 @@ export function loadArt(): Promise<void> {
   loading = Promise.all([
     kitLoad,
     ...ART_FILES.map((n) =>
-      loader.loadAsync(`${base}${n}.glb`).then(
+      // ?v= ties the cache to the release: an updated GLB never meets a stale cached copy.
+      loader.loadAsync(`${base}${n}.glb?v=${__VERSION__}`).then(
         (g) => {
           g.scene.traverse((o) => {
             const m = o as THREE.Mesh;

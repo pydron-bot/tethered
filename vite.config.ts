@@ -41,6 +41,7 @@ export default defineConfig({
         main: fileURLToPath(new URL('./index.html', import.meta.url)),
         editor: fileURLToPath(new URL('./editor.html', import.meta.url)), // map designer (src/editor/)
         lab: fileURLToPath(new URL('./lab.html', import.meta.url)), // balance lab (src/lab/)
+        anim: fileURLToPath(new URL('./anim.html', import.meta.url)), // animation lab (src/dev/animlab.ts)
       },
       output: {
         codeSplitting: { groups: [{ name: 'three', test: /node_modules[\\/]three[\\/]/ }] },

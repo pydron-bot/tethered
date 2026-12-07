@@ -6,10 +6,11 @@ import type { GameMap, MapBox } from '../sim/map.ts';
 import { OBJECTIVES } from '../sim/assault.ts';
 import { lerp } from '../sim/math.ts';
 import { PISTOL, W } from '../sim/weapons.ts';
-import { HEIGHT } from '../sim/physics.ts';
+import { CROUCH_HEIGHT, HEIGHT } from '../sim/physics.ts';
 import type { GameEvent, Player, World } from '../sim/world.ts';
 import { dressMap } from '../kit/dress.ts';
 import { art, artReady, loadArt, mapKit, materialsNamed, type ArtName } from './assets.ts';
+import { animateFrame, animFire, animHit, animReset } from './frameanim.ts';
 import { buildFrame, buildPickup, buildViewWeapons, PICKUP_GLOW, TEAM_COLORS, type FrameModel, type ViewWeapon } from './models.ts';
 import { concrete, container, gasGiant, grating, hazard, softDot, steelPanels } from './textures.ts';
 
@@ -899,6 +900,8 @@ export class Renderer {
       switch (e.type) {
         case 'fire': {
           const p = w.players[e.p];
+          const pf = this.frames[e.p];
+          if (pf) animFire(pf.anim, e.weapon, e.alt);
           if (e.weapon === W.Blade) {
             if (e.p === viewId) {
               this.swingT = 0;
@@ -987,7 +990,10 @@ export class Renderer {
         case 'hit': {
           const v = w.players[e.victim];
           const f = this.frames[e.victim];
-          if (f) f.flash = 1;
+          if (f) {
+            f.flash = 1;
+            animHit(f.anim, e.damage, e.head);
+          }
           if (e.victim !== viewId) {
             const c = w.center(v);
             this.burst(new THREE.Vector3(c.x, c.y + (e.head ? 0.7 : 0), c.z), e.head ? 8 : 3, e.head ? 0xffffff : 0xffb050, 4, 0.25, 0.1, 10);
@@ -1018,6 +1024,8 @@ export class Renderer {
         }
         case 'spawn': {
           const p = w.players[e.p];
+          const sf = this.frames[e.p];
+          if (sf) animReset(sf.anim);
           for (let i = 0; i < 16; i++) {
             const pos = new THREE.Vector3(p.pos.x + (Math.random() - 0.5) * 0.8, p.pos.y + Math.random() * 2, p.pos.z + (Math.random() - 0.5) * 0.8);
             this.particle(pos, new THREE.Vector3(0, 2, 0), TEAM_COLORS[p.team].light, 0.5 + Math.random() * 0.4, 0.25, 0.05);
@@ -1082,24 +1090,20 @@ export class Renderer {
       const z = lerp(p.prevPos.z, p.pos.z, alpha);
       f.root.position.set(x, y, z);
       f.root.rotation.y = p.yaw;
-      const sp = Math.hypot(p.vel.x, p.vel.z);
-      // Walk cycle, relative to facing so strafing still moves the legs.
-      f.phase += dt * sp * 1.25;
-      const swing = p.onGround ? Math.sin(f.phase) * Math.min(1, sp / 9) * 0.75 : 0.35;
-      f.hipL.rotation.x = swing;
-      f.hipR.rotation.x = p.onGround ? -swing : -0.5;
-      const crouch = HEIGHT - p.height;
-      f.body.position.y = -crouch * 0.55;
-      if (crouch > 0) {
-        f.hipL.rotation.x -= 0.9;
-        f.hipR.rotation.x -= 0.9;
-      }
-      f.head.rotation.x = p.pitch * 0.6;
-      f.armR.rotation.x = 1.5 + p.pitch;
-      f.armL.rotation.x = 1.3 + p.pitch;
-      f.body.rotation.z = Math.sin(f.phase * 0.5) * 0.02 * Math.min(1, sp / 9);
+      animateFrame(
+        f,
+        {
+          vel: p.vel,
+          yaw: p.yaw,
+          pitch: p.pitch,
+          onGround: p.onGround,
+          crouch: (HEIGHT - p.height) / (HEIGHT - CROUCH_HEIGHT),
+          sliding: p.slideT > 0,
+          lunging: p.lungeT > 0,
+        },
+        dt,
+      );
       f.blade.visible = p.weapon === W.Blade;
-      if (p.lungeT > 0) f.armR.rotation.x = 1.75 + p.pitch;
       f.shield.visible = p.shield > 0;
       if (f.shield.visible) (f.shield.material as THREE.MeshBasicMaterial).opacity = 0.1 + 0.08 * Math.sin(this.time * 6) + p.shield / 900;
       f.flash = Math.max(0, f.flash - dt * 6);
