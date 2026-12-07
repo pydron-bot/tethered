@@ -1,5 +1,6 @@
 /// <reference types="vitest/config" />
 import { execSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 
@@ -22,7 +23,8 @@ export default defineConfig({
   base: process.env.TETHER_BASE ?? '/',
   define: {
     __BUILD__: JSON.stringify(buildId()),
-    __VERSION__: JSON.stringify(process.env.npm_package_version ?? '0.0.0'),
+    // Read package.json directly: npm_package_version is only set under npm scripts.
+    __VERSION__: JSON.stringify(JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version),
   },
   server: {
     host: true,

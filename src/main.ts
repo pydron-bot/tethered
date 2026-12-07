@@ -1,6 +1,7 @@
 import './style.css';
 import { Audio } from './client/audio.ts';
 import { Callouts, tension } from './client/callouts.ts';
+import { hasUnseenChanges, markChangesSeen, renderChangelog } from './client/changelog.ts';
 import { Hud } from './client/hud.ts';
 import { InputState } from './client/input.ts';
 import { Renderer, type ViewSpec } from './client/render.ts';
@@ -306,6 +307,20 @@ $('spec-board').addEventListener('click', () => {
 });
 $('spec-exit').addEventListener('click', toMenu);
 $('build').textContent = `v${__VERSION__} · ${__BUILD__}`;
+// What's new (CHANGELOG.md): a dot on the link until this version's notes are opened.
+const changesBtn = $('btn-changes');
+changesBtn.classList.toggle('new', hasUnseenChanges(__VERSION__));
+changesBtn.addEventListener('click', () => {
+  renderChangelog($('changelog-body'), __VERSION__);
+  markChangesSeen(__VERSION__);
+  changesBtn.classList.remove('new');
+  $('menu').classList.add('hidden');
+  $('changelog').classList.remove('hidden');
+});
+$('btn-changes-close').addEventListener('click', () => {
+  $('changelog').classList.add('hidden');
+  if (state === 'menu') $('menu').classList.remove('hidden');
+});
 
 document.addEventListener('pointerlockchange', () => {
   if (state === 'playing' && !input.locked && !match.world.over && !devPanel.isOpen) setState('paused');

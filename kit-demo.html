@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TETHER map kit demo</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #15161b; color: #cfd6e0; font: 13px system-ui, sans-serif; overflow: hidden; }
+      #hud { position: fixed; left: 10px; top: 8px; pointer-events: none; text-shadow: 0 1px 2px #000; }
+    </style>
+  </head>
+  <body>
+    <div id="hud">Map kit demo. ?map=terminal|yard|custom:… &nbsp;?kit=0 (plain boxes) &nbsp;?view=N &nbsp;Drag to orbit, V = next view.</div>
+    <script type="module">
+      // Dev-only: the Blender map kit (src/kit/dress.ts) applied to a real map
+      // under the game's lighting. Not part of the game build.
+      import * as THREE from 'three';
+      import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+      import { makeMap } from '/src/sim/map.ts';
+      import { dressMap, loadKit } from '/src/kit/dress.ts';
+
+      const q = new URLSearchParams(location.search);
+      const map = makeMap(q.get('map'));
+      const gl = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+      gl.setPixelRatio(Math.min(devicePixelRatio, 2));
+      gl.setSize(innerWidth, innerHeight);
+      gl.toneMapping = THREE.ACESFilmicToneMapping;
+      gl.toneMappingExposure = 1.05;
+      gl.shadowMap.enabled = true;
+      gl.shadowMap.type = THREE.PCFSoftShadowMap;
+      document.body.appendChild(gl.domElement);
+
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x15161b);
+      scene.fog = new THREE.Fog(0x15161b, 70, 190);
+      scene.add(new THREE.HemisphereLight(0x8c9cc8, 0x3a3027, 1.1));
+      let lo = new THREE.Vector3(Infinity, Infinity, Infinity), hi = lo.clone().negate();
+      for (const b of map.boxes) { lo.min(b.min); hi.max(b.max); }
+      const ctr = lo.clone().add(hi).multiplyScalar(0.5);
+      const size = hi.clone().sub(lo);
+      const sun = new THREE.DirectionalLight(0xffdcb4, 2.4);
+      sun.position.set(ctr.x + 30, 60, ctr.z + 20);
+      sun.target.position.copy(ctr);
+      sun.castShadow = true;
+      sun.shadow.mapSize.set(4096, 4096);
+      const r = Math.max(size.x, size.z) * 0.6;
+      Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, far: 200 });
+      sun.shadow.bias = -0.0004;
+      sun.shadow.normalBias = 0.03;
+      scene.add(sun, sun.target);
+      for (const l of map.lamps ?? []) {
+        const p = new THREE.PointLight(0xffb060, 25, 22, 1.6);
+        p.position.set(l.x, l.y, l.z);
+        scene.add(p);
+      }
+
+      if (q.get('kit') === '0') {
+        const mat = new THREE.MeshStandardMaterial({ color: 0x8a8d90, roughness: 0.8 });
+        for (const b of map.boxes) {
+          const m = new THREE.Mesh(new THREE.BoxGeometry(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z), mat);
+          m.position.set((b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, (b.min.z + b.max.z) / 2);
+          m.castShadow = m.receiveShadow = true;
+          scene.add(m);
+        }
+      } else {
+        const t0 = performance.now();
+        const kit = await loadKit();
+        const dressed = dressMap(map, kit);
+        scene.add(dressed);
+        let inst = 0, draws = 0;
+        dressed.traverse((o) => { if (o.isInstancedMesh) inst += o.count; if (o.isMesh) draws++; });
+        console.log(`kit: ${draws} meshes, ${inst} trim instances, ${(performance.now() - t0).toFixed(0)} ms`);
+        window.__kitStats = { draws, inst };
+      }
+
+      // Views: overview, then eye-level from each team's first spawns, then mid-map.
+      const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 900);
+      const views = [
+        { pos: ctr.clone().add(new THREE.Vector3(-size.x * 0.15, Math.max(size.x, size.z) * 0.45, size.z * 0.75)), look: ctr.clone(), fov: 55 },
+      ];
+      for (const team of map.spawns) {
+        for (const s of team.slice(0, 2)) {
+          const p = new THREE.Vector3(s.pos.x, s.pos.y + 1.6, s.pos.z);
+          const f = new THREE.Vector3(-Math.sin(s.yaw), -0.08, -Math.cos(s.yaw));
+          views.push({ pos: p, look: p.clone().add(f.multiplyScalar(10)), fov: 75 });
+        }
+      }
+      views.push({ pos: ctr.clone().add(new THREE.Vector3(size.x * 0.2, 2.2, size.z * 0.18)), look: ctr.clone().setY(2), fov: 75 });
+      const controls = new OrbitControls(camera, gl.domElement);
+      let vi = 0;
+      function setView(i) {
+        vi = ((i % views.length) + views.length) % views.length;
+        const v = views[vi];
+        camera.fov = v.fov;
+        camera.updateProjectionMatrix();
+        camera.position.copy(v.pos);
+        controls.target.copy(v.look);
+        controls.update();
+      }
+      setView(Number(q.get('view') ?? 0));
+      addEventListener('keydown', (e) => { if (e.key === 'v') setView(vi + 1); });
+
+      function frame() {
+        controls.update();
+        gl.render(scene, camera);
+        requestAnimationFrame(frame);
+      }
+      frame();
+      addEventListener('resize', () => {
+        camera.aspect = innerWidth / innerHeight;
+        camera.updateProjectionMatrix();
+        gl.setSize(innerWidth, innerHeight);
+      });
+      window.__kit = {
+        ready: true,
+        views: views.length,
+        view(i) { setView(i); gl.render(scene, camera); },
+        capture: () => gl.domElement.toDataURL('image/jpeg', 0.9),
+      };
+    </script>
+  </body>
+</html>
