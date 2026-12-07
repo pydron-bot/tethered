@@ -80,7 +80,7 @@ const newStats = (now: number): PlayerStats => ({
   lastLandedTick: -1,
 });
 
-const BLAST: readonly string[] = ['hydra', 'emp'];
+const BLAST: readonly string[] = ['hydra', 'emp', 'mortar', 'sticky', 'shard', 'mine'];
 
 export class MatchStats {
   readonly players: PlayerStats[] = [];

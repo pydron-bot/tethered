@@ -26,7 +26,20 @@ const BOX_KIND_SET: Record<BoxKind, true> = {
   generator: true,
   console: true,
 };
-const PICKUP_KIND_SET: Record<PickupKind, true> = { health: true, armour: true, plating: true, shield: true, hydra: true, ammo: true };
+const PICKUP_KIND_SET: Record<PickupKind, true> = {
+  health: true,
+  armour: true,
+  plating: true,
+  shield: true,
+  hydra: true,
+  ammo: true,
+  rail: true,
+  mortar: true,
+  shard: true,
+  overload: true,
+  haze: true,
+  mine: true,
+};
 
 export const BOX_KINDS = Object.keys(BOX_KIND_SET) as BoxKind[];
 export const PICKUP_KINDS = Object.keys(PICKUP_KIND_SET) as PickupKind[];

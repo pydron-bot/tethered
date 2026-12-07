@@ -37,10 +37,11 @@ describe('loadout', () => {
     expect(WEAPONS[W.Blade].name).toBe('Arc Blade');
   });
 
-  it('runs dry on carbine and scatter, falls back to the pistol, never to nothing', () => {
+  it('runs dry on carbine, SMG and scatter, falls back to the pistol, never to nothing', () => {
     const { w, a, step } = duel();
     a.ammo[W.Carbine] = 0;
     a.ammo[W.Scatter] = 0;
+    a.ammo[W.Smg] = 0;
     for (let i = 0; i < 30; i++) step({});
     expect(a.weapon).toBe(W.Pistol);
     void w;
@@ -51,6 +52,7 @@ describe('loadout', () => {
     const p = w.addPlayer('x', 0, false);
     p.ammo[W.Carbine] = WEAPONS[W.Carbine].maxAmmo;
     p.ammo[W.Scatter] = WEAPONS[W.Scatter].maxAmmo;
+    p.ammo[W.Smg] = WEAPONS[W.Smg].maxAmmo;
     p.ammo[W.Pistol] = 0;
     expect(w.wants(p, 'ammo')).toBe(false);
   });

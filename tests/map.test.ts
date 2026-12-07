@@ -121,5 +121,6 @@ describe('Ore Terminal (default 8v8 map)', () => {
     expect(w.score[0]).toBeGreaterThan(5);
     expect(w.score[1]).toBeGreaterThan(5);
     for (const t of travelled) expect(t).toBeGreaterThan(50);
-  });
+    // A minute of 8v8 takes ~3-5 s; more when the box is busy.
+  }, 20000);
 });

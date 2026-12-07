@@ -4,13 +4,14 @@
 // state and the per-tick `events` list.
 
 import { Assault, boxDist, OBJECTIVES, type AssaultEventKind } from './assault.ts';
-import type { GameMap, PickupDef, PickupKind } from './map.ts';
+import { PICKUP_THROWABLE, PICKUP_WEAPON, type GameMap, type PickupDef, type PickupKind } from './map.ts';
 import {
   add,
   clamp,
   copy,
   cross,
   dirFromAngles,
+  dist,
   distXZ,
   dot,
   norm,
@@ -33,7 +34,25 @@ import {
 } from './physics.ts';
 import { MatchStats, type AnnounceKind, type FeatKind } from './feats.ts';
 import { Rng } from './rng.ts';
-import { ADS, BLADE, CARBINE, HYDRA, PISTOL, SCATTER, W, WEAPONS, RULES } from './weapons.ts';
+import {
+  ADS,
+  BLADE,
+  CARBINE,
+  FALLBACK_ORDER,
+  HYDRA,
+  MORTAR,
+  PISTOL,
+  RAIL,
+  RULES,
+  SCATTER,
+  SMG,
+  SPAWN_HAS,
+  T,
+  THROW,
+  THROWABLES,
+  W,
+  WEAPONS,
+} from './weapons.ts';
 
 export const TICK = 1 / 60;
 export const TEAM_NAMES = ['Local 9', 'Cassius Ore'] as const;
@@ -76,6 +95,9 @@ export interface Input {
   weapon: number;
   /** Reload the Coil Pistol's magazine. */
   reload: boolean;
+  /** Throwable (held to cook, thrown on release): G, and B for the alt throw. */
+  throw: boolean;
+  throwAlt: boolean;
 }
 
 /** Spread/bloom factor for a player's current ADS blend: 1 at the hip, `full` fully aimed. */
@@ -94,9 +116,55 @@ export const idleInput = (yaw = 0, pitch = 0): Input => ({
   dodge: 0,
   weapon: -1,
   reload: false,
+  throw: false,
+  throwAlt: false,
 });
 
-export type KillWeapon = 'carbine' | 'emp' | 'scatter' | 'slug' | 'hydra' | 'fall' | 'pistol' | 'fan' | 'blade' | 'lunge' | 'spine';
+export type KillWeapon =
+  | 'carbine'
+  | 'emp'
+  | 'scatter'
+  | 'slug'
+  | 'hydra'
+  | 'fall'
+  | 'pistol'
+  | 'fan'
+  | 'blade'
+  | 'lunge'
+  | 'spine'
+  | 'smg'
+  | 'ricochet'
+  | 'rail'
+  | 'mortar'
+  | 'sticky'
+  | 'shard'
+  | 'mine';
+
+/** Everything that bursts: projectiles, grenades, mines. */
+export type BlastKind = 'rocket' | 'emp' | 'mortar' | 'sticky' | 'shard' | 'overload' | 'haze' | 'mine';
+export type ProjectileKind = 'rocket' | 'emp' | 'mortar' | 'sticky' | 'shard' | 'overload' | 'haze';
+
+/** Radius, damage, splash falloff, knockback and kill credit per blast kind (read at use: tunable). */
+export function blastOf(kind: BlastKind): { radius: number; damage: number; edge: number; knockback: number; kill: KillWeapon } {
+  switch (kind) {
+    case 'rocket':
+      return { radius: HYDRA.radius, damage: HYDRA.damage, edge: HYDRA.edge, knockback: HYDRA.knockback, kill: 'hydra' };
+    case 'emp':
+      return { radius: CARBINE.emp.radius, damage: CARBINE.emp.damage, edge: HYDRA.edge, knockback: 0, kill: 'emp' };
+    case 'mortar':
+      return { radius: MORTAR.radius, damage: MORTAR.damage, edge: MORTAR.edge, knockback: MORTAR.knockback, kill: 'mortar' };
+    case 'sticky':
+      return { radius: MORTAR.sticky.radius, damage: MORTAR.sticky.damage, edge: MORTAR.edge, knockback: MORTAR.knockback, kill: 'sticky' };
+    case 'shard':
+      return { radius: THROW.shard.radius, damage: THROW.shard.damage, edge: THROW.shard.edge, knockback: THROW.shard.knockback, kill: 'shard' };
+    case 'mine':
+      return { radius: THROW.mine.radius, damage: THROW.mine.damage, edge: THROW.mine.edge, knockback: THROW.mine.knockback, kill: 'mine' };
+    case 'overload':
+      return { radius: THROW.overload.radius, damage: 0, edge: 1, knockback: 0, kill: 'shard' };
+    case 'haze':
+      return { radius: THROW.haze.radius, damage: 0, edge: 1, knockback: 0, kill: 'shard' };
+  }
+}
 
 export interface Player {
   id: number;
@@ -150,6 +218,22 @@ export interface Player {
   /** Arc Blade: time left in a lunge, and its cooldown. */
   lungeT: number;
   lungeCd: number;
+  /** Fire held last tick (the Rail Rifle shoots on release). */
+  prevFire: boolean;
+  /** Flechette SMG ricochet darts: time left, and the cooldown. */
+  ricochetT: number;
+  ricochetCd: number;
+  /** Rail Rifle charge, 0..1 (0 = not charging). */
+  railCharge: number;
+  /** Carried throwable (T.*, -1 none) and how many. */
+  nade: number;
+  nades: number;
+  /** Seconds the throwable has been cooking (-1 = not holding it), whether it's the alt throw, throw cooldown. */
+  cookT: number;
+  cookAlt: boolean;
+  throwCd: number;
+  /** Optics whited out by an Overload grenade (seconds left). */
+  blindT: number;
   /** Movement feel: buffered jump press, time since last on the ground, crouch pressed mid-air (slide on landing). */
   jumpBufT: number;
   airT: number;
@@ -178,7 +262,7 @@ export interface DevFlags {
 
 export interface Projectile {
   id: number;
-  kind: 'rocket' | 'emp';
+  kind: ProjectileKind;
   owner: number;
   team: number;
   pos: V3;
@@ -186,6 +270,38 @@ export interface Projectile {
   vel: V3;
   age: number;
   dead: boolean;
+  /** Age at which it bursts (timed kinds), or 0. */
+  fuse: number;
+  /** Alt variant (chaff haze). */
+  alt: boolean;
+  /** Sticky charge: stuck to a surface (-1) or a frame (its id), offset from that frame; undefined = still flying. */
+  stuckTo?: number;
+  stuckOff?: V3;
+}
+
+/** A planted Tripmine. `end` is the wire's far end (wire mode only). */
+export interface Mine {
+  id: number;
+  owner: number;
+  team: number;
+  pos: V3;
+  normal: V3;
+  wire: boolean;
+  end: V3;
+  armAt: number;
+  dead: boolean;
+}
+
+/** A Haze cloud: blocks bot sight (World.hazeBlocks); chaff scrambles enemy frames inside. */
+export interface Cloud {
+  id: number;
+  pos: V3;
+  radius: number;
+  born: number;
+  until: number;
+  chaff: boolean;
+  team: number;
+  owner: number;
 }
 
 export interface Pickup {
@@ -198,7 +314,11 @@ export type GameEvent =
   | { type: 'fire'; p: number; weapon: number; alt: boolean }
   | { type: 'tracer'; p: number; from: V3; to: V3; weapon: number; alt: boolean }
   | { type: 'impact'; pos: V3; normal: V3; weapon: number }
-  | { type: 'explode'; pos: V3; radius: number; kind: 'rocket' | 'emp'; owner: number }
+  | { type: 'explode'; pos: V3; radius: number; kind: BlastKind; owner: number }
+  | { type: 'throw'; p: number; kind: number; alt: boolean }
+  | { type: 'plant'; p: number; pos: V3; wire: boolean }
+  | { type: 'stick'; pos: V3; frame: number }
+  | { type: 'blind'; p: number; amount: number }
   | { type: 'hit'; attacker: number; victim: number; damage: number; head: boolean; kind: KillWeapon }
   | { type: 'kill'; killer: number; victim: number; weapon: KillWeapon; head: boolean }
   | { type: 'pickup'; p: number; kind: PickupKind; pos: V3 }
@@ -239,6 +359,8 @@ export class World {
   tick = 0;
   players: Player[] = [];
   projectiles: Projectile[] = [];
+  mines: Mine[] = [];
+  clouds: Cloud[] = [];
   pickups: Pickup[];
   events: GameEvent[] = [];
   score = [0, 0];
@@ -285,8 +407,8 @@ export class World {
       armour: 0,
       shield: 0,
       weapon: W.Carbine,
-      has: [true, true, false, true, true],
-      ammo: [0, 0, 0, 0, 0],
+      has: [...SPAWN_HAS],
+      ammo: WEAPONS.map(() => 0),
       switchT: 0,
       refireT: 0,
       empT: 0,
@@ -315,6 +437,16 @@ export class World {
       ads: 0,
       lungeT: 0,
       lungeCd: 0,
+      prevFire: false,
+      ricochetT: 0,
+      ricochetCd: 0,
+      railCharge: 0,
+      nade: -1,
+      nades: 0,
+      cookT: -1,
+      cookAlt: false,
+      throwCd: 0,
+      blindT: 0,
       jumpBufT: 0,
       airT: 0,
       slideQueued: false,
@@ -356,6 +488,8 @@ export class World {
       this.col.mover = -1;
     }
     this.stepProjectiles(dt);
+    this.stepMines();
+    this.stepClouds();
     this.stepPickups(dt);
     if (this.assault) this.assault.step(this, dt);
     else if (this.time >= this.settings.timeLimit) this.endMatch();
@@ -390,8 +524,16 @@ export class World {
     p.health = 100;
     p.armour = RULES.spawnArmour;
     p.shield = 0;
-    p.has = [true, true, false, true, true];
+    p.has = [...SPAWN_HAS];
     p.ammo = WEAPONS.map((w) => w.spawnAmmo);
+    p.ricochetT = 0;
+    p.ricochetCd = 0;
+    p.railCharge = 0;
+    p.nade = T.Shard;
+    p.nades = THROW.spawnShards;
+    p.cookT = -1;
+    p.throwCd = 0;
+    p.blindT = 0;
     p.reloadT = 0;
     p.fanning = false;
     p.bloom = 0;
@@ -436,6 +578,7 @@ export class World {
     p.dodgeCd -= dt;
     p.recoverT -= dt;
     p.scrambleT -= dt;
+    p.blindT = Math.max(0, p.blindT - dt);
     if (p.shield > 0) p.shield = Math.max(0, p.shield - 2 * dt);
 
     // Crouch and slide. Crouch pressed in the air slides on landing, keeping the fall's speed.
@@ -546,7 +689,9 @@ export class World {
     }
 
     this.stepWeapon(p, inp, dt);
+    this.stepThrow(p, inp, dt);
     p.prevAlt = inp.alt;
+    p.prevFire = inp.fire;
   }
 
   /** Dev cheats that act every tick (god mode is checked in damage()). */
@@ -554,6 +699,7 @@ export class World {
     if (p.cheat!.infiniteAmmo) {
       for (let i = 0; i < WEAPONS.length; i++) if (p.has[i]) p.ammo[i] = Math.max(p.ammo[i], WEAPONS[i].maxAmmo);
       p.reloadT = 0;
+      if (p.nade >= 0) p.nades = Math.max(p.nades, THROWABLES[p.nade].max);
     }
   }
 
@@ -577,7 +723,9 @@ export class World {
     p.prevJump = inp.jump;
     p.prevCrouch = inp.crouch;
     this.stepWeapon(p, inp, dt);
+    this.stepThrow(p, inp, dt);
     p.prevAlt = inp.alt;
+    p.prevFire = inp.fire;
   }
 
   /** Can p switch to (and use) weapon w? The pistol reloads itself and the blade never runs dry. */
@@ -592,12 +740,14 @@ export class World {
     p.bloom = Math.max(0, p.bloom - CARBINE.bloom.decay * dt);
     p.switchT -= dt;
     p.lungeCd -= dt;
+    p.ricochetCd -= dt;
+    p.ricochetT = Math.max(0, p.ricochetT - dt);
     this.stepSidearms(p, inp, dt);
 
     // Switch on request, or automatically when empty.
     let want = inp.weapon;
     if (want < 0 && !this.usable(p, p.weapon) && p.load === 0) {
-      for (const w of [W.Carbine, W.Scatter, W.Hydra, W.Pistol]) {
+      for (const w of FALLBACK_ORDER) {
         if (this.usable(p, w)) {
           want = w;
           break;
@@ -609,9 +759,10 @@ export class World {
       p.switchT = WEAPONS[want].draw ?? RULES.switchTime;
       p.refireT = Math.max(p.refireT, 0);
       p.fanning = false;
+      p.railCharge = 0;
     }
-    // Aim down sights: not with the blade, mid-switch, sliding or lunging.
-    const aiming = inp.ads && p.weapon !== W.Blade && p.switchT <= 0 && p.slideT <= 0 && p.lungeT <= 0;
+    // Aim down sights: not with the blade, mid-switch, sliding or lunging. The Rail Rifle's alt is its optics.
+    const aiming = (inp.ads || (inp.alt && p.weapon === W.Rail)) && p.weapon !== W.Blade && p.switchT <= 0 && p.slideT <= 0 && p.lungeT <= 0;
     p.ads = aiming ? Math.min(1, p.ads + dt / ADS.inTime) : Math.max(0, p.ads - dt / ADS.outTime);
     if (p.switchT > 0) return;
 
@@ -665,6 +816,12 @@ export class World {
         const q = this.meleeTarget(p, BLADE.range);
         if (q) this.damage(q, BLADE.damage, p, 'blade', false);
       }
+    } else if (p.weapon === W.Smg) {
+      this.stepSmg(p, inp);
+    } else if (p.weapon === W.Rail) {
+      this.stepRail(p, inp, dt);
+    } else if (p.weapon === W.Mortar) {
+      this.stepMortar(p, inp);
     } else {
       // Hydra: alt loads (up to 3), releasing alt fires the volley.
       if (inp.alt && p.refireT <= 0 && (p.load > 0 || p.ammo[W.Hydra] > 0)) {
@@ -754,6 +911,217 @@ export class World {
     }
   }
 
+  /** Flechette SMG: darts; alt arms a few seconds of ricochet darts. */
+  private stepSmg(p: Player, inp: Input): void {
+    const r = SMG.ricochet;
+    if (inp.alt && !p.prevAlt && p.ricochetCd <= 0 && p.ammo[W.Smg] >= r.cost) {
+      p.ammo[W.Smg] -= r.cost;
+      p.ricochetT = r.time;
+      p.ricochetCd = r.cooldown;
+      this.fired(p, W.Smg, true);
+    }
+    if (inp.fire && p.refireT <= 0 && p.ammo[W.Smg] > 0) {
+      p.ammo[W.Smg]--;
+      p.refireT += SMG.refire;
+      this.fired(p, W.Smg, false);
+      const bounce = p.ricochetT > 0;
+      this.hitscan(p, SMG.damage, SMG.spread * adsMult(p, ADS.smg.spread), SMG.headMult, SMG.range, 'smg', 0, W.Smg, bounce, SMG.falloff, bounce);
+    }
+  }
+
+  /** Rail Rifle: hold fire to charge, release to shoot. */
+  private stepRail(p: Player, inp: Input, dt: number): void {
+    if (p.ammo[W.Rail] <= 0) {
+      p.railCharge = 0;
+      return;
+    }
+    if (inp.fire && p.refireT <= 0) {
+      p.railCharge = Math.min(1, Math.max(p.railCharge, 1e-3) + dt / RAIL.chargeTime);
+    } else if (!inp.fire && p.railCharge > 0) {
+      const k = p.railCharge;
+      p.railCharge = 0;
+      p.ammo[W.Rail]--;
+      p.refireT = RAIL.refire;
+      this.fired(p, W.Rail, k >= 1);
+      const dmg = RAIL.minDamage + (RAIL.maxDamage - RAIL.minDamage) * k;
+      this.hitscan(p, dmg, RAIL.hipSpread * adsMult(p, ADS.rail.spread), RAIL.headMult, RAIL.range, 'rail', 0, W.Rail, k >= 1);
+    }
+  }
+
+  /** Arc Mortar: bouncing timed charges; alt fires a sticky, alt again detonates it. */
+  private stepMortar(p: Player, inp: Input): void {
+    const s = MORTAR.sticky;
+    if (inp.alt && !p.prevAlt) {
+      const mine = this.projectiles.filter((pr) => pr.kind === 'sticky' && pr.owner === p.id && !pr.dead);
+      if (mine.length > 0) {
+        // Detonate by hand (once armed).
+        if (mine.every((pr) => pr.age >= s.arm)) {
+          for (const pr of mine) this.burst(pr);
+          this.events.push({ type: 'fire', p: p.id, weapon: W.Mortar, alt: true });
+        }
+        return;
+      }
+      if (p.refireT <= 0 && p.ammo[W.Mortar] >= s.cost) {
+        p.ammo[W.Mortar] -= s.cost;
+        p.refireT += s.refire;
+        this.fired(p, W.Mortar, true);
+        this.launch(p, 'sticky', add(scale(dirFromAngles(p.yaw, p.pitch), s.speed), { x: 0, y: s.up, z: 0 }), s.life);
+      }
+      return;
+    }
+    if (inp.fire && p.refireT <= 0 && p.ammo[W.Mortar] > 0) {
+      p.ammo[W.Mortar]--;
+      p.refireT += MORTAR.refire;
+      this.fired(p, W.Mortar, false);
+      this.launch(p, 'mortar', add(scale(dirFromAngles(p.yaw, p.pitch), MORTAR.speed), { x: 0, y: MORTAR.up, z: 0 }), MORTAR.fuse);
+    }
+  }
+
+  // ------------------------------------------------------------- throwables
+
+  /**
+   * Hold G/B to cook the carried throwable, release to throw (B: the alt
+   * throw). A Shard or Overload cooked past its fuse goes off in your hand.
+   * Tripmines plant instead of flying.
+   */
+  private stepThrow(p: Player, inp: Input, dt: number): void {
+    p.throwCd -= dt;
+    const held = p.cookAlt ? inp.throwAlt : inp.throw;
+    if (p.cookT < 0) {
+      if ((inp.throw || inp.throwAlt) && p.nades > 0 && p.nade >= 0 && p.throwCd <= 0 && p.lungeT <= 0) {
+        p.cookT = 0;
+        p.cookAlt = !inp.throw;
+      }
+      return;
+    }
+    p.cookT += dt;
+    const fuse = this.fuseOf(p.nade);
+    if (fuse > 0 && p.cookT >= fuse) {
+      // Held too long.
+      p.nades--;
+      p.cookT = -1;
+      p.throwCd = THROW.cooldown;
+      this.blast(this.center(p), p.nade === T.Overload ? 'overload' : 'shard', p);
+      if (p.nades <= 0) p.nade = -1;
+      return;
+    }
+    if (held) return;
+    const alt = p.cookAlt;
+    const cooked = p.cookT;
+    p.cookT = -1;
+    p.throwCd = THROW.cooldown;
+    p.refireT = Math.max(p.refireT, 0.2);
+    if (p.nade === T.Mine) {
+      if (!this.plantMine(p, alt)) return;
+    } else {
+      const d = dirFromAngles(p.yaw, p.pitch);
+      const roll = alt && p.nade !== T.Haze;
+      const sp = roll ? THROW.roll.speed : THROW.speed;
+      const up = roll ? THROW.roll.up : THROW.up;
+      const vel = add(add(scale(d, sp), scale(p.vel, 0.5)), { x: 0, y: up, z: 0 });
+      const kind: ProjectileKind = p.nade === T.Shard ? 'shard' : p.nade === T.Overload ? 'overload' : 'haze';
+      const left = fuse > 0 ? Math.max(0.05, fuse - cooked) : THROW.haze.fuse;
+      this.launch(p, kind, vel, left, alt);
+    }
+    this.events.push({ type: 'throw', p: p.id, kind: p.nade, alt });
+    p.lastFireT = this.time;
+    p.nades--;
+    if (p.nades <= 0) p.nade = -1;
+  }
+
+  /** Cookable fuse of a throwable kind (0: not cookable). */
+  private fuseOf(nade: number): number {
+    return nade === T.Shard ? THROW.shard.fuse : nade === T.Overload ? THROW.overload.fuse : 0;
+  }
+
+  /** Plant a Tripmine on the surface you're looking at (or at your feet). False if there's no room. */
+  private plantMine(p: Player, wire: boolean): boolean {
+    const m = THROW.mine;
+    const eye = this.eye(p);
+    const d = dirFromAngles(p.yaw, p.pitch);
+    let pos: V3;
+    let normal: V3;
+    const hit = this.col.ray(eye, d, m.reach);
+    if (hit) {
+      normal = hit.normal;
+      pos = add(add(eye, scale(d, hit.t)), scale(normal, 0.03));
+    } else {
+      const g = this.col.groundBelow({ x: p.pos.x, y: p.pos.y + 0.3, z: p.pos.z }, 2);
+      if (g === null) return false;
+      normal = v3(0, 1, 0);
+      pos = { x: p.pos.x, y: g + 0.03, z: p.pos.z };
+    }
+    let end = copy(pos);
+    if (wire) {
+      const w = this.col.ray(pos, normal, m.wire);
+      end = add(pos, scale(normal, w ? w.t : m.wire));
+    }
+    const own = this.mines.filter((x) => x.owner === p.id && !x.dead);
+    if (own.length >= m.max) own[0].dead = true;
+    this.mines.push({ id: this.nextProj++, owner: p.id, team: p.team, pos, normal, wire, end, armAt: this.time + m.arm, dead: false });
+    this.events.push({ type: 'plant', p: p.id, pos: copy(pos), wire });
+    return true;
+  }
+
+  /** Armed mines whose trigger an enemy is in. */
+  private stepMines(): void {
+    const m = THROW.mine;
+    for (const mine of this.mines) {
+      if (mine.dead || this.time < mine.armAt) continue;
+      for (const q of this.players) {
+        if (!q.alive || q.team === mine.team) continue;
+        let trip = false;
+        if (mine.wire) {
+          const len = dist(mine.pos, mine.end);
+          if (len > 0.05) trip = rayBox(mine.pos, norm(sub(mine.end, mine.pos)), bodyBox(q.pos, q.height), len) !== null;
+        } else {
+          const cx = clamp(mine.pos.x, q.pos.x - RADIUS, q.pos.x + RADIUS);
+          const cy = clamp(mine.pos.y, q.pos.y, q.pos.y + q.height);
+          const cz = clamp(mine.pos.z, q.pos.z - RADIUS, q.pos.z + RADIUS);
+          trip = Math.hypot(mine.pos.x - cx, mine.pos.y - cy, mine.pos.z - cz) < m.prox && this.col.clear(mine.pos, this.center(q));
+        }
+        if (trip) {
+          this.detonateMine(mine);
+          break;
+        }
+      }
+    }
+    this.mines = this.mines.filter((x) => !x.dead);
+  }
+
+  private detonateMine(mine: Mine): void {
+    if (mine.dead) return;
+    mine.dead = true;
+    this.blast(add(mine.pos, scale(mine.normal, 0.1)), 'mine', this.players[mine.owner] ?? null);
+  }
+
+  /** Haze clouds expire; chaff scrambles enemy frames inside. */
+  private stepClouds(): void {
+    for (const c of this.clouds) {
+      if (!c.chaff) continue;
+      for (const q of this.players) {
+        if (!q.alive || q.team === c.team) continue;
+        if (dist(this.center(q), c.pos) < c.radius) q.scrambleT = Math.max(q.scrambleT, THROW.haze.scramble);
+      }
+    }
+    this.clouds = this.clouds.filter((c) => this.time < c.until);
+  }
+
+  /** Does Haze block the sight line a→b? (A cloud's middle 85% is opaque.) */
+  hazeBlocks(a: V3, b: V3): boolean {
+    if (this.clouds.length === 0) return false;
+    const ab = sub(b, a);
+    const len = Math.hypot(ab.x, ab.y, ab.z);
+    if (len < 1e-6) return false;
+    const d = scale(ab, 1 / len);
+    for (const c of this.clouds) {
+      const r = c.radius * 0.85 * Math.min(1, (this.time - c.born) / 0.6);
+      const t = clamp(dot(sub(c.pos, a), d), 0, len);
+      if (dist(add(a, scale(d, t)), c.pos) < r) return true;
+    }
+    return false;
+  }
+
   /** The enemy the blade would connect with: along the view, within reach, in front, nothing in between. */
   meleeTarget(p: Player, range: number): Player | null {
     const eye = this.eye(p);
@@ -824,32 +1192,82 @@ export class World {
     weapon: number,
     alt: boolean,
     falloff?: { start: number; end: number; min: number },
+    bounce = false,
   ): void {
     const eye = this.eye(p);
     const dir = this.spreadDir(dirFromAngles(p.yaw, p.pitch), spread);
-    const wall = this.col.ray(eye, dir, range);
+    const end = this.trace(p, eye, dir, range, damage, headMult, kind, knockback, weapon, alt, falloff, 0);
+    // Ricochet darts: a wall hit bounces once.
+    if (bounce && end.wall) {
+      const n = end.wall.normal;
+      const rd = norm(sub(dir, scale(n, 2 * dot(dir, n))));
+      const from = add(end.pos, scale(n, 0.02));
+      this.trace(p, from, rd, SMG.ricochet.bounceRange, damage * SMG.ricochet.bounceMult, headMult, 'ricochet', 0, weapon, true, undefined, end.dist);
+    }
+  }
+
+  /**
+   * One hitscan leg from `from` along `dir`: the nearest frame (head or body),
+   * enemy mine or wall. Emits the tracer and impact, deals the damage. `already`
+   * = distance travelled before this leg (falloff counts it).
+   */
+  private trace(
+    p: Player,
+    from: V3,
+    dir: V3,
+    range: number,
+    damage: number,
+    headMult: number,
+    kind: KillWeapon,
+    knockback: number,
+    weapon: number,
+    alt: boolean,
+    falloff: { start: number; end: number; min: number } | undefined,
+    already: number,
+  ): { pos: V3; wall: { t: number; normal: V3 } | null; dist: number } {
+    const wall = this.col.ray(from, dir, range);
     let maxT = wall ? wall.t : range;
     let victim: Player | null = null;
     let head = false;
     for (const q of this.players) {
       if (!q.alive || q === p || q.team === p.team) continue;
-      const hb = headBox(q);
-      const bb = torsoBox(q);
-      const h1 = rayBox(eye, dir, hb, maxT);
+      const h1 = rayBox(from, dir, headBox(q), maxT);
       if (h1) {
         maxT = h1.t;
         victim = q;
         head = true;
       }
-      const h2 = rayBox(eye, dir, bb, maxT);
+      const h2 = rayBox(from, dir, torsoBox(q), maxT);
       if (h2) {
         maxT = h2.t;
         victim = q;
         head = false;
       }
     }
-    const end = add(eye, scale(dir, maxT));
-    this.events.push({ type: 'tracer', p: p.id, from: eye, to: end, weapon, alt });
+    // Enemy Tripmines can be shot off the wall.
+    let mineHit: Mine | null = null;
+    for (const m of this.mines) {
+      if (m.dead || m.team === p.team) continue;
+      const r = 0.2;
+      const h = rayBox(from, dir, { min: { x: m.pos.x - r, y: m.pos.y - r, z: m.pos.z - r }, max: { x: m.pos.x + r, y: m.pos.y + r, z: m.pos.z + r } }, maxT);
+      if (h) {
+        maxT = h.t;
+        mineHit = m;
+        victim = null;
+      }
+    }
+    const end = add(from, scale(dir, maxT));
+    this.events.push({ type: 'tracer', p: p.id, from, to: end, weapon, alt });
+    const scaled = (dmg: number): number => {
+      const travelled = already + maxT;
+      if (!falloff || travelled <= falloff.start) return dmg;
+      const k = Math.min(1, (travelled - falloff.start) / Math.max(1e-6, falloff.end - falloff.start));
+      return dmg * (1 - k * (1 - falloff.min));
+    };
+    if (mineHit) {
+      this.detonateMine(mineHit);
+      return { pos: end, wall: null, dist: already + maxT };
+    }
     if (victim) {
       if (knockback > 0) {
         victim.vel.x += dir.x * knockback;
@@ -857,28 +1275,19 @@ export class World {
         victim.vel.y += Math.max(0, dir.y * knockback) + 3;
         victim.onGround = false;
       }
-      let dmg = damage * (head ? headMult : 1);
-      if (falloff && maxT > falloff.start) {
-        const k = Math.min(1, (maxT - falloff.start) / Math.max(1e-6, falloff.end - falloff.start));
-        dmg *= 1 - k * (1 - falloff.min);
-      }
-      this.damage(victim, dmg, p, kind, head);
-    } else if (wall) {
+      this.damage(victim, scaled(damage * (head ? headMult : 1)), p, kind, head);
+      return { pos: end, wall: null, dist: already + maxT };
+    }
+    if (wall) {
       this.events.push({ type: 'impact', pos: end, normal: wall.normal, weapon });
       // Attack / defend: the shot hit the shield generator.
       const gen = this.assault?.shootable(p.team);
       if (gen) {
-        const h = rayBox(eye, dir, gen, wall.t + 0.01);
-        if (h && h.t >= wall.t - 0.01) {
-          let dmg = damage;
-          if (falloff && maxT > falloff.start) {
-            const k = Math.min(1, (maxT - falloff.start) / Math.max(1e-6, falloff.end - falloff.start));
-            dmg *= 1 - k * (1 - falloff.min);
-          }
-          this.assault!.damageGen(this, p, dmg, 'shot', end);
-        }
+        const h = rayBox(from, dir, gen, wall.t + 0.01);
+        if (h && h.t >= wall.t - 0.01) this.assault!.damageGen(this, p, scaled(damage), 'shot', end);
       }
     }
+    return { pos: end, wall, dist: already + maxT };
   }
 
   private spreadDir(d: V3, spread: number): V3 {
@@ -932,6 +1341,17 @@ export class World {
     victim.load = 0;
     victim.lungeT = 0;
     victim.fanning = false;
+    victim.railCharge = 0;
+    victim.blindT = 0;
+    // Its sticky charges fizzle; a grenade it was cooking drops, still live.
+    for (const pr of this.projectiles) if (pr.kind === 'sticky' && pr.owner === victim.id) pr.dead = true;
+    if (victim.cookT >= 0 && (victim.nade === T.Shard || victim.nade === T.Overload)) {
+      const pos = this.center(victim);
+      const left = Math.max(0.05, this.fuseOf(victim.nade) - victim.cookT);
+      const kind: ProjectileKind = victim.nade === T.Shard ? 'shard' : 'overload';
+      this.projectiles.push({ id: this.nextProj++, kind, owner: victim.id, team: victim.team, pos, prev: copy(pos), vel: { ...victim.vel, y: 1 }, age: 0, dead: false, fuse: left, alt: false });
+    }
+    victim.cookT = -1;
     if (!scored) {
       // dev kill: no score change
     } else if (killer && killer !== victim) {
@@ -956,18 +1376,23 @@ export class World {
 
   // ------------------------------------------------------------ projectiles
 
-  private launch(p: Player, kind: 'rocket' | 'emp', vel: V3): void {
+  private launch(p: Player, kind: ProjectileKind, vel: V3, fuse = 0, alt = false): void {
     const eye = this.eye(p);
     const d = norm(vel);
-    // Muzzle a little ahead; if a wall is closer than that it goes off right there.
+    // Muzzle a little ahead; if a wall is closer than that it goes off right there
+    // (thrown and sticky things drop there instead).
     const wall = this.col.ray(eye, d, 0.6);
+    let pos = add(eye, scale(d, 0.6));
     if (wall) {
       const at = add(eye, scale(d, Math.max(0, wall.t - 0.05)));
-      this.explode(at, kind, p);
-      return;
+      if (kind === 'rocket' || kind === 'emp' || kind === 'mortar') {
+        this.blast(at, kind, p);
+        return;
+      }
+      pos = at;
+      vel = v3();
     }
-    const pos = add(eye, scale(d, 0.6));
-    this.projectiles.push({ id: this.nextProj++, kind, owner: p.id, team: p.team, pos, prev: copy(pos), vel, age: 0, dead: false });
+    this.projectiles.push({ id: this.nextProj++, kind, owner: p.id, team: p.team, pos, prev: copy(pos), vel, age: 0, dead: false, fuse, alt });
   }
 
   private stepProjectiles(dt: number): void {
@@ -975,54 +1400,118 @@ export class World {
       if (pr.dead) continue;
       pr.prev = copy(pr.pos);
       pr.age += dt;
-      if (pr.kind === 'emp') pr.vel.y -= MOVE.gravity * dt;
-      const stepLen = Math.hypot(pr.vel.x, pr.vel.y, pr.vel.z) * dt;
-      const d = norm(pr.vel);
-      const wall = this.col.ray(pr.pos, d, stepLen);
-      let tHit = wall ? wall.t : stepLen;
-      let hitPlayer: Player | null = null;
-      for (const q of this.players) {
-        if (!q.alive || q.id === pr.owner) continue;
-        if (pr.kind === 'emp' && q.team === pr.team) continue;
-        const bb = bodyBox(q.pos, q.height, RADIUS + PROJECTILE_PAD);
-        const h = rayBox(pr.pos, d, bb, tHit);
-        if (h) {
-          tHit = h.t;
-          hitPlayer = q;
-        }
-      }
       const owner = this.players[pr.owner] ?? null;
-      if (hitPlayer) {
-        this.explode(add(pr.pos, scale(d, tHit)), pr.kind, owner);
-        pr.dead = true;
-      } else if (wall) {
-        const at = add(pr.pos, scale(d, Math.max(0, wall.t - 0.05)));
-        if (pr.kind === 'rocket') {
-          this.explode(at, 'rocket', owner);
-          pr.dead = true;
-        } else {
-          // EMP charge bounces.
-          const vn = dot(pr.vel, wall.normal);
-          pr.vel = scale(sub(pr.vel, scale(wall.normal, 2 * vn)), 0.5);
-          pr.pos = add(at, scale(wall.normal, 0.05));
-          if (Math.abs(vn) > 3) this.events.push({ type: 'bounce', pos: copy(pr.pos) });
+      if (pr.stuckTo !== undefined) {
+        // A sticky on a frame rides along; if the frame goes down it drops off.
+        if (pr.stuckTo >= 0) {
+          const q = this.players[pr.stuckTo];
+          if (q?.alive) pr.pos = add(q.pos, pr.stuckOff!);
+          else {
+            pr.stuckTo = undefined;
+            pr.vel = v3();
+          }
         }
-      } else {
-        pr.pos = add(pr.pos, scale(pr.vel, dt));
       }
-      if (!pr.dead && pr.kind === 'emp' && pr.age >= CARBINE.emp.fuse) {
-        this.explode(pr.pos, 'emp', owner);
-        pr.dead = true;
-      }
-      if (!pr.dead && (pr.age > 8 || pr.pos.y < this.map.killY)) pr.dead = true;
+      if (pr.stuckTo === undefined) this.moveProjectile(pr, owner, dt);
+      if (!pr.dead && pr.fuse > 0 && pr.age >= pr.fuse) this.burst(pr);
+      if (!pr.dead && ((pr.fuse <= 0 && pr.age > 8) || pr.pos.y < this.map.killY)) pr.dead = true;
     }
     this.projectiles = this.projectiles.filter((pr) => !pr.dead);
   }
 
+  private moveProjectile(pr: Projectile, owner: Player | null, dt: number): void {
+    if (pr.kind !== 'rocket') pr.vel.y -= MOVE.gravity * dt;
+    const stepLen = Math.hypot(pr.vel.x, pr.vel.y, pr.vel.z) * dt;
+    if (stepLen < 1e-6) return;
+    const d = norm(pr.vel);
+    const wall = this.col.ray(pr.pos, d, stepLen);
+    let tHit = wall ? wall.t : stepLen;
+    let hitPlayer: Player | null = null;
+    for (const q of this.players) {
+      if (!q.alive || q.id === pr.owner) continue;
+      if (pr.kind !== 'rocket' && q.team === pr.team) continue;
+      const bb = bodyBox(q.pos, q.height, RADIUS + PROJECTILE_PAD);
+      const h = rayBox(pr.pos, d, bb, tHit);
+      if (h) {
+        tHit = h.t;
+        hitPlayer = q;
+      }
+    }
+    const at = add(pr.pos, scale(d, Math.max(0, tHit - 0.05)));
+    const k = pr.kind;
+    if (hitPlayer) {
+      if (k === 'rocket' || k === 'emp' || k === 'mortar') {
+        this.blast(add(pr.pos, scale(d, tHit)), k, owner);
+        pr.dead = true;
+      } else if (k === 'sticky') {
+        pr.pos = at;
+        pr.stuckTo = hitPlayer.id;
+        pr.stuckOff = sub(at, hitPlayer.pos);
+        pr.vel = v3();
+        this.events.push({ type: 'stick', pos: copy(at), frame: hitPlayer.id });
+      } else {
+        // Grenades glance off frames.
+        pr.pos = at;
+        pr.vel = { x: -pr.vel.x * 0.25, y: pr.vel.y * 0.5, z: -pr.vel.z * 0.25 };
+      }
+      return;
+    }
+    if (!wall) {
+      pr.pos = add(pr.pos, scale(pr.vel, dt));
+      return;
+    }
+    if (k === 'rocket') {
+      this.blast(at, 'rocket', owner);
+      pr.dead = true;
+      return;
+    }
+    if (k === 'sticky') {
+      pr.pos = at;
+      pr.stuckTo = -1;
+      pr.vel = v3();
+      this.events.push({ type: 'stick', pos: copy(at), frame: -1 });
+      return;
+    }
+    // Bounce: the EMP charge keeps half of everything; mortar charges and grenades
+    // lose more against the surface than along it, so they roll to a stop.
+    const n = wall.normal;
+    const vn = dot(pr.vel, n);
+    const normal = scale(n, vn);
+    const along = sub(pr.vel, normal);
+    if (k === 'emp') pr.vel = scale(sub(pr.vel, scale(n, 2 * vn)), 0.5);
+    else {
+      const rest = k === 'mortar' ? MORTAR.restitution : THROW.restitution;
+      pr.vel = sub(scale(along, 0.8), scale(normal, rest));
+      if (n.y > 0.7 && Math.abs(vn) < 1.5) pr.vel.y = 0;
+    }
+    pr.pos = add(at, scale(n, 0.05));
+    if (Math.abs(vn) > 3) this.events.push({ type: 'bounce', pos: copy(pr.pos) });
+  }
+
+  /** A projectile goes off where it is. */
+  private burst(pr: Projectile): void {
+    if (pr.dead) return;
+    pr.dead = true;
+    this.blast(pr.pos, pr.kind, this.players[pr.owner] ?? null, pr.alt);
+  }
+
+  /** Kept for callers outside the sim's own code. */
   explode(pos: V3, kind: 'rocket' | 'emp', owner: Player | null): void {
-    const emp = kind === 'emp';
-    const radius = emp ? CARBINE.emp.radius : HYDRA.radius;
-    this.events.push({ type: 'explode', pos: copy(pos), radius, kind, owner: owner ? owner.id : -1 });
+    this.blast(pos, kind, owner);
+  }
+
+  blast(pos: V3, kind: BlastKind, owner: Player | null, alt = false): void {
+    const b = blastOf(kind);
+    this.events.push({ type: 'explode', pos: copy(pos), radius: b.radius, kind, owner: owner ? owner.id : -1 });
+    if (kind === 'haze') {
+      const team = owner ? owner.team : -1;
+      this.clouds.push({ id: this.nextProj++, pos: copy(pos), radius: b.radius, born: this.time, until: this.time + THROW.haze.life, chaff: alt, team, owner: owner ? owner.id : -1 });
+      return;
+    }
+    if (kind === 'overload') {
+      this.overload(pos, owner);
+      return;
+    }
     for (const q of this.players) {
       if (!q.alive) continue;
       const self = owner !== null && q.id === owner.id;
@@ -1032,35 +1521,57 @@ export class World {
       const cy = clamp(pos.y, q.pos.y, q.pos.y + q.height);
       const cz = clamp(pos.z, q.pos.z - RADIUS, q.pos.z + RADIUS);
       const dd = Math.hypot(pos.x - cx, pos.y - cy, pos.z - cz);
-      if (dd > radius) continue;
+      if (dd > b.radius) continue;
       if (!this.col.clear(pos, this.center(q)) && !this.col.clear(pos, this.eye(q))) continue;
-      const f = 1 - (1 - HYDRA.edge) * (dd / radius);
-      if (emp) {
+      const f = 1 - (1 - b.edge) * (dd / b.radius);
+      if (kind === 'emp') {
         const e = CARBINE.emp;
         q.shield = 0;
         q.armour = Math.max(0, q.armour - e.armourStrip);
         q.scrambleT = Math.max(q.scrambleT, e.scramble * (self ? 0.5 : 1));
-        this.damage(q, e.damage * f * (self ? RULES.selfDamage : 1), owner, 'emp', false);
-      } else {
-        if (!self) {
-          const away = norm(sub(this.center(q), pos));
-          const k = HYDRA.knockback * f;
-          q.vel.x += away.x * k;
-          q.vel.z += away.z * k;
-          q.vel.y += Math.max(0, away.y) * k + k * 0.35;
-          q.onGround = false;
-        }
-        this.damage(q, HYDRA.damage * f * (self ? RULES.selfDamage : 1), owner, 'hydra', false);
+      } else if (!self && b.knockback > 0) {
+        const away = norm(sub(this.center(q), pos));
+        const k = b.knockback * f;
+        q.vel.x += away.x * k;
+        q.vel.z += away.z * k;
+        q.vel.y += Math.max(0, away.y) * k + k * 0.35;
+        q.onGround = false;
       }
+      this.damage(q, b.damage * f * (self ? RULES.selfDamage : 1), owner, b.kill, false);
     }
+    // Blasts set off Tripmines nearby.
+    for (const m of this.mines) if (!m.dead && dist(m.pos, pos) < b.radius * 0.8 && this.col.clear(pos, add(m.pos, scale(m.normal, 0.1)))) this.detonateMine(m);
     // Attack / defend: splash on the shield generator (EMP charges overload it).
     const gen = owner ? this.assault?.shootable(owner.team) : null;
     if (gen && owner) {
       const dd = boxDist(pos, gen);
-      if (dd <= radius) {
-        const f = 1 - (1 - HYDRA.edge) * (dd / radius);
-        this.assault!.damageGen(this, owner, (emp ? CARBINE.emp.damage : HYDRA.damage) * f, emp ? 'emp' : 'blast', pos);
+      if (dd <= b.radius) {
+        const f = 1 - (1 - b.edge) * (dd / b.radius);
+        this.assault!.damageGen(this, owner, b.damage * f, kind === 'emp' ? 'emp' : 'blast', pos);
       }
+    }
+  }
+
+  /** Overload grenade: whites out the optics of enemies (and the thrower) who can see it, worst when looking at it. */
+  private overload(pos: V3, owner: Player | null): void {
+    const o = THROW.overload;
+    for (const q of this.players) {
+      if (!q.alive) continue;
+      const self = owner !== null && q.id === owner.id;
+      if (!self && owner && q.team === owner.team) continue;
+      const eye = this.eye(q);
+      const d = dist(eye, pos);
+      if (d > o.radius || !this.col.clear(pos, eye)) continue;
+      const facing = d < 0.5 ? 1 : dot(dirFromAngles(q.yaw, q.pitch), scale(sub(pos, eye), 1 / d));
+      const look = clamp((facing + 0.2) / 1.2, 0, 1);
+      const amount = (o.minBlind + (o.blind - o.minBlind) * look) * (1 - 0.5 * (d / o.radius));
+      if (amount <= q.blindT) continue;
+      q.blindT = amount;
+      if (owner && !self) {
+        q.lastAttacker = owner.id;
+        q.lastAttackT = this.time;
+      }
+      this.events.push({ type: 'blind', p: q.id, amount });
     }
   }
 
@@ -1100,9 +1611,21 @@ export class World {
       case 'shield':
         return p.shield < 100;
       case 'hydra':
-        return !p.has[W.Hydra] || p.ammo[W.Hydra] < WEAPONS[W.Hydra].maxAmmo;
+      case 'rail':
+      case 'mortar': {
+        const w = PICKUP_WEAPON[kind]!;
+        return !p.has[w] || p.ammo[w] < WEAPONS[w].maxAmmo;
+      }
       case 'ammo':
         return WEAPONS.some((w, i) => w.pickupAmmo > 0 && p.has[i] && p.ammo[i] < w.maxAmmo);
+      case 'shard':
+      case 'overload':
+      case 'haze':
+      case 'mine': {
+        // A different kind replaces what you carry; the same kind tops it up.
+        const t = PICKUP_THROWABLE[kind]!;
+        return p.nade !== t || p.nades < THROWABLES[t].max;
+      }
     }
   }
 
@@ -1125,14 +1648,34 @@ export class World {
         p.shield = 100;
         break;
       case 'hydra':
-        p.has[W.Hydra] = true;
-        give(W.Hydra, WEAPONS[W.Hydra].pickupAmmo);
+      case 'rail':
+      case 'mortar': {
+        const w = PICKUP_WEAPON[kind]!;
+        p.has[w] = true;
+        give(w, WEAPONS[w].pickupAmmo);
         break;
+      }
       case 'ammo':
         give(W.Carbine, WEAPONS[W.Carbine].pickupAmmo);
         give(W.Scatter, WEAPONS[W.Scatter].pickupAmmo);
+        if (p.has[W.Smg]) give(W.Smg, WEAPONS[W.Smg].pickupAmmo);
         if (p.has[W.Hydra]) give(W.Hydra, 6);
+        if (p.has[W.Rail]) give(W.Rail, 3);
+        if (p.has[W.Mortar]) give(W.Mortar, 5);
         break;
+      case 'shard':
+      case 'overload':
+      case 'haze':
+      case 'mine': {
+        const t = PICKUP_THROWABLE[kind]!;
+        if (p.nade !== t) {
+          p.nade = t;
+          p.nades = 0;
+          p.cookT = -1;
+        }
+        p.nades = Math.min(THROWABLES[t].max, p.nades + THROWABLES[t].pickup);
+        break;
+      }
     }
     return true;
   }

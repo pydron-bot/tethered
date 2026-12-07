@@ -15,7 +15,26 @@ import { TICK, type KillWeapon } from './world.ts';
 export const REPORT_VERSION = 1;
 
 /** Every way a link gets severed, in a fixed order (heat points store the index). */
-export const KILL_WEAPONS: readonly KillWeapon[] = ['carbine', 'emp', 'scatter', 'slug', 'hydra', 'pistol', 'fan', 'blade', 'lunge', 'spine', 'fall'];
+export const KILL_WEAPONS: readonly KillWeapon[] = [
+  'carbine',
+  'emp',
+  'scatter',
+  'slug',
+  'smg',
+  'ricochet',
+  'hydra',
+  'rail',
+  'mortar',
+  'sticky',
+  'pistol',
+  'fan',
+  'blade',
+  'lunge',
+  'spine',
+  'shard',
+  'mine',
+  'fall',
+];
 
 /** Time-to-kill histogram: bins of TTK_BIN seconds, the last one open-ended. */
 export const TTK_BIN = 0.25;

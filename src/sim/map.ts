@@ -40,7 +40,11 @@ export interface MapBox extends Box {
   team: number;
 }
 
-export type PickupKind = 'health' | 'armour' | 'plating' | 'shield' | 'hydra' | 'ammo';
+export type PickupKind = 'health' | 'armour' | 'plating' | 'shield' | 'hydra' | 'ammo' | 'rail' | 'mortar' | 'shard' | 'overload' | 'haze' | 'mine';
+
+/** Pickup kind → the weapon slot it gives (power weapons), or the throwable it gives. */
+export const PICKUP_WEAPON: Partial<Record<PickupKind, number>> = { hydra: 2, rail: 6, mortar: 7 };
+export const PICKUP_THROWABLE: Partial<Record<PickupKind, number>> = { shard: 0, overload: 1, haze: 2, mine: 3 };
 
 export interface PickupDef {
   kind: PickupKind;
@@ -190,6 +194,9 @@ export function refineryYard(): GameMap {
   mirrorPick('health', 10, 0, 8, 15, true);
   mirrorPick('ammo', 23, 0, 5, 15, true);
   mirrorPick('ammo', 18, 3, 20.75, 15, true);
+  // A Mortar each side of the middle (no Rail Rifle: the yard is too tight), Overloads out on the flanks.
+  mirrorPick('mortar', 11, 0, 0, 25, false);
+  mirrorPick('overload', 11, 0, 15, 25, true);
 
   const companySpawns: V3[] = [
     { x: 32, y: 3, z: -6 },
@@ -419,6 +426,12 @@ export function oreTerminal(): GameMap {
   pick('ammo', 29, 2.5, 37, 15);
   pick('ammo', 10, 0, 22, 15);
   pick('health', 24, 0, 31, 15);
+  pickups.push({ kind: 'rail', pos: { x: 0, y: R1, z: -20 }, respawn: 30 }); // pump-house roof: the sniper's perch
+  pickups.push({ kind: 'mortar', pos: { x: 0, y: 0, z: 33 }, respawn: 25 }); // quay, below the crane
+  pick('shard', 11, 0, 3, 20);
+  pick('overload', 31, 0, -9, 25);
+  pick('haze', 33, 0, 15, 25);
+  pick('mine', 13, 0, 33, 30);
 
   const companySpawns: V3[] = [
     { x: 58, y: 3, z: -8 },
@@ -681,6 +694,13 @@ export function deepcutStation(): GameMap {
   pk('ammo', 76, 0, 18, 15);
   pk('health', 76, 0, -18, 15);
   pk('plating', 74, 0, 0, 20);
+  pk('rail', 1, 0, 29, 30);
+  pk('mortar', -47, 0, -21, 25);
+  pk('overload', -71, 2.5, 29, 25);
+  pk('haze', -31, 0, 9, 25);
+  pk('shard', -81, 0, -11, 20);
+  pk('shard', 29, 0, -31, 20);
+  pk('mine', 59, 0, -31, 30);
 
   const lamps: V3[] = [
     { x: -100, y: 8, z: 0 },

@@ -53,6 +53,7 @@ describe('bot weapon knowledge', () => {
     place(dummy, 12, 0, Math.PI / 2);
     me.ammo[W.Carbine] = 0;
     me.ammo[W.Scatter] = 0;
+    me.ammo[W.Smg] = 0;
     dummy.health = 100;
     dummy.armour = 0;
     run(4, () => ({ yaw: Math.PI / 2 }));
@@ -68,6 +69,7 @@ describe('bot weapon knowledge', () => {
     place(dummy, 0, 0, -Math.PI / 2);
     me.ammo[W.Carbine] = 0;
     me.ammo[W.Scatter] = 0;
+    me.ammo[W.Smg] = 0;
     dummy.armour = 100;
     let usedBlade = false;
     run(5, () => ({ yaw: -Math.PI / 2 }), () => {
@@ -90,6 +92,7 @@ describe('bot aim', () => {
     me.ammo[W.Hydra] = 30;
     me.ammo[W.Carbine] = 0;
     me.ammo[W.Scatter] = 0;
+    me.ammo[W.Smg] = 0;
     dummy.health = 1e6;
     run(6, (t) => ({ yaw: Math.PI / 2, mx: Math.floor(t / 1.2) % 2 ? 1 : -1 }));
     return 1e6 - dummy.health;

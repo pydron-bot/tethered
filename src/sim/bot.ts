@@ -24,8 +24,45 @@ import {
 import { findPath, nearestNode, type NavGraph, type NavLink } from './nav.ts';
 import { MOVE } from './physics.ts';
 import { Rng } from './rng.ts';
-import { BLADE, HYDRA, PISTOL, W } from './weapons.ts';
-import { Dodge, idleInput, type Input, type Player, type World } from './world.ts';
+import { BLADE, HYDRA, MORTAR, PISTOL, RAIL, T, THROW, W, WEAPONS } from './weapons.ts';
+import { Dodge, idleInput, type Input, type Mine, type Player, type World } from './world.ts';
+
+/**
+ * Pitch to lob something launched at `speed` along the view plus `up` straight
+ * up, under gravity, so it comes down `dx` m away (flat) and `dy` m higher. The
+ * low (direct) arc; the steepest useful pitch when it's out of reach.
+ */
+export function lobPitch(speed: number, up: number, dx: number, dy: number, gravity = MOVE.gravity): number {
+  const heightAt = (th: number): number => {
+    const vh = Math.cos(th) * speed;
+    const t = dx / Math.max(0.1, vh);
+    return (Math.sin(th) * speed + up) * t - 0.5 * gravity * t * t;
+  };
+  let lo = -1.2;
+  let hi = 0.75;
+  if (heightAt(hi) < dy) return hi;
+  if (heightAt(lo) > dy) return lo;
+  for (let i = 0; i < 24; i++) {
+    const mid = (lo + hi) / 2;
+    if (heightAt(mid) < dy) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+/** A point along a lob from `eye` towards `at`: aiming at it gives the lob pitch. */
+function lobPoint(eye: V3, at: V3, speed: number, up: number): V3 {
+  const d = distXZ(eye, at);
+  const th = lobPitch(speed, up, d, at.y - eye.y);
+  return { x: at.x, y: eye.y + Math.tan(th) * d, z: at.z };
+}
+
+/** A throw being wound up: hold until `release`, aimed at `at` (null: straight down, a mine at our feet). */
+interface ThrowPlan {
+  release: number;
+  alt: boolean;
+  at: V3 | null;
+}
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
 
@@ -79,7 +116,20 @@ export function makeProfile(name: string, difficulty: Difficulty, rng: Rng): Bot
 }
 
 /** Pickup value as a distance multiplier: a full armour suit is worth walking further for. */
-const PICKUP_PULL: Record<PickupKind, number> = { armour: 0.6, shield: 0.7, hydra: 0.8, plating: 1, health: 1, ammo: 1 };
+const PICKUP_PULL: Record<PickupKind, number> = {
+  armour: 0.6,
+  shield: 0.7,
+  hydra: 0.8,
+  rail: 0.85,
+  mortar: 0.9,
+  plating: 1,
+  health: 1,
+  ammo: 1,
+  shard: 1.3,
+  overload: 1.3,
+  haze: 1.4,
+  mine: 1.3,
+};
 
 /** Shared per-team notes so bots don't all chase the same pickup. */
 export class TeamBoard {
@@ -183,6 +233,12 @@ export class Bot {
   private objKey = '';
   /** Point on the generator to shoot at when nobody's in sight, or null. */
   private genAim: V3 | null = null;
+  /** A throwable being wound up (see ThrowPlan). */
+  private throwPlan: ThrowPlan | null = null;
+  /** An enemy Tripmine we've spotted and mean to shoot off the wall. */
+  private mineAim: Mine | null = null;
+  /** Rail Rifle: charge to reach before letting go. */
+  private railWant = 1;
 
   constructor(world: World, nav: NavGraph, board: TeamBoard, id: number, profile: BotProfile, seed: number) {
     this.world = world;
@@ -250,8 +306,12 @@ export class Bot {
     this.aim(dt, tgt, seen);
     inp.yaw = this.yaw;
     inp.pitch = this.pitch;
-    if (!seen && this.genAim) this.shootGen(inp);
+    if (this.throwPlan) {
+      // Winding up a throw: hands busy.
+    } else if (!seen && this.genAim) this.shootGen(inp);
+    else if ((!tgt || !seen) && this.mineAim) this.shootMine(inp);
     else this.shoot(tgt, seen, inp);
+    this.throwables(tgt, seen, inp);
     this.move(dt, tgt, seen, inp);
     this.evade(tgt, seen, inp);
     return inp;
@@ -270,6 +330,8 @@ export class Bot {
     this.dodged.clear();
     this.objSpot = null;
     this.genAim = null;
+    this.throwPlan = null;
+    this.mineAim = null;
   }
 
   // ------------------------------------------------------------- perception
@@ -288,11 +350,14 @@ export class Bot {
       if (d > BOT_SIGHT) continue;
       const toQ = norm(sub(w.center(q), eye));
       const inFov = dot(toQ, view) > Math.cos((BOT_FOV_DEG * Math.PI) / 180) || d < 5;
-      const heard = w.time - q.lastFireT < 0.4 && d < BOT_HEARING;
+      // A rail shot's trail gives the shooter away from much further off.
+      const heard = w.time - q.lastFireT < 0.4 && (d < BOT_HEARING || (q.weapon === W.Rail && d < RAIL.revealRange));
       const hurtByQ = me.lastAttacker === q.id && w.time - me.lastAttackT < 0.5;
       if (!inFov && !heard && !hurtByQ) continue;
-      const los = w.col.clear(eye, w.eye(q)) || w.col.clear(eye, w.center(q));
-      if (los && inFov) {
+      // Haze hides frames (a zoomed Rail Rifle's thermal optics see through it); an Overload whites us out.
+      const thermal = me.weapon === W.Rail && me.ads > 0.5;
+      const los = (w.col.clear(eye, w.eye(q)) || w.col.clear(eye, w.center(q))) && (thermal || !w.hazeBlocks(eye, w.center(q)));
+      if (los && inFov && me.blindT < 0.4) {
         this.visible.add(q.id);
         let score = d;
         if (q.id === this.target) score -= 10;
@@ -329,6 +394,20 @@ export class Bot {
       const q = w.players[this.target];
       if (!q.alive || w.time - this.lastKnownT > 3) this.target = -1;
     }
+    // Enemy Tripmines in view (the laser or the blinking light): shoot them off the wall.
+    if (this.mineAim && (this.mineAim.dead || dist(eye, this.mineAim.pos) > 30)) this.mineAim = null;
+    if (!this.mineAim && me.blindT < 0.4 && w.mines.length > 0) {
+      for (const m of w.mines) {
+        if (m.dead || m.team === me.team) continue;
+        const d = dist(eye, m.pos);
+        if (d > 25 || d < 3) continue;
+        if (dot(norm(sub(m.pos, eye)), view) < Math.cos((BOT_FOV_DEG * Math.PI) / 180)) continue;
+        if (!this.rng.chance(0.25 + this.profile.tactics * 0.5)) continue;
+        if (!w.col.clear(eye, add(m.pos, scale(m.normal, 0.15)))) continue;
+        this.mineAim = m;
+        break;
+      }
+    }
   }
 
   // ------------------------------------------------------------------ goals
@@ -361,8 +440,8 @@ export class Bot {
       }
     }
     // 2. Power weapon and overshield: contested, worth a detour.
-    if (!me.has[W.Hydra] || me.ammo[W.Hydra] < 4) {
-      const pk = this.bestPickup(['hydra'], 30);
+    if (!me.has[W.Hydra] || me.ammo[W.Hydra] < 4 || !me.has[W.Rail] || me.ammo[W.Rail] < 3 || !me.has[W.Mortar] || me.ammo[W.Mortar] < 4) {
+      const pk = this.bestPickup(['hydra', 'rail', 'mortar'], 30);
       if (pk >= 0) return this.setPickupGoal(pk);
     }
     if (me.shield < 30 && (a > 0.45 || !seen)) {
@@ -418,7 +497,7 @@ export class Bot {
       return;
     }
     if (this.goalKind !== 'roam' || !this.goal || distXZ(me.pos, this.goal) < 2.5) {
-      const pk = this.bestPickup(['plating', 'armour', 'health', 'ammo', 'hydra', 'shield'], 80, 0, true, true);
+      const pk = this.bestPickup(['plating', 'armour', 'health', 'ammo', 'hydra', 'rail', 'mortar', 'shield'], 80, 0, true, true);
       if (pk >= 0 && this.rng.chance(0.6)) this.setGoal('roam', w.pickups[pk].def.pos);
       else {
         // Middle of the map, where fights happen.
@@ -593,12 +672,89 @@ export class Bot {
     } else if (me.weapon === W.Scatter) {
       if (d > 9) inp.alt = true;
       else inp.fire = true;
-    } else if (me.weapon === W.Pistol) inp.fire = true;
+    } else if (me.weapon === W.Pistol || me.weapon === W.Smg) inp.fire = true;
+    else if (me.weapon === W.Mortar) {
+      if (d > 5) inp.fire = true;
+    } else if (me.weapon === W.Rail) inp.fire = me.railCharge < 1;
+  }
+
+  /** Shoot a spotted enemy Tripmine off the wall (hitscan weapons; else just keep clear of it). */
+  private shootMine(inp: Input): void {
+    const w = this.world;
+    const me = this.me;
+    const m = this.mineAim!;
+    const hitscan = me.weapon === W.Carbine || me.weapon === W.Smg || me.weapon === W.Pistol || me.weapon === W.Rail;
+    if (!hitscan) return;
+    const eye = w.eye(me);
+    const d = dist(eye, m.pos);
+    const view = dirFromAngles(this.yaw, this.pitch);
+    const off = Math.acos(clamp(dot(view, norm(sub(m.pos, eye))), -1, 1));
+    const on = off < Math.atan2(0.15, d) + 0.01;
+    if (me.weapon === W.Rail) inp.fire = !on;
+    else if (on) inp.fire = true;
+  }
+
+  /**
+   * Throwables. Shard at a target at mid range (or round the corner it went
+   * behind), Overload before pushing in, Haze to cover a retreat, Tripmine on
+   * the floor by a pickup or the objective when nobody's about. Throws are
+   * wound up for a moment (smarter bots cook Shards so they can't be dodged).
+   */
+  private throwables(tgt: Player | null, seen: boolean, inp: Input): void {
+    const w = this.world;
+    const me = this.me;
+    const plan = this.throwPlan;
+    if (plan) {
+      if (w.time < plan.release && me.nades > 0) {
+        if (plan.alt) inp.throwAlt = true;
+        else inp.throw = true;
+      } else this.throwPlan = null;
+      return;
+    }
+    if (me.nade < 0 || me.nades <= 0 || me.throwCd > 0 || me.cookT >= 0 || me.load > 0 || me.railCharge > 0) return;
+    const t = this.profile.tactics;
+    const a = this.profile.aggression;
+    const ready = tgt && seen && w.time - this.acquiredAt > this.profile.reaction * 1.5;
+    const d = tgt ? distXZ(me.pos, tgt.pos) : 99;
+    const go = (alt: boolean, at: V3 | null, hold: number): void => {
+      this.throwPlan = { release: w.time + Math.max(0.05, hold), alt, at };
+      if (alt) inp.throwAlt = true;
+      else inp.throw = true;
+    };
+    if (me.nade === T.Shard) {
+      if (ready && d > 7 && d < 26 && this.rng.chance(0.004 + a * 0.006)) {
+        const flight = d / THROW.speed + 0.25;
+        return go(false, { ...tgt!.pos }, t > 0.6 ? Math.min(0.9, THROW.shard.fuse - flight - 0.3) : 0.05);
+      }
+      // Flush them out of the corner they ducked behind.
+      if (tgt && !seen && this.lastKnown && w.time - this.lastKnownT < 2 && t > 0.45) {
+        const dl = distXZ(me.pos, this.lastKnown);
+        if (dl > 7 && dl < 20 && this.rng.chance(0.01)) return go(false, { ...this.lastKnown }, 0.3);
+      }
+    } else if (me.nade === T.Overload) {
+      if (ready && d > 5 && d < 16 && a > 0.35 && this.rng.chance(0.006)) return go(false, { ...tgt!.pos }, 0.05);
+    } else if (me.nade === T.Haze) {
+      // Covering a retreat: drop it between us and them.
+      if (ready && this.losing(tgt!) && d < 28 && this.rng.chance(0.05 * (0.3 + t))) {
+        const mid = add(me.pos, scale(norm(sub(tgt!.pos, me.pos)), Math.min(4, d / 2)));
+        return go(t > 0.7, mid, 0.05);
+      }
+    } else if (me.nade === T.Mine) {
+      if (tgt && seen) return;
+      const near = (pos: V3) => distXZ(me.pos, pos) < 3 && Math.abs(me.pos.y - pos.y) < 1;
+      const spot = w.pickups.some((pk) => (pk.def.kind === 'hydra' || pk.def.kind === 'rail' || pk.def.kind === 'shield' || pk.def.kind === 'mortar') && near(pk.def.pos));
+      const guarding = this.goalKind === 'guard' || this.goalKind === 'contest';
+      const crowded = w.mines.some((m) => m.team === me.team && distXZ(m.pos, me.pos) < 6);
+      if ((spot || guarding) && me.onGround && !crowded && this.rng.chance(0.02)) return go(false, null, 0.05);
+    }
   }
 
   private preferredRange(): number {
     const me = this.me;
     if (me.weapon === W.Scatter) return 6;
+    if (me.weapon === W.Smg) return 9;
+    if (me.weapon === W.Rail) return 32;
+    if (me.weapon === W.Mortar) return 13;
     if (me.weapon === W.Hydra) return 14;
     if (me.weapon === W.Blade) return 1.2;
     if (me.weapon === W.Pistol) return 20 - this.profile.aggression * 6;
@@ -701,7 +857,7 @@ export class Bot {
       const t = this.profile.tactics;
       if (tgt && seen) {
         const d = dist(me.pos, tgt.pos);
-        const score = [0, 0, 0, 0, 0];
+        const score = WEAPONS.map(() => -1);
         // Carbine rounds fall off past ~22 m (CARBINE.falloff): it's a close/mid gun.
         score[W.Carbine] = has(W.Carbine) ? (d < 8 ? 0.6 : d < 24 ? 0.85 : d < 38 ? 0.6 : 0.4) - (me.ammo[W.Carbine] < 25 ? 0.15 : 0) : -1;
         // Scatter: pellets point blank, breach slug (alt) as a heavy mid-range poke; smarter bots know the slug.
@@ -709,11 +865,17 @@ export class Bot {
         score[W.Scatter] = has(W.Scatter) ? (d < 9 ? 1.1 : d < 12 ? 0.8 : d < 34 && slugs ? 0.5 + t * 0.25 : 0.1) : -1;
         const below = tgt.pos.y <= me.pos.y + 1;
         score[W.Hydra] = has(W.Hydra) ? (d < 4.5 ? 0 : d < 25 ? (below ? 1.0 : 0.75) : 0.5) : -1;
+        // Flechette SMG: the close-to-mid hose; falls off hard past ~14 m.
+        score[W.Smg] = has(W.Smg) ? (d < 5 ? 0.95 : d < 15 ? 1.0 : d < 25 ? 0.65 : 0.25) - (me.ammo[W.Smg] < 30 ? 0.15 : 0) : -1;
+        // Rail Rifle: the long-range pick (useless point blank while it charges).
+        score[W.Rail] = has(W.Rail) ? (d > 30 ? 1.3 : d > 18 ? 1.0 + t * 0.15 : d > 10 ? 0.55 : 0.1) : -1;
+        // Arc Mortar: lobbed splash, best on someone below or at the same height.
+        score[W.Mortar] = has(W.Mortar) ? (d < 5 ? 0 : d < 22 ? (below ? 0.95 : 0.6) : 0.3) : -1;
         // Coil Pistol: the fallback when dry, and the accurate choice far out.
         score[W.Pistol] = d > 30 ? 0.75 : d > 20 ? 0.5 : 0.3;
         if (me.weapon === W.Pistol && me.reloadT > 0 && d < 30) score[W.Pistol] -= 0.3;
         // Arc Blade: in their face, out of everything else, or a back turned to us.
-        const primaries = has(W.Carbine) || has(W.Scatter) || has(W.Hydra);
+        const primaries = has(W.Carbine) || has(W.Scatter) || has(W.Hydra) || has(W.Smg) || has(W.Rail) || has(W.Mortar);
         score[W.Blade] = d < 2.2 ? 0.85 + this.profile.aggression * 0.4 : !primaries && d < 7 ? 1.0 : -1;
         if (d < 9 && this.backTurned(tgt) && (t > 0.35 || this.profile.aggression > 0.8)) score[W.Blade] = 1.25;
         score[me.weapon] += 0.1;
@@ -723,12 +885,15 @@ export class Bot {
       } else if (this.genAim) {
         // On the generator: Hydra from a safe distance, else the carbine (EMP charges overload it).
         const d = dist(me.pos, this.genAim);
-        this.wantWeapon = has(W.Hydra) && d > 6 ? W.Hydra : has(W.Carbine) ? W.Carbine : has(W.Scatter) ? W.Scatter : W.Pistol;
+        this.wantWeapon = has(W.Hydra) && d > 6 ? W.Hydra : has(W.Mortar) && d > 6 ? W.Mortar : has(W.Carbine) ? W.Carbine : has(W.Smg) ? W.Smg : has(W.Scatter) ? W.Scatter : W.Pistol;
+      } else if (this.mineAim) {
+        this.wantWeapon = has(W.Carbine) ? W.Carbine : has(W.Smg) ? W.Smg : W.Pistol;
       } else {
-        this.wantWeapon = has(W.Hydra) ? W.Hydra : has(W.Carbine) ? W.Carbine : has(W.Scatter) ? W.Scatter : W.Pistol;
+        this.wantWeapon = has(W.Hydra) ? W.Hydra : has(W.Mortar) ? W.Mortar : has(W.Carbine) ? W.Carbine : has(W.Smg) ? W.Smg : has(W.Scatter) ? W.Scatter : W.Pistol;
       }
     }
-    if (this.wantWeapon !== me.weapon) inp.weapon = this.wantWeapon;
+    // Never switch away mid rail charge (it would waste it).
+    if (this.wantWeapon !== me.weapon && me.railCharge <= 0) inp.weapon = this.wantWeapon;
     // Top the pistol up between fights.
     if (me.weapon === W.Pistol && !seen && me.ammo[W.Pistol] < PISTOL.mag) inp.reload = true;
   }
@@ -772,7 +937,16 @@ export class Bot {
       }
       return p;
     }
-    const y = this.aimHead && (me.weapon === W.Carbine || me.weapon === W.Pistol) ? top - 0.2 : tgt.pos.y + tgt.height * 0.6;
+    if (me.weapon === W.Mortar) {
+      // Lob at the feet; lead a little (charges are slow and bounce).
+      const eye = w.eye(me);
+      const t = distXZ(eye, tgt.pos) / MORTAR.speed;
+      const lt = t * this.profile.lead * 0.6;
+      const at = { x: tgt.pos.x + tgt.vel.x * lt, y: tgt.pos.y + 0.2, z: tgt.pos.z + tgt.vel.z * lt };
+      return lobPoint(eye, at, MORTAR.speed, MORTAR.up);
+    }
+    const head = me.weapon === W.Carbine || me.weapon === W.Pistol || me.weapon === W.Rail || me.weapon === W.Smg;
+    const y = this.aimHead && head ? top - 0.2 : tgt.pos.y + tgt.height * 0.6;
     return { x: tgt.pos.x, y, z: tgt.pos.z };
   }
 
@@ -782,7 +956,17 @@ export class Bot {
     const eye = w.eye(me);
     let desired: { yaw: number; pitch: number } | null = null;
 
-    if (tgt && seen && w.time - this.acquiredAt > this.profile.reaction * 0.5) {
+    if (this.throwPlan) {
+      // Winding up a throw: lob it at the plan's spot (or straight down for a mine).
+      const at = this.throwPlan.at;
+      if (!at) desired = { yaw: this.yaw, pitch: -1.35 };
+      else {
+        const roll = this.throwPlan.alt && me.nade !== T.Haze;
+        desired = anglesFromDir(sub(lobPoint(eye, at, roll ? THROW.roll.speed : THROW.speed, roll ? THROW.roll.up : THROW.up), eye));
+      }
+    } else if ((!tgt || !seen) && this.mineAim) {
+      desired = anglesFromDir(sub(this.mineAim.pos, eye));
+    } else if (tgt && seen && w.time - this.acquiredAt > this.profile.reaction * 0.5) {
       // Reaction lag: the bot tracks a smoothed (late) estimate of where the target is.
       const actual = this.aimPoint(tgt);
       if (!this.trackPos) this.trackPos = { ...actual };
@@ -843,11 +1027,25 @@ export class Bot {
         return;
       }
     }
+    // Sticky charge out: set it off when an enemy we can see is next to it.
+    if (me.weapon === W.Mortar) {
+      for (const pr of w.projectiles) {
+        if (pr.kind !== 'sticky' || pr.owner !== me.id || pr.age < MORTAR.sticky.arm) continue;
+        const r = MORTAR.sticky.radius * 0.7;
+        const victim = [...this.visible].some((id) => dist(w.center(w.players[id]), pr.pos) < r);
+        if (!victim) continue;
+        if (dist(w.center(me), pr.pos) > r) inp.alt = true;
+        return;
+      }
+    }
     if (!tgt || !seen) {
       // Holding a volley with nobody in sight: keep holding briefly (world auto-releases).
       if (me.load > 0) inp.alt = true;
+      // A rail charge is kept for when they show again.
+      if (me.railCharge > 0) inp.fire = true;
       return;
     }
+    if (me.weapon === W.Rail) inp.ads = true;
     if (w.time - this.acquiredAt < this.profile.reaction) {
       if (me.load > 0) inp.alt = true;
       return;
@@ -868,6 +1066,33 @@ export class Bot {
       }
       // Splash forgives a near miss: anything within ~1.5 m of the aim point will do.
       if (off < Math.atan2(1.5, d) + 0.02 && safe) inp.fire = true;
+      return;
+    }
+    if (me.weapon === W.Mortar) {
+      const p = this.aimPoint(tgt);
+      const off = Math.acos(clamp(dot(view, norm(sub(p, eye))), -1, 1));
+      if (off > Math.atan2(1.6, d) + 0.03 || d < 4.5) return;
+      const stickyOut = w.projectiles.some((pr) => pr.kind === 'sticky' && pr.owner === me.id);
+      // Smarter bots stick one on a slow or cornered target and wait for it to come close.
+      if (!stickyOut && d < 14 && Math.hypot(tgt.vel.x, tgt.vel.z) < 4 && me.ammo[W.Mortar] >= MORTAR.sticky.cost && this.rng.chance(0.02 * this.profile.tactics)) inp.alt = true;
+      else inp.fire = true;
+      return;
+    }
+    if (me.weapon === W.Rail) {
+      // Hold the charge; let go once lined up and charged enough (unhurried bots wait for full).
+      if (me.railCharge <= 0) this.railWant = tgt.lastAttacker === me.id || d < 18 ? 0.35 + this.profile.tactics * 0.4 : 1;
+      const aim = this.aimPoint(tgt);
+      const off = Math.acos(clamp(dot(view, norm(sub(aim, eye))), -1, 1));
+      const on = off < Math.atan2(0.3, d) + 0.004;
+      inp.fire = !(on && me.railCharge >= this.railWant);
+      return;
+    }
+    if (me.weapon === W.Smg) {
+      const off = Math.acos(clamp(dot(view, norm(sub(w.center(tgt), eye))), -1, 1));
+      if (off > Math.atan2(0.8, d) + 0.02) return;
+      inp.fire = true;
+      // Ricochet darts now and then (smarter bots in tight spaces).
+      if (me.ricochetCd <= 0 && me.ammo[W.Smg] > 60 && d < 15 && this.rng.chance(0.004 * this.profile.tactics)) inp.alt = true;
       return;
     }
     if (me.weapon === W.Blade) {
@@ -1021,6 +1246,18 @@ export class Bot {
     const me = this.me;
     if (me.dodgeCd > 0 || !me.onGround || me.recoverT > 0) return;
     const c = w.center(me);
+    // A charge or grenade about to go off next to us: get clear.
+    for (const pr of w.projectiles) {
+      if (pr.team === me.team || this.dodged.has(pr.id) || pr.fuse <= 0 || pr.stuckTo === me.id) continue;
+      if (pr.kind !== 'shard' && pr.kind !== 'mortar' && pr.kind !== 'sticky') continue;
+      const away = sub(c, pr.pos);
+      const dd = Math.hypot(away.x, away.y, away.z);
+      if (dd > 4.5 || (pr.kind !== 'sticky' && pr.fuse - pr.age > 1.1)) continue;
+      this.dodged.add(pr.id);
+      if (!this.rng.chance(this.profile.evasion)) continue;
+      inp.dodge = this.dodgeToward(away.x || 1, away.z);
+      return;
+    }
     for (const pr of w.projectiles) {
       if (pr.team === me.team || this.dodged.has(pr.id)) continue;
       const toMe = sub(c, pr.pos);

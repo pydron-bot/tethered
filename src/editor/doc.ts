@@ -629,7 +629,20 @@ export const KIND_HEIGHTS: Record<BoxKind, [number | null, number]> = {
   console: [null, 1.3],
 };
 
-export const PICKUP_RESPAWN: Record<PickupKind, number> = { health: 15, armour: 25, plating: 20, shield: 45, hydra: 20, ammo: 15 };
+export const PICKUP_RESPAWN: Record<PickupKind, number> = {
+  health: 15,
+  armour: 25,
+  plating: 20,
+  shield: 45,
+  hydra: 20,
+  ammo: 15,
+  rail: 30,
+  mortar: 25,
+  shard: 20,
+  overload: 25,
+  haze: 25,
+  mine: 30,
+};
 
 /** A small empty arena to start from: floor, walls, one spawn a side. */
 export function blankMap(id: string, name: string): GameMap {
