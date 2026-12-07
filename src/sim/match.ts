@@ -15,6 +15,8 @@ export interface MatchOptions extends Partial<MatchSettings> {
   humanName?: string;
   /** Map id (see MAPS); defaults to the one set with setDefaultMap. */
   map?: string;
+  /** Per-team bot skill (balance lab: hard vs normal); defaults to `difficulty` for both. */
+  teamDifficulty?: [Difficulty, Difficulty];
 }
 
 // Maps and their nav graphs are built once per id and shared by every match.
@@ -67,7 +69,7 @@ export class Match {
         }
         const name = names[team][i % names[team].length];
         const p = this.world.addPlayer(name, team, true);
-        this.bots.push(new Bot(this.world, this.nav, boards[team], p.id, makeProfile(name, opts.difficulty, rng), rng.int(1e9)));
+        this.bots.push(new Bot(this.world, this.nav, boards[team], p.id, makeProfile(name, opts.teamDifficulty?.[team] ?? opts.difficulty, rng), rng.int(1e9)));
       }
     }
     this.human = human;

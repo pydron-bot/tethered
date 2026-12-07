@@ -4,6 +4,7 @@ import { Callouts, tension } from './client/callouts.ts';
 import { Hud } from './client/hud.ts';
 import { InputState } from './client/input.ts';
 import { Renderer, type ViewSpec } from './client/render.ts';
+import { DebugOverlays } from './dev/overlay.ts';
 import { devPanel } from './dev/panel.ts';
 import { applyStoredTuning } from './dev/presets.ts';
 import { stepsFor } from './dev/timestep.ts';
@@ -66,6 +67,8 @@ const hud = new Hud(ui);
 const callouts = new Callouts(hud.root);
 const input = new InputState(canvas);
 const audio = new Audio();
+// Debug overlays (F2 menu, F3-F8): perf, nav graph, bot brains, hitboxes, pickup timers.
+const overlays = new DebugOverlays(renderer);
 let me = -1;
 // Watch mode (spectating an all-bot match).
 let watchId = 0;
@@ -347,6 +350,7 @@ resize();
 function frame(now: number): void {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
+  overlays.begin(now);
   devPanel.frame(dt);
   // Game time this frame (dev time scale / sim pause): drives the sim and the effects.
   const gdt = clock.paused ? 0 : dt * clock.scale;
@@ -373,10 +377,13 @@ function frame(now: number): void {
         input.owned = p.has.map((_, i) => world.usable(p, i));
         inp = free ? idleInput(p.yaw, p.pitch) : input.sample();
       }
+      const simT0 = performance.now();
       match.step(inp);
+      overlays.simTick(performance.now() - simT0);
       const ev = world.events;
       for (const e of ev) if (e.type === 'spawn' && e.p === me) input.reset(world.players[me].yaw);
       renderer.consume(ev, eyesId);
+      overlays.consume(ev, world);
       hud.consume(ev, world, viewId);
       callouts.consume(ev, world, viewId, eyesId >= 0 && eyesId === viewId);
       audio.consume(ev, world, viewId);
@@ -391,7 +398,9 @@ function frame(now: number): void {
     const p = world.players[viewId];
     view = { mode: watchView, id: viewId, yaw: p.yaw, pitch: p.pitch };
   } else view = { mode: 'orbit', id: -1, yaw: 0, pitch: 0 };
+  overlays.draw(match, clock.acc / TICK, viewId, dt);
   renderer.render(clock.acc / TICK, view, gdt);
+  overlays.end(renderer.camera, match, dt);
   const cam = renderer.camera;
   audio.listener = { x: cam.position.x, y: cam.position.y, z: cam.position.z, yaw: cam.rotation.y };
   hud.update(world, viewId >= 0 ? world.players[viewId] : null, gdt, input.scoreboard || (state === 'watch' && showBoard));

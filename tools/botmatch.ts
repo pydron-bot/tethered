@@ -4,6 +4,8 @@
 // (Export / Copy JSON: `{ "move.run": 10, ... }`) before the match is built.
 // [map] is a map id (yard) or a map JSON file from the map designer (path
 // ending in .json); `--map file.json` works too.
+// `--json` prints the balance report (src/sim/report.ts, the same numbers the
+// balance lab aggregates) instead.
 
 import { readFileSync } from 'node:fs';
 import { parseTuning, serialise } from '../src/dev/presets.ts';
@@ -12,11 +14,13 @@ import { accuracy, computeAwards, favouriteWeapon } from '../src/sim/feats.ts';
 import { registerMap } from '../src/sim/map.ts';
 import { parseMap } from '../src/sim/mapio.ts';
 import { Match } from '../src/sim/match.ts';
+import { runReport } from '../src/sim/report.ts';
 import { WEAPONS } from '../src/sim/weapons.ts';
 import { applyTuning, diffTuning } from '../src/sim/tuning.ts';
 import { TEAM_NAMES, TICK } from '../src/sim/world.ts';
 
-const args = process.argv.slice(2);
+const json = process.argv.includes('--json');
+const args = process.argv.slice(2).filter((a) => a !== '--json');
 const ti = args.indexOf('--tuning');
 if (ti >= 0) {
   const file = args[ti + 1];
@@ -26,7 +30,7 @@ if (ti >= 0) {
   if (!parsed.overrides) throw new Error(`${file} holds named presets: export a single tune (Copy JSON / Export)`);
   if (parsed.unknown.length) console.warn(`unknown tuning paths ignored: ${parsed.unknown.join(', ')}`);
   applyTuning(parsed.overrides);
-  console.log(`tuning from ${file}: ${serialise(diffTuning()).replace(/\s+/g, ' ')}`);
+  (json ? console.error : console.log)(`tuning from ${file}: ${serialise(diffTuning()).replace(/\s+/g, ' ')}`);
 }
 const mapFlag = args.indexOf('--map');
 const mapArg = mapFlag >= 0 ? args.splice(mapFlag, 2)[1] : undefined;
@@ -39,6 +43,10 @@ if (map?.endsWith('.json')) {
   const m = parseMap(readFileSync(file, 'utf8'));
   registerMap(m.id, () => parseMap(readFileSync(file, 'utf8')));
   map = m.id;
+}
+if (json) {
+  console.log(JSON.stringify(runReport({ seconds: secs, difficulty: diff, seed, map }), null, 1));
+  process.exit(0);
 }
 
 const t0 = performance.now();

@@ -280,6 +280,10 @@ spawns, pickups, symmetry), a headless bot-match test with a death heatmap,
 custom maps in the browser (`?map=custom:<name>` in the game), JSON
 import/export and "Copy as TypeScript" to promote a map into map.ts.
 
+Dev tools (2026-12-07): in-game debug overlays (F2–F8: perf, nav graph, bot
+brains, hitboxes, pickup timers) and a balance lab (`lab.html`: batches of
+headless bot matches in Web Workers, A/B tuning comparisons, heatmaps).
+
 Next: Derek plays it; tune feel (movement speeds, damage, bot difficulty);
 then Milestone 2 (one base with an objective chain, roles, squads).
 

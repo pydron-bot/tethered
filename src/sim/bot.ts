@@ -94,7 +94,33 @@ export class TeamBoard {
   }
 }
 
-type GoalKind = 'none' | 'pickup' | 'hunt' | 'roam' | 'engage' | 'cover';
+export type GoalKind = 'none' | 'pickup' | 'hunt' | 'roam' | 'engage' | 'cover';
+
+/** Perception limits: half-angle of the field of view, sight range, and how far gunfire carries (m). */
+export const BOT_FOV_DEG = 100;
+export const BOT_SIGHT = 80;
+export const BOT_HEARING = 40;
+
+/**
+ * What a bot is thinking, for the debug overlays (src/dev/overlay.ts). Live
+ * references into the brain: read them, never write. Not used by any decision.
+ */
+export interface BotDebug {
+  goalKind: GoalKind;
+  goal: V3 | null;
+  /** Nav node indices, and the one it is heading for. */
+  path: readonly number[];
+  pathI: number;
+  target: number;
+  acquiredAt: number;
+  visible: ReadonlySet<number>;
+  lastKnown: V3 | null;
+  lastKnownT: number;
+  wantWeapon: number;
+  coverUntil: number;
+  yaw: number;
+  pitch: number;
+}
 
 export class Bot {
   readonly id: number;
@@ -149,6 +175,25 @@ export class Bot {
 
   private get me(): Player {
     return this.world.players[this.id];
+  }
+
+  /** Read-only snapshot of the brain for the debug overlays. Never feeds back into decisions. */
+  debugView(): BotDebug {
+    return {
+      goalKind: this.goalKind,
+      goal: this.goal,
+      path: this.path,
+      pathI: this.pathI,
+      target: this.target,
+      acquiredAt: this.acquiredAt,
+      visible: this.visible,
+      lastKnown: this.lastKnown,
+      lastKnownT: this.lastKnownT,
+      wantWeapon: this.wantWeapon,
+      coverUntil: this.coverUntil,
+      yaw: this.yaw,
+      pitch: this.pitch,
+    };
   }
 
   /** Produce this tick's input. */
@@ -213,10 +258,10 @@ export class Bot {
     for (const q of w.players) {
       if (!q.alive || q.team === me.team || q.cheat?.ignored) continue;
       const d = dist(eye, q.pos);
-      if (d > 80) continue;
+      if (d > BOT_SIGHT) continue;
       const toQ = norm(sub(w.center(q), eye));
-      const inFov = dot(toQ, view) > Math.cos((100 * Math.PI) / 180) || d < 5;
-      const heard = w.time - q.lastFireT < 0.4 && d < 40;
+      const inFov = dot(toQ, view) > Math.cos((BOT_FOV_DEG * Math.PI) / 180) || d < 5;
+      const heard = w.time - q.lastFireT < 0.4 && d < BOT_HEARING;
       const hurtByQ = me.lastAttacker === q.id && w.time - me.lastAttackT < 0.5;
       if (!inFov && !heard && !hurtByQ) continue;
       const los = w.col.clear(eye, w.eye(q)) || w.col.clear(eye, w.center(q));

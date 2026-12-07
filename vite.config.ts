@@ -34,10 +34,11 @@ export default defineConfig({
   build: {
     chunkSizeWarningLimit: 800,
     rolldownOptions: {
-      // Two pages: the game and the map designer (editor.html).
+      // Every page of the site, one per line.
       input: {
         main: fileURLToPath(new URL('./index.html', import.meta.url)),
-        editor: fileURLToPath(new URL('./editor.html', import.meta.url)),
+        editor: fileURLToPath(new URL('./editor.html', import.meta.url)), // map designer (src/editor/)
+        lab: fileURLToPath(new URL('./lab.html', import.meta.url)), // balance lab (src/lab/)
       },
       output: {
         codeSplitting: { groups: [{ name: 'three', test: /node_modules[\\/]three[\\/]/ }] },
