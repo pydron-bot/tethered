@@ -267,6 +267,19 @@ gallery and both yards. Headless 8v8 bot matches run ~110 kills in 3 minutes
 with even scores; bots rarely climb to the crane-cab armour. Refinery Yard
 (4v4) stays available with `?map=yard` (and `npm run botmatch -- 180 normal 1 yard`).
 
+Dev panel (2026-12-07): F1 / ` in game (or `?dev`): live tuning of every number
+with presets and "copy as code", time scale / pause / single step, new match
+with any map, size, seed and side, and cheats (god, infinite ammo, noclip, free
+camera, teleport, freeze bots, kills) for tuning while playing or watching bots.
+`npm run botmatch -- ... --tuning tune.json` checks a tune headlessly.
+
+Map designer (2026-12-07): `editor.html` — top-down plan editor with 3D
+preview (the game's renderer), mirror-x/z editing, undo, jump-pad flight
+prediction, validation on the real bot nav graph (traps, reachability, pads,
+spawns, pickups, symmetry), a headless bot-match test with a death heatmap,
+custom maps in the browser (`?map=custom:<name>` in the game), JSON
+import/export and "Copy as TypeScript" to promote a map into map.ts.
+
 Next: Derek plays it; tune feel (movement speeds, damage, bot difficulty);
 then Milestone 2 (one base with an objective chain, roles, squads).
 

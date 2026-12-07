@@ -10,11 +10,12 @@ import { buildFrame, buildPickup, buildViewWeapons, PICKUP_GLOW, TEAM_COLORS, ty
 import { concrete, container, gasGiant, grating, hazard, softDot, steelPanels } from './textures.ts';
 
 export interface ViewSpec {
-  /** 'first': through a frame's eyes. 'chase': behind a frame. 'orbit': slow fly-around (menus). */
-  mode: 'first' | 'chase' | 'orbit';
+  /** 'first': through a frame's eyes. 'chase': behind a frame. 'orbit': slow fly-around (menus). 'free': dev free camera at `pos`. */
+  mode: 'first' | 'chase' | 'orbit' | 'free';
   id: number;
   yaw: number;
   pitch: number;
+  pos?: { x: number; y: number; z: number };
 }
 
 interface Particle {
@@ -862,6 +863,9 @@ export class Renderer {
       } else {
         cam.position.y += dt * 0.3;
       }
+    } else if (view.mode === 'free' && view.pos) {
+      cam.position.set(view.pos.x, view.pos.y, view.pos.z);
+      cam.rotation.set(view.pitch, view.yaw, 0);
     } else {
       this.orbitA += dt * 0.06;
       const mb = mapBounds(w.map);

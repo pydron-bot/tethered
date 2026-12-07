@@ -77,7 +77,8 @@ export class Match {
   /** One fixed tick. */
   step(humanInput?: Input): void {
     const inputs: (Input | undefined)[] = [];
-    for (const b of this.bots) inputs[b.id] = b.think(TICK);
+    // Dev "freeze bots": brains skipped, frames stand idle.
+    if (!this.world.dev.freezeBots) for (const b of this.bots) inputs[b.id] = b.think(TICK);
     if (this.human >= 0) inputs[this.human] = humanInput;
     this.world.step(inputs);
     this.radio.process(this.world);

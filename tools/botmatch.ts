@@ -1,18 +1,33 @@
-// Headless all-bot match: `npm run botmatch -- [seconds] [difficulty] [seed] [map]`.
+// Headless all-bot match: `npm run botmatch -- [seconds] [difficulty] [seed] [map] [--tuning file.json] [--map file.json]`.
 // Prints the score, per-bot stats and how kills were made: a quick balance and
-// bot-behaviour check without a browser. [map] is a map id (yard) or a map JSON
-// file from the map designer (path ending in .json); `--map file.json` works too.
+// bot-behaviour check without a browser. `--tuning` applies a dev-panel tune
+// (Export / Copy JSON: `{ "move.run": 10, ... }`) before the match is built.
+// [map] is a map id (yard) or a map JSON file from the map designer (path
+// ending in .json); `--map file.json` works too.
 
+import { readFileSync } from 'node:fs';
+import { parseTuning, serialise } from '../src/dev/presets.ts';
 import type { Difficulty } from '../src/sim/bot.ts';
 import { accuracy, computeAwards, favouriteWeapon } from '../src/sim/feats.ts';
-import { readFileSync } from 'node:fs';
 import { registerMap } from '../src/sim/map.ts';
 import { parseMap } from '../src/sim/mapio.ts';
 import { Match } from '../src/sim/match.ts';
 import { WEAPONS } from '../src/sim/weapons.ts';
+import { applyTuning, diffTuning } from '../src/sim/tuning.ts';
 import { TEAM_NAMES, TICK } from '../src/sim/world.ts';
 
 const args = process.argv.slice(2);
+const ti = args.indexOf('--tuning');
+if (ti >= 0) {
+  const file = args[ti + 1];
+  args.splice(ti, 2);
+  if (!file) throw new Error('--tuning needs a JSON file');
+  const parsed = parseTuning(readFileSync(file, 'utf8'));
+  if (!parsed.overrides) throw new Error(`${file} holds named presets: export a single tune (Copy JSON / Export)`);
+  if (parsed.unknown.length) console.warn(`unknown tuning paths ignored: ${parsed.unknown.join(', ')}`);
+  applyTuning(parsed.overrides);
+  console.log(`tuning from ${file}: ${serialise(diffTuning()).replace(/\s+/g, ' ')}`);
+}
 const mapFlag = args.indexOf('--map');
 const mapArg = mapFlag >= 0 ? args.splice(mapFlag, 2)[1] : undefined;
 const secs = Number(args[0] ?? 180);

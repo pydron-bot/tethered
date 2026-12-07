@@ -1,0 +1,100 @@
+/* Dev panel: compact, dark, docked right (palette from src/style.css). */
+.dv-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(340px, 46vw);
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  background: rgba(12, 13, 16, 0.93);
+  border-left: 1px solid #2a2c31;
+  box-shadow: -10px 0 30px rgba(0, 0, 0, 0.45);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.35;
+  pointer-events: auto;
+  cursor: default;
+}
+.dv-panel.hidden { display: none; }
+.dv-head { display: flex; align-items: baseline; gap: 10px; padding: 6px 10px 4px; border-top: 3px solid var(--amber); }
+.dv-head b { color: var(--amber); letter-spacing: 0.2em; font-size: 14px; }
+.dv-keys { color: var(--dim); font-size: 11px; }
+.dv-tabs { display: flex; border-bottom: 1px solid #2a2c31; padding: 0 6px; }
+.dv-tabs button { background: none; border: none; border-bottom: 2px solid transparent; padding: 5px 9px; font-size: 12px; color: var(--dim); }
+.dv-tabs button.on { color: var(--ink); border-bottom-color: var(--amber); }
+.dv-tab { flex: 1; overflow-y: auto; padding: 6px 8px 40px; scrollbar-width: thin; scrollbar-color: #3a3d44 transparent; }
+.dv-tab.hidden { display: none; }
+
+.dv-panel button { font-size: 12px; padding: 3px 8px; letter-spacing: 0.02em; }
+.dv-panel button.on { border-color: var(--amber); color: var(--amber); }
+.dv-panel button.dv-go { border-color: var(--amber); }
+.dv-panel input, .dv-panel select, .dv-panel textarea {
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink);
+  background: #15171b;
+  border: 1px solid #34373e;
+  padding: 2px 4px;
+  min-width: 0;
+}
+.dv-panel input[type='checkbox'] { accent-color: var(--amber); margin: 0 5px 0 0; }
+.dv-panel input[type='range'] { accent-color: var(--amber); padding: 0; border: none; background: none; }
+.dv-row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 4px 0; }
+.dv-row > select, .dv-row > input:not([type='checkbox']) { flex: 1; }
+.dv-h { margin: 10px 0 3px; color: var(--amber); font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; }
+.dv-check { display: flex; align-items: center; margin: 3px 0; cursor: pointer; }
+.dv-info { color: var(--dim); background: #15171b; border: 1px solid #23252a; padding: 5px 7px; }
+.dv-info b { color: var(--ink); font-weight: 600; }
+.dv-form { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; }
+.dv-field { display: flex; flex-direction: column; gap: 1px; color: var(--dim); font-size: 11px; }
+.dv-status { min-height: 0; max-height: 0; overflow: hidden; color: #9fd98a; transition: max-height 0.2s; }
+.dv-status.show { max-height: 40px; margin: 3px 0; }
+.dv-status.bad { color: #ff7a6a; }
+.dv-note { display: flex; flex-direction: column; gap: 4px; margin: 4px 0; padding: 5px 7px; border: 1px solid #6a5222; background: rgba(255, 179, 71, 0.08); color: var(--amber); }
+.dv-note.hidden { display: none; }
+.dv-out { width: 100%; height: 90px; margin: 3px 0; font-family: ui-monospace, Menlo, Consolas, monospace !important; font-size: 11px !important; resize: vertical; }
+.dv-out.hidden { display: none; }
+
+.dv-sec { margin: 4px 0; border: 1px solid #23252a; }
+.dv-sec.hidden { display: none; }
+.dv-sec > summary { cursor: pointer; padding: 3px 6px; background: #17191d; color: var(--ink); letter-spacing: 0.06em; user-select: none; }
+.dv-sec-body { padding: 3px 6px 5px; }
+.dv-count { color: var(--amber); font-size: 11px; }
+
+.dv-tun { display: grid; grid-template-columns: 1fr 76px 54px 18px; gap: 4px; align-items: center; padding: 1px 0; }
+.dv-tun.hidden { display: none; }
+.dv-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
+.dv-tun.mod .dv-name { color: var(--amber); }
+.dv-tun.mod .dv-num { border-color: var(--amber); }
+.dv-tun .dv-num { width: 100%; text-align: right; }
+.dv-tun input[type='range'] { width: 100%; }
+.dv-panel .dv-reset { padding: 0; width: 18px; height: 18px; line-height: 1; visibility: hidden; }
+.dv-tun.mod .dv-reset { visibility: visible; }
+.dv-badge { margin-left: 4px; font-style: normal; font-size: 9px; padding: 0 3px; border: 1px solid #6a5222; color: var(--amber); letter-spacing: 0.04em; vertical-align: 1px; }
+
+/* DEV marker: always visible while anything non-standard is on. */
+.dv-marker {
+  position: fixed;
+  left: 10px;
+  top: 8px;
+  z-index: 49;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: #111;
+  background: var(--amber);
+  pointer-events: none;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+}
+.dv-marker.hidden { display: none; }
+
+/* Mouse visible and HUD corners clear of the panel while it's open. */
+body.dev-open, body.dev-open.in-game { cursor: default; }
+body.dev-open .killfeed, body.dev-open .weapon { right: calc(min(340px, 46vw) + 18px); }
+body.dev-open .killfeed { top: 72px; }
+/* Radio chatter moves down out from under the DEV marker. */
+body.dv-marked .radio { top: 36px; }
+body.dv-picking #view { cursor: crosshair; }

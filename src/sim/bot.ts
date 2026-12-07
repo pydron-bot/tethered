@@ -211,7 +211,7 @@ export class Bot {
     let best = -1;
     let bestScore = Infinity;
     for (const q of w.players) {
-      if (!q.alive || q.team === me.team) continue;
+      if (!q.alive || q.team === me.team || q.cheat?.ignored) continue;
       const d = dist(eye, q.pos);
       if (d > 80) continue;
       const toQ = norm(sub(w.center(q), eye));
