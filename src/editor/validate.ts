@@ -116,7 +116,8 @@ export function quickChecks(map: GameMap, symmetry: Flip | null = { x: true, z: 
     }
   });
 
-  if (symmetry) {
+  // Attack/defend maps are lopsided on purpose.
+  if (symmetry && !map.assault) {
     for (const s of checkSymmetry(map, symmetry)) out.push({ sev: 'warn', code: 'asymmetric', msg: s.msg, pos: s.pos, ref: { type: s.type, index: s.index } });
   }
   return out;

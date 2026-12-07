@@ -64,6 +64,21 @@ export interface Dist {
   binSize: number;
 }
 
+/** Attack / defend over all rounds of all matches. */
+export interface AssaultSummary {
+  rounds: number;
+  stages: number;
+  /** Fraction of rounds that took stage i's objective. */
+  stageRate: number[];
+  /** Mean seconds into the round stage i fell (rounds that took it). */
+  stageTime: number[];
+  /** Rounds stopped at stage i: how many, and mean progress on it. */
+  stoppedAt: number[];
+  stoppedProgress: number[];
+  /** Matches decided by stages, by time (both finished) or by progress at the same stage, or drawn. */
+  decidedBy: { stages: number; time: number; progress: number; draw: number };
+}
+
 export interface Summary {
   matches: number;
   map: string;
@@ -95,6 +110,8 @@ export interface Summary {
   difficulties: DifficultyRow[];
   dodgesPerMin: number;
   maxIdle: number;
+  /** Attack / defend maps only. */
+  assault?: AssaultSummary;
   simMsMean: number;
 }
 
@@ -281,6 +298,7 @@ export function summarize(reports: MatchReport[]): Summary {
     difficulties,
     dodgesPerMin: ratio(sum(reports.map((r) => r.dodges)), minutes),
     maxIdle: Math.max(0, ...reports.map((r) => r.maxIdle)),
+    ...(r0?.assault ? { assault: summarizeAssault(reports) } : {}),
     simMsMean: mean(reports.map((r) => r.simMs)),
   };
 }
@@ -433,6 +451,46 @@ export function matchesCSV(rows: { variant: string; report: MatchReport }[]): st
 }
 
 /** Plain-text summary for pasting into a chat or a commit message. */
+/** Attack / defend: how far attacks get, how fast, and how matches are decided. */
+export function summarizeAssault(reports: MatchReport[]): AssaultSummary {
+  const n = Math.max(0, ...reports.map((r) => r.assault?.stages ?? 0));
+  const took = new Array<number>(n).fill(0);
+  const tSum = new Array<number>(n).fill(0);
+  const stopped = new Array<number>(n).fill(0);
+  const pSum = new Array<number>(n).fill(0);
+  const decidedBy = { stages: 0, time: 0, progress: 0, draw: 0 };
+  let rounds = 0;
+  for (const r of reports) {
+    const a = r.assault;
+    if (!a) continue;
+    a.rounds.forEach((rr, i) => {
+      rounds++;
+      for (let s = 0; s < rr.stages; s++) {
+        took[s]++;
+        tSum[s] += a.stageTimes[i]?.[s] ?? 0;
+      }
+      if (!rr.done && rr.stages < n) {
+        stopped[rr.stages]++;
+        pSum[rr.stages] += rr.progress;
+      }
+    });
+    const [x, y] = a.rounds;
+    if (!x || !y || r.winner < 0) decidedBy.draw++;
+    else if (x.stages !== y.stages) decidedBy.stages++;
+    else if (x.done && y.done) decidedBy.time++;
+    else decidedBy.progress++;
+  }
+  return {
+    rounds,
+    stages: n,
+    stageRate: took.map((t) => ratio(t, rounds)),
+    stageTime: took.map((t, i) => ratio(tSum[i], t)),
+    stoppedAt: stopped,
+    stoppedProgress: stopped.map((s, i) => ratio(pSum[i], s)),
+    decidedBy,
+  };
+}
+
 export function textSummary(s: Summary, label = '', tuning: Record<string, number> = {}): string {
   const L: string[] = [];
   const pct = (v: number) => fmt(v, 'pct');
@@ -449,6 +507,14 @@ export function textSummary(s: Summary, label = '', tuning: Record<string, numbe
   if (s.difficulties.length > 1) {
     L.push('bot skill (K/D, kills/min, accuracy):');
     for (const d of s.difficulties) L.push(`  ${d.difficulty.padEnd(7)} ${d.kd.toFixed(2)}  ${d.killsPerMin.toFixed(2)}  ${pct(d.accuracy)}`);
+  }
+  const a = s.assault;
+  if (a) {
+    const st = a.stageRate.map((r, i) => `stage ${i + 1} taken ${pct(r)} of rounds${a.stageTime[i] ? ` (at ${fmt(a.stageTime[i], 'sec')})` : ''}`);
+    L.push(`attack/defend, ${a.rounds} rounds: ${st.join(' · ')}`);
+    L.push(`  stopped at: ${a.stoppedAt.map((k, i) => `stage ${i + 1} ×${k} (progress ${pct(a.stoppedProgress[i])})`).join(' · ')}`);
+    const d = a.decidedBy;
+    L.push(`  decided by: stages ${d.stages} · time ${d.time} · progress ${d.progress} · draws ${d.draw}`);
   }
   const quiet = s.pickups.filter((p) => p.takenPerMatch < 1);
   if (quiet.length) L.push(`rarely taken pickups: ${quiet.map((p) => `${p.kind} (${p.pos[0]}, ${p.pos[2]})`).join(', ')}`);

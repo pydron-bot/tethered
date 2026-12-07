@@ -29,6 +29,14 @@ describe('editor doc + mirroring', () => {
     it(`folds built-in ${id} to one half and rebuilds the same map`, () => {
       const m = makeMap(id);
       const d = docFromMap(m);
+      if (m.assault) {
+        // Attack/defend maps aren't folded, and keep their stages through the designer.
+        expect(d.mirrorX).toBe(false);
+        const built = buildMap(d).map;
+        expect(fingerprint(built)).toEqual(fingerprint(m));
+        expect(built.assault).toEqual(m.assault);
+        return;
+      }
       expect(d.mirrorX).toBe(true);
       expect(d.boxes.length).toBeLessThan(m.boxes.length * 0.6);
       expect(fingerprint(buildMap(d).map)).toEqual(fingerprint(m));

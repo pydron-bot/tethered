@@ -4,6 +4,7 @@
 // better (when to grab armour, which weapon, when to dodge), not by aiming like
 // a machine: aim has reaction lag, turn-rate limits and wandering error.
 
+import { OBJECTIVES } from './assault.ts';
 import type { PickupKind } from './map.ts';
 import {
   add,
@@ -14,12 +15,13 @@ import {
   distXZ,
   dot,
   norm,
+  rayBox,
   scale,
   sub,
   wrapAngle,
   type V3,
 } from './math.ts';
-import { findPath, nearestNode, type NavGraph } from './nav.ts';
+import { findPath, nearestNode, type NavGraph, type NavLink } from './nav.ts';
 import { MOVE } from './physics.ts';
 import { Rng } from './rng.ts';
 import { BLADE, HYDRA, PISTOL, W } from './weapons.ts';
@@ -97,7 +99,13 @@ export class TeamBoard {
   }
 }
 
-export type GoalKind = 'none' | 'pickup' | 'hunt' | 'roam' | 'engage' | 'cover';
+/**
+ * What a bot is doing. Attack/defend adds: `attack` (to a firing spot on the
+ * generator / towards the console), `hack` (in the console's zone), `guard`
+ * (holding a spot near the objective), `contest` (defenders: onto the console
+ * being hacked, or next to the generator to repair it).
+ */
+export type GoalKind = 'none' | 'pickup' | 'hunt' | 'roam' | 'engage' | 'cover' | 'attack' | 'hack' | 'guard' | 'contest';
 
 /** Perception limits: half-angle of the field of view, sight range, and how far gunfire carries (m). */
 export const BOT_FOV_DEG = 100;
@@ -166,6 +174,15 @@ export class Bot {
   private dodged = new Set<number>();
   private wasAlive = false;
   private coverUntil = 0;
+  /** Attack/defend: works the objective ('obj') or roams/hunts around it ('flex'). */
+  private readonly job: 'obj' | 'flex';
+  /** Current objective spot (firing spot, guard spot) and when to pick a new one. */
+  private objSpot: V3 | null = null;
+  private objSpotT = 0;
+  /** "round:stage" the spot was picked for (a new stage resets it). */
+  private objKey = '';
+  /** Point on the generator to shoot at when nobody's in sight, or null. */
+  private genAim: V3 | null = null;
 
   constructor(world: World, nav: NavGraph, board: TeamBoard, id: number, profile: BotProfile, seed: number) {
     this.world = world;
@@ -174,6 +191,8 @@ export class Bot {
     this.id = id;
     this.profile = profile;
     this.rng = new Rng(seed);
+    // About a third of each side plays loose around the objective; the rest work it.
+    this.job = this.rng.chance(0.3) ? 'flex' : 'obj';
   }
 
   private get me(): Player {
@@ -214,6 +233,7 @@ export class Bot {
     if (this.perceiveT <= 0) {
       this.perceiveT = 0.1 + this.rng.next() * 0.05;
       this.perceive();
+      this.genAim = this.findGenAim();
     }
     this.goalT -= dt;
     if (this.goalT <= 0) {
@@ -229,7 +249,8 @@ export class Bot {
     this.aim(dt, tgt, seen);
     inp.yaw = this.yaw;
     inp.pitch = this.pitch;
-    this.shoot(tgt, seen, inp);
+    if (!seen && this.genAim) this.shootGen(inp);
+    else this.shoot(tgt, seen, inp);
     this.move(dt, tgt, seen, inp);
     this.evade(tgt, seen, inp);
     return inp;
@@ -246,6 +267,8 @@ export class Bot {
     this.goalKind = 'none';
     this.goalT = 0;
     this.dodged.clear();
+    this.objSpot = null;
+    this.genAim = null;
   }
 
   // ------------------------------------------------------------- perception
@@ -319,6 +342,9 @@ export class Bot {
 
     // Holding a cover spot: stay put a moment so the fight breaks off.
     if (this.goalKind === 'cover' && this.goal && w.time < this.coverUntil) return;
+    // Attack/defend: some objective calls beat everything but staying alive.
+    const urgent = this.urgentObjective();
+    if (urgent && total > 35) return this.setGoal(urgent.kind, urgent.pos);
     // 1. Hurt: get health/armour (sooner for cautious bots).
     const hurt = total < 55 + (1 - a) * 45;
     if (hurt) {
@@ -352,6 +378,11 @@ export class Bot {
       const pk = this.bestPickup(['armour', 'plating'], me.armour < 50 ? 30 : 22, this.profile.tactics * 4);
       if (pk >= 0) return this.setPickupGoal(pk);
     }
+    // Attack/defend: working the objective comes before chasing pickups...
+    const obj = this.objectiveGoal();
+    if (obj && (obj.kind === 'hack' || obj.kind === 'contest')) return this.setGoal(obj.kind, obj.pos);
+    // Attackers on the objective keep pushing while they shoot (holding to trade lets the clock run out).
+    if (obj && tgt && seen && obj.kind === 'attack' && this.job === 'obj' && distXZ(me.pos, obj.pos) > 4 && !this.losing(tgt)) return this.setGoal('attack', obj.pos);
     // 3. Fight.
     if (tgt && seen) {
       this.goalKind = 'engage';
@@ -361,8 +392,10 @@ export class Bot {
       else this.goal = null; // hold and strafe
       return;
     }
+    // ...and over hunting and roaming, for the bots on the objective.
+    if (obj && this.job === 'obj') return this.setGoal(obj.kind, obj.pos);
     // 4. Hunt the last place an enemy was seen or heard (until we've been there and found nothing).
-    if (this.lastKnown && w.time - this.lastKnownT < 6) {
+    if (this.lastKnown && w.time - this.lastKnownT < 6 && (!obj || distXZ(this.lastKnown, w.assault!.objective.pos) < 40)) {
       if (distXZ(me.pos, this.lastKnown) > 2.5) {
         this.setGoal('hunt', this.lastKnown);
         return;
@@ -375,7 +408,14 @@ export class Bot {
       this.setGoal('hunt', call.pos);
       return;
     }
-    // 5. Roam towards something useful.
+    // 5. Roam towards something useful (attack/defend: around the objective).
+    if (obj) {
+      if (this.goalKind !== 'roam' || !this.goal || distXZ(me.pos, this.goal) < 2.5) {
+        const spot = this.spotNear(w.assault!.objective.pos, 8, 30, false);
+        this.setGoal('roam', spot ?? obj.pos);
+      }
+      return;
+    }
     if (this.goalKind !== 'roam' || !this.goal || distXZ(me.pos, this.goal) < 2.5) {
       const pk = this.bestPickup(['plating', 'armour', 'health', 'ammo', 'hydra', 'shield'], 80, 0, true, true);
       if (pk >= 0 && this.rng.chance(0.6)) this.setGoal('roam', w.pickups[pk].def.pos);
@@ -386,6 +426,173 @@ export class Bot {
         this.setGoal('roam', this.nav.nodes[n].pos);
       }
     }
+  }
+
+  // ------------------------------------------------------- attack / defend
+
+  /** Calls that pull a bot off whatever it's doing: the console being hacked, the generator under fire. */
+  private urgentObjective(): { kind: GoalKind; pos: V3 } | null {
+    const w = this.world;
+    const a = w.assault;
+    const me = this.me;
+    if (!a || a.phase !== 'play') return null;
+    const o = a.objective;
+    if (a.isAttacker(me.team)) {
+      // Already hacking: stay in the zone, fight from there.
+      if (o.kind === 'console' && a.inHackZone(me)) return { kind: 'hack', pos: this.hackSpot() };
+      return null;
+    }
+    const d = distXZ(me.pos, o.pos);
+    if (o.kind === 'console' && (a.hackers > 0 || a.hack > 0.15) && d < 45) return { kind: 'contest', pos: this.hackSpot() };
+    if (o.kind === 'generator' && this.job === 'obj' && w.time - a.genHitT < 2.5 && d < 35) return { kind: 'contest', pos: this.repairSpot() };
+    return null;
+  }
+
+  /** Where this bot works the objective from (stage-dependent; re-picked now and then). */
+  private objectiveGoal(): { kind: GoalKind; pos: V3 } | null {
+    const w = this.world;
+    const a = w.assault;
+    const me = this.me;
+    if (!a || a.phase !== 'play') return null;
+    const o = a.objective;
+    const key = `${a.round}:${a.stage}`;
+    if (key !== this.objKey) {
+      this.objKey = key;
+      this.objSpot = null;
+    }
+    if (a.isAttacker(me.team)) {
+      if (o.kind === 'console') {
+        // Hackers head straight for the zone once the hall is open; a few hold the doors.
+        if (this.job === 'obj' || a.hack > 0.3) return { kind: 'hack', pos: this.hackSpot() };
+        return null;
+      }
+      // Generator: a firing spot with a clear shot at it.
+      if (!this.objSpot || w.time > this.objSpotT) {
+        this.objSpot = this.spotNear(o.pos, 5, 15, true) ?? o.pos;
+        this.objSpotT = w.time + 8 + this.rng.next() * 6;
+      }
+      return { kind: 'attack', pos: this.objSpot };
+    }
+    // Defenders: repair a damaged generator, else hold a spot near the objective.
+    if (o.kind === 'generator' && this.job === 'obj' && a.genHealth < a.genMax && w.time - a.genHitT > OBJECTIVES.repairDelay) {
+      return { kind: 'contest', pos: this.repairSpot() };
+    }
+    if (!this.objSpot || w.time > this.objSpotT) {
+      const far = this.job === 'obj' ? 14 : 30;
+      this.objSpot = this.spotNear(o.pos, 3, far, this.job === 'obj') ?? o.pos;
+      this.objSpotT = w.time + 7 + this.rng.next() * 8;
+    }
+    return { kind: 'guard', pos: this.objSpot };
+  }
+
+  /** A spot in the console's hack zone (spread a little so hackers don't stack). */
+  private hackSpot(): V3 {
+    const o = this.world.assault!.objective;
+    const r = OBJECTIVES.hackRadius * 0.45;
+    const k = (this.id * 2.39996) % (Math.PI * 2);
+    return { x: o.pos.x + Math.cos(k) * r, y: o.pos.y, z: o.pos.z + Math.sin(k) * r };
+  }
+
+  /** Next to the generator, on this bot's own side of it. */
+  private repairSpot(): V3 {
+    const o = this.world.assault!.objective;
+    const b = o.box;
+    const k = (this.id * 2.39996) % (Math.PI * 2);
+    const cx = (b.min.x + b.max.x) / 2;
+    const cz = (b.min.z + b.max.z) / 2;
+    const rx = (b.max.x - b.min.x) / 2 + 1.2;
+    const rz = (b.max.z - b.min.z) / 2 + 1.2;
+    return { x: cx + Math.cos(k) * rx, y: b.min.y, z: cz + Math.sin(k) * rz };
+  }
+
+  /**
+   * A random reachable nav node between `near` and `far` m from p (and within
+   * 4 m of its height), preferring one that can see p when `los`.
+   */
+  private spotNear(p: V3, near: number, far: number, los: boolean): V3 | null {
+    const w = this.world;
+    const nodes = this.nav.nodes;
+    let fallback: V3 | null = null;
+    for (let i = 0; i < 60; i++) {
+      const n = nodes[this.rng.int(nodes.length)];
+      if (n.dead || n.pad) continue;
+      const d = distXZ(n.pos, p);
+      if (d < near || d > far || Math.abs(n.pos.y - p.y) > 4) continue;
+      if (!this.reachable(n.pos)) continue;
+      if (!los || w.col.clear({ x: n.pos.x, y: n.pos.y + 1.5, z: n.pos.z }, { x: p.x, y: p.y + 1.2, z: p.z })) return n.pos;
+      fallback ??= n.pos;
+    }
+    // Random picks can miss a small area: scan for the nearest acceptable node instead.
+    if (!fallback) {
+      let best = Infinity;
+      for (const n of nodes) {
+        if (n.dead) continue;
+        const d = distXZ(n.pos, p);
+        if (d >= near && d <= far && Math.abs(n.pos.y - p.y) <= 4 && d < best && this.reachable(n.pos)) {
+          best = d;
+          fallback = n.pos;
+        }
+      }
+    }
+    return fallback;
+  }
+
+  /** Not behind a shield gate closed to this bot (rough: same side of every closed gate as our spawns). */
+  private reachable(pos: V3): boolean {
+    const a = this.world.assault;
+    if (!a || !a.isAttacker(this.me.team)) return true;
+    // Attackers can't get into the defenders' side of a closed gate: everything past the
+    // nearest closed gate along the attack axis.
+    for (let i = 0; i < a.gates.length; i++) {
+      if (!a.gateBlocks(i, this.me.team)) continue;
+      const g = a.gates[i];
+      const side = Math.sign(a.stageDef.attackSpawns[0].pos.x - g.min.x);
+      if (side < 0 ? pos.x < g.max.x : pos.x > g.min.x) return false;
+    }
+    return true;
+  }
+
+  /** Links this bot can't use: shield gates closed to its side. */
+  private blocked = (l: NavLink): boolean => !!this.world.assault?.gateBlocks(l.gate!, this.me.team);
+
+  /** Attackers: a point on the generator in range with a clear shot, else null. */
+  private findGenAim(): V3 | null {
+    const w = this.world;
+    const me = this.me;
+    const gen = w.assault?.shootable(me.team);
+    if (!gen) return null;
+    const eye = w.eye(me);
+    const c = { x: (gen.min.x + gen.max.x) / 2, y: gen.min.y + (gen.max.y - gen.min.y) * 0.55, z: (gen.min.z + gen.max.z) / 2 };
+    const to = sub(c, eye);
+    const d = Math.hypot(to.x, to.y, to.z);
+    if (d > 32) return null;
+    const dir = scale(to, 1 / d);
+    const h = rayBox(eye, dir, gen, d + 2);
+    const wall = w.col.ray(eye, dir, d + 2);
+    if (!h || !wall || Math.abs(wall.t - h.t) > 0.05) return null;
+    return c;
+  }
+
+  /** Nobody in sight: pour fire into the generator (Hydra or EMP when it has them). */
+  private shootGen(inp: Input): void {
+    const w = this.world;
+    const me = this.me;
+    const p = this.genAim!;
+    const eye = w.eye(me);
+    const d = dist(eye, p);
+    const view = dirFromAngles(this.yaw, this.pitch);
+    const off = Math.acos(clamp(dot(view, norm(sub(p, eye))), -1, 1));
+    if (me.load > 0) inp.alt = true;
+    if (off > Math.atan2(1.4, d) + 0.02) return;
+    if (me.weapon === W.Hydra) {
+      if (d > 5) inp.fire = true;
+    } else if (me.weapon === W.Carbine) {
+      inp.fire = true;
+      if (me.empT <= 0 && d > 6 && d < 20 && me.ammo[W.Carbine] > 40) inp.alt = true;
+    } else if (me.weapon === W.Scatter) {
+      if (d > 9) inp.alt = true;
+      else inp.fire = true;
+    } else if (me.weapon === W.Pistol) inp.fire = true;
   }
 
   private preferredRange(): number {
@@ -476,7 +683,7 @@ export class Bot {
     // Retreating: steer clear of the enemy.
     const avoid =
       this.goalKind === 'pickup' && tgt && this.visible.has(tgt.id) ? (n: number) => (distXZ(this.nav.nodes[n].pos, tgt.pos) < 8 ? 1.5 : 0) : undefined;
-    this.path = findPath(this.nav, from, to, avoid) ?? [];
+    this.path = findPath(this.nav, from, to, avoid, this.world.assault ? this.blocked : undefined) ?? [];
     this.pathI = this.path.length > 1 ? 1 : 0;
     this.repathT = 2 + this.rng.next();
     this.jumpedLink = -1;
@@ -512,6 +719,10 @@ export class Bot {
         let best = 0;
         for (let i = 1; i < score.length; i++) if (score[i] > score[best]) best = i;
         this.wantWeapon = best;
+      } else if (this.genAim) {
+        // On the generator: Hydra from a safe distance, else the carbine (EMP charges overload it).
+        const d = dist(me.pos, this.genAim);
+        this.wantWeapon = has(W.Hydra) && d > 6 ? W.Hydra : has(W.Carbine) ? W.Carbine : has(W.Scatter) ? W.Scatter : W.Pistol;
       } else {
         this.wantWeapon = has(W.Hydra) ? W.Hydra : has(W.Carbine) ? W.Carbine : has(W.Scatter) ? W.Scatter : W.Pistol;
       }
@@ -596,7 +807,9 @@ export class Bot {
       desired.pitch += this.errPitch;
     } else {
       this.trackPos = null;
-      if (this.lastKnown && w.time - this.lastKnownT < 4) {
+      if (this.genAim) {
+        desired = anglesFromDir(sub(this.genAim, eye));
+      } else if (this.lastKnown && w.time - this.lastKnownT < 4) {
         desired = anglesFromDir(sub({ ...this.lastKnown, y: this.lastKnown.y + 1.3 }, eye));
       } else {
         // Look where we're going.
@@ -756,7 +969,9 @@ export class Bot {
       const d = distXZ(me.pos, tgt.pos);
       const want = this.preferredRange();
       const push = d > want + 3 ? 0.6 : d < want - 3 ? -0.7 : 0;
-      const pathW = this.goalKind === 'pickup' || this.goalKind === 'engage' ? 0.8 : this.goalKind === 'cover' ? 1.6 : 0.3;
+      // Hackers and contesters fight their way onto the objective; guards hold loosely.
+      const k = this.goalKind;
+      const pathW = k === 'pickup' || k === 'engage' ? 0.8 : k === 'cover' ? 1.6 : k === 'hack' || k === 'contest' ? 1.2 : k === 'attack' ? 0.9 : k === 'guard' ? 0.5 : 0.3;
       wishX = wishX * pathW + side.x + to.x * push * (1 - Math.min(1, pathW));
       wishZ = wishZ * pathW + side.z + to.z * push * (1 - Math.min(1, pathW));
       // Don't strafe off a ledge by accident.

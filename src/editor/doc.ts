@@ -5,6 +5,7 @@
 // Pure data + functions (no DOM), so it's unit-tested in Node.
 
 import type { BoxKind, GameMap, JumpPad, MapBox, PickupDef, PickupKind } from '../sim/map.ts';
+import type { AssaultDef } from '../sim/assault.ts';
 import type { Box, V3 } from '../sim/math.ts';
 import { boxKey, flipMapBox, flipPad, flipPickup, flipPoint, flipTeam, flipYaw, pairUp, padKey, pickupKey, pointKey, spawnKey, type Flip } from './symmetry.ts';
 
@@ -47,6 +48,11 @@ export interface EditorDoc {
   pads: EPad[];
   lamps: ELamp[];
   nextUid: number;
+  /**
+   * Attack/defend definition (stages, objectives, gates), carried through as-is:
+   * the designer doesn't edit it yet, but keeps it when the boxes are edited.
+   */
+  assault?: AssaultDef;
 }
 
 /** Selection / reference key: `${type}:${uid}`. */
@@ -148,6 +154,7 @@ export function buildMap(d: EditorDoc): Built {
   }
   const teamSize = d.teamSize;
   const map: GameMap = { id: d.id, name: d.name, boxes, spawns, pads, pickups, killY: d.killY, roamX: d.roamX, lamps, teamSize, scoreLimit: d.scoreLimit };
+  if (d.assault) map.assault = structuredClone(d.assault);
   return { map, boxes: boxRefs, spawns: spawnRefs, pickups: pickupRefs, pads: padRefs, lamps: lampRefs };
 }
 
@@ -214,7 +221,8 @@ export function docFromMap(map: GameMap, detect = true): EditorDoc {
   };
   let mirrorX = false;
   let mirrorZ = false;
-  if (detect) {
+  // Attack/defend maps are lopsided on purpose.
+  if (detect && !map.assault) {
     const fx = foldAll(raw, { x: true, z: false });
     if (fx) {
       mirrorX = true;
@@ -242,6 +250,7 @@ export function docFromMap(map: GameMap, detect = true): EditorDoc {
     pads: raw.pads.map((p) => ({ ...p, uid: uid++ })),
     lamps: raw.lamps.map((pos) => ({ pos, uid: uid++ })),
     nextUid: uid,
+    ...(map.assault ? { assault: structuredClone(map.assault) } : {}),
   };
 }
 
@@ -397,6 +406,9 @@ export const KIND_HEIGHTS: Record<BoxKind, [number | null, number]> = {
   tank: [null, 8],
   roof: [5.5, 0.5],
   door: [3.5, 2],
+  rock: [null, 3],
+  generator: [null, 3.2],
+  console: [null, 1.3],
 };
 
 export const PICKUP_RESPAWN: Record<PickupKind, number> = { health: 15, armour: 25, plating: 20, shield: 45, hydra: 20, ammo: 15 };

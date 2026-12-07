@@ -33,7 +33,8 @@ for (const id of Object.keys(MAPS)) {
     const nav = buildNav(map);
     const key = (p: V3) => `${p.x.toFixed(2)},${p.y.toFixed(2)},${p.z.toFixed(2)}`;
 
-    it('is mirrored in x (fair for both teams)', () => {
+    // Attack/defend maps are lopsided on purpose (fairness comes from swapping sides).
+    it.skipIf(!!map.assault)('is mirrored in x (fair for both teams)', () => {
       const boxes = new Set(map.boxes.map((b) => `${b.kind}|${b.team}|${key(b.min)}|${key(b.max)}`));
       for (const b of map.boxes) {
         const team = b.team < 0 ? -1 : 1 - b.team;

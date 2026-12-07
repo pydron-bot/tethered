@@ -4,8 +4,8 @@
 // Drops off ledges and jump-pad flights become one-way links for free.
 
 import type { GameMap } from './map.ts';
-import { distXZ, type V3 } from './math.ts';
-import { accelerate, applyPads, bodyBox, Collider, HEIGHT, type Body, MOVE } from './physics.ts';
+import { distXZ, rayBox, type Box, type V3 } from './math.ts';
+import { accelerate, applyPads, bodyBox, Collider, HEIGHT, RADIUS, type Body, MOVE } from './physics.ts';
 
 export interface NavNode {
   pos: V3;
@@ -21,6 +21,8 @@ export interface NavLink {
   cost: number;
   /** Jump at the start of this link. */
   jump: boolean;
+  /** Attack/defend: the shield gate this link passes through (index into the map's gates), if any. */
+  gate?: number;
 }
 
 export interface NavGraph {
@@ -160,8 +162,43 @@ export function nearestNode(g: NavGraph, p: V3): number {
   return best;
 }
 
-/** A* path (node indices, start first) or null. `extraCost` lets bots avoid danger. */
-export function findPath(g: NavGraph, from: number, to: number, extraCost?: (node: number) => number): number[] | null {
+/**
+ * Tag every link that passes through a shield gate (the graph is built with the
+ * gates open; bots skip tagged links while their gate is closed to them).
+ */
+export function markGates(g: NavGraph, gates: readonly { box: Box }[]): void {
+  gates.forEach((gate, gi) => {
+    const fat: Box = {
+      min: { x: gate.box.min.x - RADIUS, y: gate.box.min.y - HEIGHT, z: gate.box.min.z - RADIUS },
+      max: { x: gate.box.max.x + RADIUS, y: gate.box.max.y, z: gate.box.max.z + RADIUS },
+    };
+    for (const a of g.nodes) {
+      for (const l of a.links) {
+        const b = g.nodes[l.to].pos;
+        const o = { x: a.pos.x, y: a.pos.y + 0.5, z: a.pos.z };
+        const dx = b.x - a.pos.x;
+        const dy = b.y - a.pos.y;
+        const dz = b.z - a.pos.z;
+        const len = Math.hypot(dx, dy, dz);
+        if (len < 1e-6) continue;
+        const inside = (p: V3) => p.x > fat.min.x && p.x < fat.max.x && p.z > fat.min.z && p.z < fat.max.z && p.y + 0.5 > fat.min.y && p.y + 0.5 < fat.max.y;
+        if (inside(a.pos) || inside(b) || rayBox(o, { x: dx / len, y: dy / len, z: dz / len }, fat, len)) l.gate = gi;
+      }
+    }
+  });
+}
+
+/**
+ * A* path (node indices, start first) or null. `extraCost` lets bots avoid
+ * danger; `blocked` rules links out (a shield gate closed to this bot).
+ */
+export function findPath(
+  g: NavGraph,
+  from: number,
+  to: number,
+  extraCost?: (node: number) => number,
+  blocked?: (link: NavLink) => boolean,
+): number[] | null {
   if (from === to) return [from];
   const n = g.nodes.length;
   const gScore = new Float64Array(n).fill(Infinity);
@@ -191,6 +228,7 @@ export function findPath(g: NavGraph, from: number, to: number, extraCost?: (nod
     closed[cur] = 1;
     for (const l of g.nodes[cur].links) {
       if (closed[l.to]) continue;
+      if (blocked && l.gate !== undefined && blocked(l)) continue;
       const cost = gScore[cur] + l.cost + (extraCost ? extraCost(l.to) : 0);
       if (cost < gScore[l.to]) {
         if (gScore[l.to] === Infinity) open.push(l.to);

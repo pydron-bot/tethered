@@ -3,6 +3,7 @@
 // World runs locally for solo play and on a server later. The renderer reads
 // state and the per-tick `events` list.
 
+import { Assault, boxDist, OBJECTIVES, type AssaultEventKind } from './assault.ts';
 import type { GameMap, PickupDef, PickupKind } from './map.ts';
 import {
   add,
@@ -203,6 +204,9 @@ export type GameEvent =
   | { type: 'bounce'; pos: V3 }
   | { type: 'reload'; p: number }
   | { type: 'matchEnd'; winner: number }
+  // Attack / defend (assault.ts): objective moments, and hits on the generator.
+  | { type: 'assault'; what: AssaultEventKind; team: number; stage: number }
+  | { type: 'objHit'; p: number; damage: number; pos: V3 }
   // Feats (feats.ts): streaks, multi-kills, paybacks... and announcer moments.
   | { type: 'feat'; p: number; feat: FeatKind; n: number; other: number }
   | { type: 'announce'; what: AnnounceKind; team: number; n: number }
@@ -236,6 +240,12 @@ export class World {
   readonly stats = new MatchStats();
   /** Dev-panel switches (see DevFlags); per-frame cheats live on Player.cheat. */
   readonly dev: DevFlags = { freezeBots: false };
+  /**
+   * Attack / defend state when the map has an `assault` definition (null: team
+   * deathmatch). Then `score` counts objectives taken and the rounds, not the
+   * score or time limit, end the match.
+   */
+  readonly assault: Assault | null;
   private nextProj = 1;
 
   constructor(map: GameMap, settings: Partial<MatchSettings> = {}) {
@@ -244,6 +254,8 @@ export class World {
     this.settings = { ...DEFAULT_SETTINGS, ...settings };
     this.rng = new Rng(this.settings.seed);
     this.pickups = map.pickups.map((def) => ({ def, available: true, timer: 0 }));
+    this.assault = map.assault ? new Assault(map.assault) : null;
+    if (this.assault) this.col.gates = this.assault.gates;
   }
 
   addPlayer(name: string, team: number, bot: boolean): Player {
@@ -311,7 +323,10 @@ export class World {
     return { x: p.pos.x, y: p.pos.y + p.height * 0.5, z: p.pos.z };
   }
 
+  /** Seconds left on the match clock (attack/defend: the attackers' clock, or the break between rounds). */
   timeLeft(): number {
+    const a = this.assault;
+    if (a) return Math.max(0, a.phase === 'intermission' ? a.phaseEnd - this.time : a.clock);
     return Math.max(0, this.settings.timeLimit - this.time);
   }
 
@@ -326,18 +341,22 @@ export class World {
     const n = this.players.length;
     for (let i = 0; i < n; i++) {
       const p = this.players[(i + this.tick) % n];
+      // Shield gates let their own side through.
+      this.col.mover = p.team;
       this.stepPlayer(p, inputs[p.id] ?? idleInput(p.yaw, p.pitch), dt);
+      this.col.mover = -1;
     }
     this.stepProjectiles(dt);
     this.stepPickups(dt);
-    if (this.time >= this.settings.timeLimit) this.endMatch();
+    if (this.assault) this.assault.step(this, dt);
+    else if (this.time >= this.settings.timeLimit) this.endMatch();
     this.stats.process(this);
   }
 
   // ---------------------------------------------------------------- players
 
   private spawn(p: Player): void {
-    const points = this.map.spawns[p.team];
+    const points = this.assault ? this.assault.spawnPoints(p.team) : this.map.spawns[p.team];
     const enemies = this.players.filter((q) => q.alive && q.team !== p.team);
     let best = points[0];
     let bestScore = -Infinity;
@@ -832,6 +851,19 @@ export class World {
       this.damage(victim, dmg, p, kind, head);
     } else if (wall) {
       this.events.push({ type: 'impact', pos: end, normal: wall.normal, weapon });
+      // Attack / defend: the shot hit the shield generator.
+      const gen = this.assault?.shootable(p.team);
+      if (gen) {
+        const h = rayBox(eye, dir, gen, wall.t + 0.01);
+        if (h && h.t >= wall.t - 0.01) {
+          let dmg = damage;
+          if (falloff && maxT > falloff.start) {
+            const k = Math.min(1, (maxT - falloff.start) / Math.max(1e-6, falloff.end - falloff.start));
+            dmg *= 1 - k * (1 - falloff.min);
+          }
+          this.assault!.damageGen(this, p, dmg, 'shot', end);
+        }
+      }
     }
   }
 
@@ -882,7 +914,7 @@ export class World {
     victim.alive = false;
     victim.health = 0;
     victim.deaths++;
-    victim.respawnAt = this.time + RULES.respawnTime;
+    victim.respawnAt = this.time + RULES.respawnTime + (this.assault && !this.assault.isAttacker(victim.team) ? OBJECTIVES.defenderDelay : 0);
     victim.load = 0;
     victim.lungeT = 0;
     victim.fanning = false;
@@ -890,19 +922,21 @@ export class World {
       // dev kill: no score change
     } else if (killer && killer !== victim) {
       killer.kills++;
-      this.score[killer.team]++;
+      // Attack / defend: kills don't move the team score (objectives do).
+      if (!this.assault) this.score[killer.team]++;
     } else {
       victim.kills--;
-      this.score[victim.team]--;
+      if (!this.assault) this.score[victim.team]--;
     }
     this.events.push({ type: 'kill', killer: killer ? killer.id : -1, victim: victim.id, weapon, head });
-    if (this.score[0] >= this.settings.scoreLimit || this.score[1] >= this.settings.scoreLimit) this.endMatch();
+    if (!this.assault && (this.score[0] >= this.settings.scoreLimit || this.score[1] >= this.settings.scoreLimit)) this.endMatch();
   }
 
-  private endMatch(): void {
+  /** End the match. The winner is the higher score unless given (attack/defend: the stopwatch result). */
+  endMatch(winner?: number): void {
     if (this.over) return;
     this.over = true;
-    this.winner = this.score[0] === this.score[1] ? -1 : this.score[0] > this.score[1] ? 0 : 1;
+    this.winner = winner ?? (this.score[0] === this.score[1] ? -1 : this.score[0] > this.score[1] ? 0 : 1);
     this.events.push({ type: 'matchEnd', winner: this.winner });
   }
 
@@ -1003,6 +1037,15 @@ export class World {
           q.onGround = false;
         }
         this.damage(q, HYDRA.damage * f * (self ? RULES.selfDamage : 1), owner, 'hydra', false);
+      }
+    }
+    // Attack / defend: splash on the shield generator (EMP charges overload it).
+    const gen = owner ? this.assault?.shootable(owner.team) : null;
+    if (gen && owner) {
+      const dd = boxDist(pos, gen);
+      if (dd <= radius) {
+        const f = 1 - (1 - HYDRA.edge) * (dd / radius);
+        this.assault!.damageGen(this, owner, (emp ? CARBINE.emp.damage : HYDRA.damage) * f, emp ? 'emp' : 'blast', pos);
       }
     }
   }

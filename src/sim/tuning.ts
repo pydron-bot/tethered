@@ -13,6 +13,7 @@
 // Overrides are plain JSON ({ path: value }) so they can be saved, shared,
 // pasted into a bot-match run or posted to a worker.
 
+import { OBJECTIVES } from './assault.ts';
 import { BOT_DIFF } from './bot.ts';
 import { MOVE } from './physics.ts';
 import { BLADE, CARBINE, HYDRA, PISTOL, RULES, SCATTER, WEAPONS } from './weapons.ts';
@@ -43,6 +44,7 @@ const ROOTS: [string, Obj][] = [
   ['pistol', PISTOL],
   ['blade', BLADE],
   ['bots', BOT_DIFF as unknown as Obj],
+  ['assault', OBJECTIVES],
   ['weapons', Object.fromEntries(WEAPONS.map((w) => [w.id, w])) as Obj],
 ];
 

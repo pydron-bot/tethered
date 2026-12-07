@@ -3,6 +3,7 @@
 // sim, the browser game and Node tools (tools/botmatch.ts --map file.json) can
 // all load custom maps. No DOM, no three.js.
 
+import type { AssaultDef, ObjectiveKind } from './assault.ts';
 import type { BoxKind, GameMap, JumpPad, MapBox, PickupDef, PickupKind, SpawnPoint } from './map.ts';
 import type { Box, V3 } from './math.ts';
 
@@ -21,6 +22,9 @@ const BOX_KIND_SET: Record<BoxKind, true> = {
   tank: true,
   roof: true,
   door: true,
+  rock: true,
+  generator: true,
+  console: true,
 };
 const PICKUP_KIND_SET: Record<PickupKind, true> = { health: true, armour: true, plating: true, shield: true, hydra: true, ammo: true };
 
@@ -178,7 +182,56 @@ export function parseMap(input: unknown): GameMap {
   const scoreLimit = num(v.scoreLimit, 'scoreLimit', teamSize * 15);
   if (!Number.isInteger(scoreLimit) || scoreLimit < 1) throw new MapFormatError('scoreLimit', 'expected a whole number ≥ 1');
 
-  return { id, name, boxes, spawns, pads, pickups, killY, roamX, lamps, teamSize, scoreLimit };
+  const map: GameMap = { id, name, boxes, spawns, pads, pickups, killY, roamX, lamps, teamSize, scoreLimit };
+  if (v.assault !== undefined) map.assault = parseAssault(v.assault);
+  return map;
+}
+
+function spawnList(v: unknown, path: string): SpawnPoint[] {
+  const list = arr(v, path, MAX_ITEMS);
+  if (!list.length) throw new MapFormatError(path, 'needs at least one spawn point');
+  return list.map((s, i) => {
+    const p = `${path}[${i}]`;
+    if (!isObj(s)) throw new MapFormatError(p, 'expected {pos, yaw}');
+    return { pos: vec(s.pos, `${p}.pos`), yaw: num(s.yaw, `${p}.yaw`, 0) };
+  });
+}
+
+const OBJECTIVE_KINDS: ObjectiveKind[] = ['generator', 'console'];
+
+/** The attack/defend part of a map: stages (objective, spawns, time) and shield gates. */
+function parseAssault(v: unknown): AssaultDef {
+  if (!isObj(v)) throw new MapFormatError('assault', 'expected {stages, gates}');
+  const stages = arr(v.stages, 'assault.stages', 16).map((raw, i) => {
+    const p = `assault.stages[${i}]`;
+    if (!isObj(raw)) throw new MapFormatError(p, 'expected a stage');
+    const o = raw.objective;
+    if (!isObj(o)) throw new MapFormatError(`${p}.objective`, 'expected {kind, name, box, pos}');
+    if (typeof o.kind !== 'string' || !OBJECTIVE_KINDS.includes(o.kind as ObjectiveKind)) throw new MapFormatError(`${p}.objective.kind`, `expected ${OBJECTIVE_KINDS.join(' or ')}`);
+    const time = num(raw.time, `${p}.time`, 240);
+    if (time <= 0 || time > 3600) throw new MapFormatError(`${p}.time`, 'expected 0 < time <= 3600 s');
+    return {
+      name: typeof raw.name === 'string' ? raw.name.slice(0, 40) : `Stage ${i + 1}`,
+      time,
+      objective: {
+        kind: o.kind as ObjectiveKind,
+        name: typeof o.name === 'string' ? o.name.slice(0, 40) : o.kind === 'generator' ? 'Shield generator' : 'Control console',
+        box: boxOf(o.box, `${p}.objective.box`),
+        pos: vec(o.pos, `${p}.objective.pos`),
+      },
+      attackSpawns: spawnList(raw.attackSpawns, `${p}.attackSpawns`),
+      defendSpawns: spawnList(raw.defendSpawns, `${p}.defendSpawns`),
+    };
+  });
+  if (!stages.length) throw new MapFormatError('assault.stages', 'needs at least one stage');
+  const gates = arr(v.gates, 'assault.gates', 64, true).map((raw, i) => {
+    const p = `assault.gates[${i}]`;
+    if (!isObj(raw)) throw new MapFormatError(p, 'expected {box, opensAt}');
+    const opensAt = num(raw.opensAt, `${p}.opensAt`, 1);
+    if (!Number.isInteger(opensAt) || opensAt < 0) throw new MapFormatError(`${p}.opensAt`, 'expected a stage number');
+    return { box: boxOf(raw.box, `${p}.box`), opensAt };
+  });
+  return { stages, gates };
 }
 
 /** Round away float noise (47.199999999999996 -> 47.2) and -0. */
@@ -225,5 +278,19 @@ export function mapToJSON(map: GameMap): string {
     )}`,
     `  "lamps": ${lines(map.lamps.map(v3s), '    ')}`,
   ];
+  if (map.assault) {
+    const a = map.assault;
+    const sp = (list: SpawnPoint[]) => lines(list.map((s) => `{"pos":${v3s(s.pos)},"yaw":${j(s.yaw)}}`), '          ');
+    const stages = a.stages.map(
+      (st) =>
+        `{\n        "name": ${j(st.name)},\n        "time": ${j(st.time)},\n        "objective": {"kind":${j(st.objective.kind)},"name":${j(st.objective.name)},"box":{${boxs(st.objective.box)}},"pos":${v3s(st.objective.pos)}},\n        "attackSpawns": ${sp(st.attackSpawns)},\n        "defendSpawns": ${sp(st.defendSpawns)}\n      }`,
+    );
+    out.push(
+      `  "assault": {\n    "stages": ${lines(stages, '      ')},\n    "gates": ${lines(
+        a.gates.map((g) => `{"box":{${boxs(g.box)}},"opensAt":${j(g.opensAt)}}`),
+        '      ',
+      )}\n  }`,
+    );
+  }
   return `{\n${out.join(',\n')}\n}\n`;
 }

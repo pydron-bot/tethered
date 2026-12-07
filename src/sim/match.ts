@@ -3,7 +3,7 @@
 
 import { Bot, COMPANY_NAMES, makeProfile, TeamBoard, UNION_NAMES, type Difficulty } from './bot.ts';
 import { DEFAULT_MAP, makeMap, MAPS, type GameMap } from './map.ts';
-import { buildNav, type NavGraph } from './nav.ts';
+import { buildNav, markGates, type NavGraph } from './nav.ts';
 import { Radio } from './radio.ts';
 import { Rng } from './rng.ts';
 import { TICK, World, type Input, type MatchSettings } from './world.ts';
@@ -37,7 +37,9 @@ function mapAndNav(id: string): { map: GameMap; nav: NavGraph } {
   let c = cache.get(id);
   if (!c) {
     const map = makeMap(id);
-    c = { map, nav: buildNav(map) };
+    const nav = buildNav(map);
+    if (map.assault) markGates(nav, map.assault.gates);
+    c = { map, nav };
     cache.set(id, c);
   }
   return c;

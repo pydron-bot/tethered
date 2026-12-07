@@ -3,6 +3,7 @@
 // CLI and the lab always agree. Pure bookkeeping over the World's events: it
 // never touches the fight, so a seed (and tuning) still replays the same match.
 
+import { OBJECTIVES, type RoundResult } from './assault.ts';
 import type { Difficulty } from './bot.ts';
 import { forgetMap, Match } from './match.ts';
 import { DEFAULT_MAP, MAPS, type PickupKind } from './map.ts';
@@ -94,6 +95,14 @@ export interface Histogram {
   bins: number[];
 }
 
+/** Attack / defend: how each round went. */
+export interface AssaultReport {
+  stages: number;
+  rounds: RoundResult[];
+  /** Per round: seconds into the round each completed stage fell. */
+  stageTimes: number[][];
+}
+
 export interface MatchReport {
   version: number;
   map: string;
@@ -135,6 +144,8 @@ export interface MatchReport {
   ticks: number;
   /** Wall-clock sim time, ms (the only non-deterministic field). */
   simMs: number;
+  /** Attack / defend maps only. */
+  assault?: AssaultReport;
 }
 
 const r1 = (v: number) => Math.round(v * 10) / 10;
@@ -221,12 +232,20 @@ function run(opts: ReportOptions): MatchReport {
   }));
   const idleSince = w.pickups.map(() => 0);
 
-  const maxTicks = Math.ceil(opts.seconds / TICK) + 2;
+  // Attack / defend: the rounds end the match, not `seconds` (unless that's shorter... it never should be).
+  const as = w.assault;
+  const asMax = as ? as.def.stages.reduce((t, st) => t + st.time, 0) * 2 + OBJECTIVES.intermission + 30 : 0;
+  const maxTicks = Math.ceil(Math.max(opts.seconds, asMax) / TICK) + 2;
+  const stageTimes: number[][] = [];
   while (!w.over && w.tick < maxTicks) {
     m.step();
     const now = w.time;
     for (const e of w.events) {
       switch (e.type) {
+        case 'assault':
+          if (e.what === 'roundStart') stageTimes.push([]);
+          else if (e.what === 'objectiveDown' && as) stageTimes[stageTimes.length - 1]?.push(r1(as.elapsed));
+          break;
         case 'spawn':
           lifeStart[e.p] = now;
           engageT[e.p] = -1;
@@ -364,7 +383,7 @@ function run(opts: ReportOptions): MatchReport {
     difficulty: diff,
     tuning,
     score: [w.score[0], w.score[1]],
-    winner: w.score[0] === w.score[1] ? -1 : w.score[0] > w.score[1] ? 0 : 1,
+    winner: w.over ? w.winner : w.score[0] === w.score[1] ? -1 : w.score[0] > w.score[1] ? 0 : 1,
     teamKills,
     teamDamage,
     suicides: players.reduce((a, p) => a + p.suicides, 0),
@@ -382,5 +401,8 @@ function run(opts: ReportOptions): MatchReport {
     maxIdle: r1(maxIdle),
     ticks: w.tick,
     simMs: Math.round(simMs),
+    ...(as
+      ? { assault: { stages: as.def.stages.length, rounds: as.results.map((r) => ({ ...r, time: r1(r.time), progress: r2(r.progress) })), stageTimes } }
+      : {}),
   };
 }

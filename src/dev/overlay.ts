@@ -120,7 +120,18 @@ const CSS = `
 .dbg-menu kbd { margin-left: auto; padding-left: 14px; color: #8f8b82; font: inherit; }
 `;
 
-const GOAL_TEXT: Record<string, string> = { none: 'idle', roam: 'roam', hunt: 'hunt', engage: 'fight', cover: 'retreat to cover', pickup: 'get' };
+const GOAL_TEXT: Record<string, string> = {
+  none: 'idle',
+  roam: 'roam',
+  hunt: 'hunt',
+  engage: 'fight',
+  cover: 'retreat to cover',
+  pickup: 'get',
+  attack: 'push objective',
+  hack: 'hack console',
+  guard: 'guard objective',
+  contest: 'contest / repair',
+};
 
 interface Tracer {
   ax: number;

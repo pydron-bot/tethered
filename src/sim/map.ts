@@ -5,7 +5,9 @@
 // - "Ore Terminal" (default, 8v8): 128 x 84 m colony freight terminal with three
 //   lanes and upper routes.
 // - "Refinery Yard" (?map=yard, the original 4v4 prototype arena): 72 x 44 m.
+// - "Deepcut Station" (?map=deepcut): attack/defend (assault.ts), not mirrored.
 
+import type { AssaultDef } from './assault.ts';
 import { box, type Box, type V3 } from './math.ts';
 
 export type BoxKind =
@@ -25,7 +27,12 @@ export type BoxKind =
   /** Walkable roof slab of an indoor hall. */
   | 'roof'
   /** Pressure-door frame (lintel over a doorway). */
-  | 'door';
+  | 'door'
+  /** Quarry rock: benches, outcrops, spoil heaps. */
+  | 'rock'
+  /** Attack/defend objectives: the shield generator and the control console (solid; see assault.ts). */
+  | 'generator'
+  | 'console';
 
 export interface MapBox extends Box {
   kind: BoxKind;
@@ -73,6 +80,12 @@ export interface GameMap {
    * `npm run batch` or the balance lab).
    */
   scoreLimit: number;
+  /**
+   * Attack / defend maps (assault.ts): stages, objectives, shield gates. The
+   * map is not mirrored; `spawns` then holds every attacker spawn ([0]) and every
+   * defender spawn ([1]) of all stages (nav building, tests, dressing).
+   */
+  assault?: AssaultDef;
 }
 
 function mb(kind: BoxKind, team: number, b: Box): MapBox {
@@ -436,10 +449,272 @@ export function oreTerminal(): GameMap {
   return { id: 'terminal', name: 'Ore Terminal', boxes, spawns, pads, pickups, killY: -20, roamX: 40, lamps, teamSize: 8, scoreLimit: 160 };
 }
 
+
+/**
+ * "Deepcut Station" (attack/defend, 8v8): a relay station on the lip of an open
+ * quarry. Not mirrored: the attackers come from the quarry floor at -x, the
+ * defenders hold the station at +x. 204 x 80 m.
+ *
+ * - Staging (x -112..-90): the attackers' first tether pods, screened by containers.
+ * - The approach (x -90..-24, ~70 m of open ground): a raised rock shelf along the
+ *   north side (Hydra on top), an ore line of hauler cars down the middle, rock
+ *   outcrops and berms in the south.
+ * - The outer wall (x -24..-22, 4 m, merlons on top) with three open gaps and a
+ *   walkway behind it (armour and plating at its ends).
+ * - The courtyard (x -19..30): **stage 1, the shield generator** under a canopy,
+ *   screened from the main gap by a blast wall. Defenders spawn in its back
+ *   corners and in the hall; attackers spawn back at staging.
+ * - The hall (x 30..62): **stage 2, the control console** on a dais, galleries
+ *   (overshield south, armour north). Its three front doors are shield gates that
+ *   open when the generator falls; its two back doors to the defenders' rear yard
+ *   never open to attackers. Stage 2: attackers spawn at a forward relay just
+ *   inside the outer wall, defenders in the rear yard.
+ */
+export function deepcutStation(): GameMap {
+  const boxes: MapBox[] = [];
+  const add = (...bs: MapBox[]) => boxes.push(...bs);
+  const X0 = -112;
+  const X1 = 92;
+  const HZ = 40;
+  add(mb('floor', -1, box(X0, -1, -HZ, X1, 0, HZ)));
+  add(
+    mb('wall', -1, box(X0 - 1, 0, -HZ - 1, X0, 14, HZ + 1)),
+    mb('wall', -1, box(X1, 0, -HZ - 1, X1 + 1, 14, HZ + 1)),
+    mb('wall', -1, box(X0 - 1, 0, -HZ - 1, X1 + 1, 14, -HZ)),
+    mb('wall', -1, box(X0 - 1, 0, HZ, X1 + 1, 14, HZ + 1)),
+  );
+
+  // ---- Staging: containers screen the pods from the approach.
+  add(
+    mb('crate', -1, box(-93, 0, -22, -90, 2.6, -17)),
+    mb('crate', -1, box(-93, 0, -3, -90, 2.6, 3)),
+    mb('crate', -1, box(-93, 0, 17, -90, 2.6, 22)),
+    mb('crate', -1, box(-104, 0, 30, -101, 1.4, 33)),
+    mb('crate', -1, box(-104, 0, -33, -101, 1.4, -30)),
+  );
+
+  // ---- The approach. North: a rock shelf (2.5 m) with stairs up, spoil heaps on top.
+  add(mb('rock', -1, box(-78, 0, 20, -36, 2.5, HZ)));
+  add(...stairs(-1, 'z', 20, -1, -72, -69, 5, 0.5, 0.8));
+  add(...stairs(-1, 'z', 20, -1, -46, -43, 5, 0.5, 0.8));
+  add(...stairs(-1, 'x', -78, -1, 29, 32, 5, 0.5, 0.8));
+  add(
+    mb('rock', -1, box(-66, 2.5, 28, -62, 4.3, 32)),
+    mb('rock', -1, box(-50, 2.5, 21.5, -47, 3.8, 24.5)),
+    mb('crate', -1, box(-42, 2.5, 34, -39, 3.9, 37)),
+    mb('cover', -1, box(-74, 2.5, 22, -73, 3.7, 26)),
+  );
+  // Middle: the ore line.
+  add(
+    mb('hauler', -1, box(-84, 0, -7, -76, 3, -4)),
+    mb('hauler', -1, box(-62, 0, -7, -54, 3, -4)),
+    mb('hauler', -1, box(-40, 0, -7, -32, 3, -4)),
+  );
+  // South: outcrops. Berms everywhere.
+  add(
+    mb('rock', -1, box(-80, 0, -30, -74, 3.5, -24)),
+    mb('rock', -1, box(-58, 0, -36, -52, 2.2, -30)),
+    mb('rock', -1, box(-46, 0, -24, -42, 4, -18)),
+    mb('rock', -1, box(-30, 0, -36, -26, 2.5, -32)),
+    mb('cover', -1, box(-68, 0, 4, -64, 1.2, 5)),
+    mb('cover', -1, box(-50, 0, 10, -46, 1.2, 11)),
+    mb('cover', -1, box(-34, 0, 12, -30, 1.2, 13)),
+    mb('cover', -1, box(-56, 0, -16, -55, 1.2, -12)),
+    mb('cover', -1, box(-30, 0, -14, -29, 1.2, -10)),
+    mb('cover', -1, box(-86, 0, 10, -85, 1.2, 14)),
+  );
+
+  // ---- Outer wall (4 m) with gaps north (z 20..26), main (z -4..4) and south
+  // (z -28..-22); merlons on top; a walkway (3 m) behind it, bridging the gaps.
+  const WALL_SEGS: [number, number][] = [
+    [-HZ, -28],
+    [-22, -4],
+    [4, 20],
+    [26, HZ],
+  ];
+  for (const [z0, z1] of WALL_SEGS) {
+    add(mb('wall', -1, box(-24, 0, z0, -22, 4, z1)));
+    for (let z = z0 + 1; z + 1.5 <= z1 - 0.5; z += 4) add(mb('wall', -1, box(-24, 4, z, -22, 5.2, z + 1.5)));
+  }
+  add(mb('catwalk', -1, box(-22, 2.6, -HZ, -18, 3, HZ)));
+  for (const [a0, a1] of [
+    [8, 11],
+    [-12, -9],
+    [30, 33],
+    [-36, -33],
+  ])
+    add(...stairs(-1, 'x', -18, 1, a0, a1, 6, 0.5, 0.8));
+
+  // ---- Courtyard: the generator under a canopy, a blast wall on the gap side.
+  const gen = box(6, 0, -2, 10, 3.2, 2);
+  add(mb('generator', -1, gen));
+  add(mb('cover', -1, box(0, 0, -4, 1.5, 2.6, 4)));
+  add(mb('cover', -1, box(15, 0, -4, 16, 1.4, 4)));
+  for (const [x, z] of [
+    [1.5, -7],
+    [13.5, -7],
+    [1.5, 6],
+    [13.5, 6],
+  ])
+    add(mb('pillar', -1, box(x, 0, z, x + 1, 6, z + 1)));
+  add(mb('roof', -1, box(1, 6, -7.5, 15.5, 6.5, 7.5)));
+  add(
+    mb('crate', -1, box(-12, 0, 10, -9, 2.4, 13)),
+    mb('crate', -1, box(-12, 0, -13, -9, 2.4, -10)),
+    mb('tank', -1, box(18, 0, 22, 23, 6, 27)),
+    mb('tank', -1, box(18, 0, -27, 23, 6, -22)),
+    mb('crate', -1, box(4, 0, 16, 7, 1.6, 19)),
+    mb('crate', -1, box(4, 0, -19, 7, 1.6, -16)),
+    mb('crate', -1, box(23, 0, 8, 26, 2.2, 11)),
+    mb('crate', -1, box(23, 0, -11, 26, 2.2, -8)),
+    mb('cover', -1, box(-4, 0, 24, 0, 1.2, 25)),
+    mb('cover', -1, box(-4, 0, -25, 0, 1.2, -24)),
+  );
+
+  // ---- The hall (x 30..62, z -18..18, 8 m), walled off from the rear corners.
+  const H = 8;
+  for (const [z0, z1] of [
+    [-HZ, -13],
+    [-9, -3],
+    [3, 9],
+    [13, HZ],
+  ])
+    add(mb('wall', -1, box(30, 0, z0, 31, H, z1)));
+  for (const [z0, z1] of [
+    [-13, -9],
+    [-3, 3],
+    [9, 13],
+  ])
+    add(mb('door', -1, box(30, 3.5, z0, 31, H, z1)));
+  add(mb('wall', -1, box(31, 0, 17, 62, H, 18)), mb('wall', -1, box(31, 0, -18, 62, H, -17)));
+  for (const [z0, z1] of [
+    [-17, -12],
+    [-8, 8],
+    [12, 17],
+  ])
+    add(mb('wall', -1, box(61, 0, z0, 62, H, z1)));
+  add(mb('door', -1, box(61, 3.5, -12, 62, H, -8)), mb('door', -1, box(61, 3.5, 8, 62, H, 12)));
+  add(mb('roof', -1, box(30, H, -18, 62, H + 0.5, 18)));
+  // Console dais (1 m) with steps on three sides.
+  add(mb('deck', -1, box(50, 0, -6, 58, 1, 6)));
+  add(...stairs(-1, 'x', 50, -1, -3, 3, 2, 0.5, 0.8));
+  add(...stairs(-1, 'z', 6, 1, 52, 56, 2, 0.5, 0.8));
+  add(...stairs(-1, 'z', -6, -1, 52, 56, 2, 0.5, 0.8));
+  const con = box(55, 1, -1.2, 56.2, 2.3, 1.2);
+  add(mb('console', -1, con));
+  // Galleries (4 m) along both long walls, stairs down into the middle of the hall.
+  add(mb('catwalk', -1, box(31, 3.6, 12, 56, 4, 17)), mb('catwalk', -1, box(31, 3.6, -17, 56, 4, -12)));
+  add(...stairs(-1, 'z', 12, -1, 42, 45, 8, 0.5, 0.8), ...stairs(-1, 'z', -12, 1, 42, 45, 8, 0.5, 0.8));
+  add(mb('cover', -1, box(40, 4, 13, 41, 5.1, 15)), mb('cover', -1, box(40, 4, -15, 41, 5.1, -13)));
+  for (const [x, z] of [
+    [38, -7],
+    [38, 6],
+    [46, -7],
+    [46, 6],
+  ])
+    add(mb('pillar', -1, box(x, 0, z, x + 1, H, z + 1)));
+  add(mb('crate', -1, box(35, 0, -12, 37, 1.6, -10)), mb('crate', -1, box(35, 0, 10, 37, 1.6, 12)), mb('cover', -1, box(42, 0, -2, 43, 1.2, 2)));
+
+  // ---- Rear yard (defenders' ground).
+  add(
+    mb('crate', -1, box(68, 0, -4, 71, 2.6, 4)),
+    mb('tank', -1, box(80, 0, 22, 85, 7, 27)),
+    mb('tank', -1, box(80, 0, -27, 85, 7, -22)),
+    mb('crate', -1, box(66, 0, 26, 69, 2.2, 29)),
+    mb('crate', -1, box(66, 0, -29, 69, 2.2, -26)),
+    mb('crate', -1, box(46, 0, 28, 49, 1.6, 31)),
+    mb('crate', -1, box(46, 0, -31, 49, 1.6, -28)),
+  );
+
+  const att = (x: number, z: number): SpawnPoint => ({ pos: { x, y: 0, z }, yaw: -Math.PI / 2 });
+  const def = (x: number, y: number, z: number): SpawnPoint => ({ pos: { x, y, z }, yaw: Math.PI / 2 });
+  const staging = [...[-12, -6, 0, 6, 12].flatMap((z) => [att(-106, z), att(-101, z)]), att(-98, 18), att(-98, -18)];
+  const relay = [att(-15, -20), att(-15, -16), att(-15, 16), att(-15, 20), att(-11, -4), att(-11, 4), att(-11, -24), att(-11, 24), att(-6, -30), att(-6, 30)];
+  const yardDef = [def(26, 0, 24), def(26, 0, 30), def(26, 0, 36), def(26, 0, -24), def(26, 0, -30), def(26, 0, -36), def(36, 0, -6), def(36, 0, 6), def(40, 0, -3), def(40, 0, 3), def(36, 0, 0)];
+  const rearDef = [def(78, 0, -12), def(78, 0, -6), def(78, 0, 6), def(78, 0, 12), def(84, 0, -8), def(84, 0, 0), def(84, 0, 8), def(72, 0, 28), def(72, 0, -28), def(88, 0, 16), def(88, 0, -16)];
+
+  const assault: AssaultDef = {
+    stages: [
+      {
+        name: 'Courtyard',
+        time: 300,
+        objective: { kind: 'generator', name: 'Shield generator', box: gen, pos: { x: 8, y: 0, z: 3.5 } },
+        attackSpawns: staging,
+        defendSpawns: yardDef,
+      },
+      {
+        name: 'Control hall',
+        time: 240,
+        objective: { kind: 'console', name: 'Control console', box: con, pos: { x: 53.5, y: 1, z: 0 } },
+        attackSpawns: relay,
+        defendSpawns: rearDef,
+      },
+    ],
+    gates: [
+      { box: box(30, 0, -13, 31, 3.5, -9), opensAt: 1 },
+      { box: box(30, 0, -3, 31, 3.5, 3), opensAt: 1 },
+      { box: box(30, 0, 9, 31, 3.5, 13), opensAt: 1 },
+      // The back doors to the rear yard never open to attackers.
+      { box: box(61, 0, -12, 62, 3.5, -8), opensAt: 99 },
+      { box: box(61, 0, 8, 62, 3.5, 12), opensAt: 99 },
+    ],
+  };
+
+  const pickups: PickupDef[] = [];
+  const pk = (kind: PickupKind, x: number, y: number, z: number, respawn: number) => pickups.push({ kind, pos: { x, y, z }, respawn });
+  pk('ammo', -98, 0, 26, 15);
+  pk('plating', -98, 0, -26, 20);
+  pk('hydra', -56, 2.5, 34, 20);
+  pk('health', -58, 2.5, 24, 15);
+  pk('health', -70, 0, -18, 15);
+  pk('ammo', -46, 0, 2, 15);
+  pk('plating', -38, 0, -28, 20);
+  pk('armour', -20.5, 3, 37, 25);
+  pk('plating', -20.5, 3, -37, 20);
+  pk('hydra', 0, 0, -20, 20);
+  pk('health', 12, 0, 20, 15);
+  pk('ammo', 20, 0, -12, 15);
+  pk('plating', -6, 0, 14, 20);
+  pk('shield', 44, 4, -15, 45);
+  pk('armour', 44, 4, 15, 25);
+  pk('ammo', 38, 0, -11, 15);
+  pk('ammo', 76, 0, 18, 15);
+  pk('health', 76, 0, -18, 15);
+  pk('plating', 74, 0, 0, 20);
+
+  const lamps: V3[] = [
+    { x: -100, y: 8, z: 0 },
+    { x: -60, y: 9, z: 0 },
+    { x: -30, y: 9, z: 22 },
+    { x: -30, y: 9, z: -22 },
+    { x: 8, y: 5.5, z: 0 },
+    { x: 46, y: 7, z: 0 },
+    { x: 76, y: 9, z: 0 },
+  ];
+  return {
+    id: 'deepcut',
+    name: 'Deepcut Station',
+    boxes,
+    spawns: [
+      [...staging, ...relay],
+      [...yardDef, ...rearDef],
+    ],
+    pads: [],
+    pickups,
+    killY: -20,
+    roamX: 60,
+    lamps,
+    teamSize: 8,
+    scoreLimit: 2,
+    assault,
+  };
+}
+
 /** Every arena by id (the ?map= query value). The first is the default. */
 export const MAPS: Record<string, () => GameMap> = {
   terminal: oreTerminal,
   yard: refineryYard,
+  deepcut: deepcutStation,
 };
 export const DEFAULT_MAP = 'terminal';
 

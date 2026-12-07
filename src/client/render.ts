@@ -459,6 +459,7 @@ export class Renderer {
     const haulerMat = new THREE.MeshStandardMaterial({ map: steelPanels('#7a4e26', 12), roughness: 0.8, metalness: 0.4 });
     const oreMat = new THREE.MeshStandardMaterial({ map: concrete(), color: 0x5a4c40, roughness: 1, metalness: 0 });
     const tankMat = new THREE.MeshStandardMaterial({ map: steelPanels('#6c7074', 13), roughness: 0.55, metalness: 0.65 });
+    const rockMat = new THREE.MeshStandardMaterial({ map: concrete(), color: 0x7a6656, roughness: 1, metalness: 0 });
     let crateI = 0;
     // Static boxes are merged into one mesh per material (a few draw calls instead of hundreds).
     const buckets = new Map<string, { mat: THREE.Material; cast: boolean; parts: THREE.BufferGeometry[] }>();
@@ -508,6 +509,14 @@ export class Renderer {
           break;
         case 'door':
           mats = haz;
+          break;
+        case 'rock':
+          mats = rockMat;
+          break;
+        case 'generator':
+        case 'console':
+          // Drawn as live objective props (buildObjectives); the collision box stays plain underneath.
+          mats = side(haz, pillarMat);
           break;
       }
       const cast = b.kind !== 'floor' && b.kind !== 'wall';

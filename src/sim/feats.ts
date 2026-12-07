@@ -190,6 +190,8 @@ export class MatchStats {
   }
 
   private announce(w: World, out: GameEvent[]): void {
+    // Attack / defend: the objectives drive the announcer (assault events), not the score.
+    if (w.assault) return;
     const s = w.score;
     const lead = s[0] > s[1] ? 0 : s[1] > s[0] ? 1 : -1;
     if (lead >= 0 && lead !== this.leader) {

@@ -63,8 +63,21 @@ export function bodyBox(pos: V3, height: number, r = RADIUS): Box {
 
 const CELL = 4;
 
+/**
+ * A shield gate (attack/defend maps): while closed it stops shots for everyone
+ * and frames of every team but `pass` (the defenders walk through their own shields).
+ */
+export interface Gate extends MapBox {
+  closed: boolean;
+  pass: number;
+}
+
 export class Collider {
   readonly boxes: MapBox[];
+  /** Shield gates (World sets them for attack/defend maps; the nav builder leaves them out, i.e. open). */
+  gates: Gate[] = [];
+  /** Team of the frame being moved right now (gates let their own team through); -1: every closed gate blocks. */
+  mover = -1;
   // Broadphase: boxes bucketed by 4 m ground cells.
   private cells = new Map<number, number[]>();
   private stamp: Uint32Array;
@@ -105,14 +118,20 @@ export class Collider {
 
   overlaps(b: Box): MapBox | null {
     for (const m of this.near(b)) if (boxesOverlap(b, m)) return m;
+    for (const g of this.gates) if (g.closed && g.pass !== this.mover && boxesOverlap(b, g)) return g;
     return null;
   }
 
-  /** Nearest box hit along a ray (unit dir) within maxT. */
+  /** Nearest box (or closed gate) hit along a ray (unit dir) within maxT. */
   ray(o: V3, d: V3, maxT: number): RayHit | null {
     let best: RayHit | null = null;
     for (const m of this.boxes) {
       const h = rayBox(o, d, m, best ? best.t : maxT);
+      if (h && (!best || h.t < best.t)) best = h;
+    }
+    for (const g of this.gates) {
+      if (!g.closed) continue;
+      const h = rayBox(o, d, g, best ? best.t : maxT);
       if (h && (!best || h.t < best.t)) best = h;
     }
     return best;
