@@ -328,6 +328,29 @@ changesBtn.addEventListener('click', () => {
   $('menu').classList.add('hidden');
   $('changelog').classList.remove('hidden');
 });
+// Install app: shown when the browser offers to install the PWA (Chrome, Edge, Android); hidden once installed
+// or when already running as the app. iOS has no prompt: Share → Add to Home Screen.
+interface InstallPrompt extends Event {
+  prompt(): Promise<void>;
+}
+let installPrompt: InstallPrompt | null = null;
+addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e as InstallPrompt;
+  $('install-wrap').classList.remove('hidden');
+});
+addEventListener('appinstalled', () => {
+  installPrompt = null;
+  $('install-wrap').classList.add('hidden');
+});
+$('btn-install').addEventListener('click', () => {
+  const p = installPrompt;
+  if (!p) return;
+  // A prompt can be shown once; if it's dismissed the browser fires beforeinstallprompt again later.
+  void p.prompt().catch(() => {});
+  installPrompt = null;
+  $('install-wrap').classList.add('hidden');
+});
 $('btn-changes-close').addEventListener('click', () => {
   $('changelog').classList.add('hidden');
   if (state === 'menu') $('menu').classList.remove('hidden');
@@ -403,6 +426,21 @@ if (autoplay) startWatch('first');
 else if (params.has('watch')) startWatch();
 
 applySettings();
+// PWA: the service worker (dist/sw.js, built by vite.config.ts) caches the game for offline play and install.
+// A new release installs in the background (and drops the old cache); the next launch runs it. Checking on
+// start and whenever the app comes back to the front matters for an installed app that stays open for days.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  addEventListener('load', () => {
+    navigator.serviceWorker
+      .register(`${import.meta.env.BASE_URL}sw.js`)
+      .then((reg) => {
+        const check = () => reg.update().catch(() => {});
+        check();
+        document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && check());
+      })
+      .catch(() => {});
+  });
+}
 resize();
 
 function frame(now: number): void {

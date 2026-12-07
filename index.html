@@ -5,7 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#0b0c10" />
     <title>TETHER</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b0c10'/%3E%3Cpath d='M6 8h20v4h-8v14h-4V12H6z' fill='%23ffb347'/%3E%3C/svg%3E" />
+    <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="TETHER" />
   </head>
   <body>
     <canvas id="view"></canvas>
@@ -55,7 +61,7 @@
           <p>Alt-fires: Carbine EMP charge strips plating and shields · Scatter breach slug · Hydra: hold to load up to 3, release to fire (hold fire too for a tight cluster).</p>
         </details>
         <div class="mode-note" id="mode-note">8v8 Team Deathmatch · Ore Terminal · bots fill every slot</div>
-        <div class="build"><span id="build"></span> · <button id="btn-changes" class="link-btn" title="Changelog">What's new</button></div>
+        <div class="build"><span id="build"></span> · <button id="btn-changes" class="link-btn" title="Changelog">What's new</button><span id="install-wrap" class="hidden"> · <button id="btn-install" class="link-btn" title="Add TETHER to your home screen or apps: its own window, works offline">Install app</button></span></div>
         <div class="dev-links"><a class="editor-link" href="editor.html" title="Level editor (desktop)">Map designer</a><a href="lab.html" title="Batches of headless bot matches → balance numbers">Balance lab</a></div>
       </div>
       <div id="pause" class="panel hidden">

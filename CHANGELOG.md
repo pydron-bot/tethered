@@ -7,6 +7,13 @@ that the top entry matches `package.json`.
 
 Entry format: `## x.y.z — YYYY-MM-DD — Title`, then `- ` bullet lines (plain text, `**bold**` allowed).
 
+## 0.10.0 — 2026-12-07 — Install TETHER as an app
+
+- TETHER can now be **installed as an app**, with its own icon: use **Install app** on the main menu (Chrome, Edge, Android) or, on iPhone and iPad, Share → Add to Home Screen. It opens fullscreen in its own window.
+- Once you've loaded the game, it **works offline**: matches, watch mode and the map designer all run without a connection.
+- New releases download in the background and are ready the next time you open the game.
+- A new icon in your browser tab, too.
+
 ## 0.9.0 — 2026-12-07 — Keep screen on
 
 - Your screen no longer dims or locks while you're playing or watching the bots, which is handy for leaving a bot match running on a phone or tablet. It sleeps as usual on the menu and the pause screen.

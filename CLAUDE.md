@@ -33,6 +33,15 @@ Browser FPS (UT99 speed + Planetside bases/squads later). Design: `docs/DESIGN.m
 ## Menu
 Map picker (stored as `map` in `tethered.settings`; `?map=` overrides it) lists every map in `MAPS` including custom ones; the mode note says Team Deathmatch or Attack/Defend.
 
+## Player options
+New options are **in-game UI toggles only** (menu settings, saved in `tethered.settings`), never URL parameters. The existing `?map=` / `?autoplay` / `?dev` / `?overlay=` / `?art=` stay, but don't add more.
+
+## PWA (installable, offline)
+- `public/manifest.webmanifest` (relative `start_url`/`scope`, so it works under `/tethered/`; fullscreen, landscape) and `public/icons/`: `icon.svg` is the source; `npx -y -p playwright@1.63.0 node tools/icons.mjs` renders `icon-192/512.png`, `maskable-512.png` (mark inside the 80% safe zone), `apple-touch-icon.png` (180) and `favicon.svg`. index.html links them (+ Apple meta tags); the tool pages use the favicon.
+- Service worker: `src/sw.template.js` → `dist/sw.js`, written by the `tether-sw` plugin in vite.config.ts with the version and every built file (the whole site, ~8 MB, is precached: installed, the game runs offline). One cache per release (`tether-<version>`, old ones deleted on activate): files are cache-first (`ignoreSearch` for `?v=`, `ignoreVary` because servers send `Vary: Origin` and module scripts carry Origin), pages network-first with the cached copy offline (stored without the query). main.ts registers it in production builds only (the dev server has none) and calls `reg.update()` on start and when the app comes back to the front, so a release installs in the background and the next launch runs it.
+- Menu **Install app** (next to What's new) appears when the browser fires `beforeinstallprompt` (Chrome/Edge/Android); iOS = Share → Add to Home Screen. tests/pwa.test.ts checks the manifest, icon sizes and the template.
+- Test offline for real by stopping `vite preview` (`TETHER_BASE=/tethered/ npm run build && TETHER_BASE=/tethered/ npx vite preview`): Playwright's `setOffline` also fails service-worker-served script loads.
+
 ## Screen wake lock
 `src/client/wakelock.ts` `ScreenAwake`: `setState` asks for the Screen Wake Lock while playing or watching (not on the menu or pause screen) and takes it back when the tab is visible again (browsers drop it on hide). Menu setting **Keep screen on** (`keepAwake` in `tethered.settings`, default on; shown on phones too). Unsupported browsers or refusals are ignored.
 

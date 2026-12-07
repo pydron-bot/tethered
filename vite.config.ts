@@ -1,8 +1,9 @@
 /// <reference types="vitest/config" />
 import { execSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 
 // Shown on the title screen: the commit (GITHUB_SHA on the Pages workflow,
 // else the local checkout) and UTC build time.
@@ -18,13 +19,46 @@ function buildId(): string {
   return `${sha.slice(0, 7)} ${new Date().toISOString().slice(0, 16).replace('T', ' ')}Z`;
 }
 
+// Read package.json directly: npm_package_version is only set under npm scripts.
+const version: string = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
+
+/**
+ * PWA: writes dist/sw.js from src/sw.template.js with the release version and every built file to precache
+ * (the whole site is a few MB: installed, the game runs offline). Build only; the dev server has no worker.
+ */
+function serviceWorker(): Plugin {
+  let outDir = 'dist';
+  return {
+    name: 'tether-sw',
+    apply: 'build',
+    configResolved(c) {
+      outDir = c.build.outDir;
+    },
+    closeBundle() {
+      const files: string[] = [];
+      const walk = (dir: string) => {
+        for (const e of readdirSync(dir, { withFileTypes: true })) {
+          const p = join(dir, e.name);
+          if (e.isDirectory()) walk(p);
+          else files.push(relative(outDir, p).split(sep).join('/'));
+        }
+      };
+      walk(outDir);
+      // index.html is cached as the scope root ("./"), which is how the page is opened.
+      const urls = ['./', ...files.filter((f) => f !== 'index.html' && f !== 'sw.js').sort()];
+      const tpl = readFileSync(new URL('./src/sw.template.js', import.meta.url), 'utf8');
+      writeFileSync(join(outDir, 'sw.js'), tpl.replace('__VERSION__', version).replace('__PRECACHE__', JSON.stringify(urls, null, 1)));
+    },
+  };
+}
+
 export default defineConfig({
+  plugins: [serviceWorker()],
   // '/' locally, '/tethered/' when the Pages workflow builds for deeek.org/tethered/.
   base: process.env.TETHER_BASE ?? '/',
   define: {
     __BUILD__: JSON.stringify(buildId()),
-    // Read package.json directly: npm_package_version is only set under npm scripts.
-    __VERSION__: JSON.stringify(JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version),
+    __VERSION__: JSON.stringify(version),
   },
   server: {
     host: true,
