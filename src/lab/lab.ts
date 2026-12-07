@@ -8,6 +8,7 @@ import type { Difficulty } from '../sim/bot.ts';
 import { makeMap, MAPS, type GameMap } from '../sim/map.ts';
 import { KILL_WEAPONS, LIFE_BIN, TTK_BIN, type MatchReport, type ReportOptions } from '../sim/report.ts';
 import { TUNABLES, type Overrides } from '../sim/tuning.ts';
+import { loadOverrides, loadPresets, parseTuning } from '../dev/presets.ts';
 import {
   abText,
   binHeat,
@@ -29,10 +30,7 @@ import type { LabJob, LabReply } from './worker.ts';
 const BUILTIN = new Set(Object.keys(MAPS));
 // Custom maps: register them here (as the game does at boot) before fillMaps().
 
-const TUNING_KEY = 'tethered.tuning';
-const PRESETS_KEY = 'tethered.tuning.presets';
 const FORM_KEY = 'tethered.lab';
-const KNOWN = new Set(TUNABLES.map((t) => t.path));
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -80,18 +78,13 @@ function readJSON<T>(key: string, def: T): T {
   }
 }
 
-function presets(): Record<string, Overrides> {
-  const p = readJSON<Record<string, Overrides>>(PRESETS_KEY, {});
-  return p && typeof p === 'object' ? p : {};
-}
-
 function fillTuning(sel: HTMLSelectElement): void {
   const keep = sel.value;
-  const cur = readJSON<Overrides>(TUNING_KEY, {});
+  const cur = loadOverrides();
   const opts = [
     `<option value="none">Defaults (no tuning)</option>`,
     `<option value="current">Current dev-panel tuning (${Object.keys(cur ?? {}).length} changes)</option>`,
-    ...Object.keys(presets()).map((n) => `<option value="preset:${esc(n)}">Preset: ${esc(n)}</option>`),
+    ...Object.keys(loadPresets()).map((n) => `<option value="preset:${esc(n)}">Preset: ${esc(n)}</option>`),
     `<option value="json">Paste JSON…</option>`,
   ];
   sel.innerHTML = opts.join('');
@@ -101,33 +94,16 @@ function fillTuning(sel: HTMLSelectElement): void {
 /** The overrides a tuning select (+ its JSON box) stands for, and anything wrong with them. */
 function resolveTuning(sel: HTMLSelectElement, json: HTMLTextAreaElement): { tuning: Overrides; label: string; error: string } {
   const v = sel.value;
-  let raw: unknown = {};
-  let label = 'defaults';
+  if (v === 'current') return { tuning: loadOverrides(), label: 'current tuning', error: '' };
+  if (v.startsWith('preset:')) return { tuning: loadPresets()[v.slice(7)] ?? {}, label: v.slice(7), error: '' };
+  if (v !== 'json' || !json.value.trim()) return { tuning: {}, label: v === 'json' ? 'pasted JSON' : 'defaults', error: '' };
   try {
-    if (v === 'current') {
-      raw = readJSON<Overrides>(TUNING_KEY, {});
-      label = 'current tuning';
-    } else if (v.startsWith('preset:')) {
-      label = v.slice(7);
-      raw = presets()[label] ?? {};
-    } else if (v === 'json') {
-      label = 'pasted JSON';
-      raw = json.value.trim() ? JSON.parse(json.value) : {};
-    }
+    const p = parseTuning(json.value);
+    if (!p.overrides) return { tuning: {}, label: 'pasted JSON', error: 'that is a set of named presets: paste a single tune ({ "path": number })' };
+    return { tuning: p.overrides, label: 'pasted JSON', error: p.unknown.length ? `unknown paths (ignored by the sim): ${p.unknown.join(', ')}` : '' };
   } catch (e) {
-    return { tuning: {}, label, error: `bad JSON: ${(e as Error).message}` };
+    return { tuning: {}, label: 'pasted JSON', error: `bad JSON: ${(e as Error).message}` };
   }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { tuning: {}, label, error: 'tuning must be an object of { "path": number }' };
-  const tuning: Overrides = {};
-  const bad: string[] = [];
-  for (const [k, n] of Object.entries(raw as Record<string, unknown>)) {
-    if (typeof n !== 'number' || !Number.isFinite(n)) bad.push(`${k} (not a number)`);
-    else {
-      tuning[k] = n;
-      if (!KNOWN.has(k)) bad.push(`${k} (unknown path, ignored by the sim)`);
-    }
-  }
-  return { tuning, label, error: bad.length ? bad.join(', ') : '' };
 }
 
 function showTuning(sel: HTMLSelectElement, json: HTMLTextAreaElement, info: HTMLElement): void {

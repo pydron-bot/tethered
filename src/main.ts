@@ -5,9 +5,13 @@ import { Hud } from './client/hud.ts';
 import { InputState } from './client/input.ts';
 import { Renderer, type ViewSpec } from './client/render.ts';
 import { DebugOverlays } from './dev/overlay.ts';
+import { devPanel } from './dev/panel.ts';
+import { applyStoredTuning } from './dev/presets.ts';
+import { stepsFor } from './dev/timestep.ts';
 import type { Difficulty } from './sim/bot.ts';
-import { Match, setDefaultMap } from './sim/match.ts';
-import { TICK, type Input } from './sim/world.ts';
+import { Match, setDefaultMap, type MatchOptions } from './sim/match.ts';
+import { diffTuning, getValue, setValue } from './sim/tuning.ts';
+import { idleInput, TICK, type Input } from './sim/world.ts';
 
 declare const __BUILD__: string;
 declare const __VERSION__: string;
@@ -36,6 +40,8 @@ const autoplay = params.has('autoplay');
 const seed = Number(params.get('seed') ?? Math.floor(Math.random() * 1e9));
 // ?map=yard: the original small arena (default: Ore Terminal).
 setDefaultMap(params.get('map'));
+// Dev panel tuning (localStorage tethered.tuning) applies before the first match is built.
+applyStoredTuning();
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const ui = document.getElementById('ui')!;
@@ -43,7 +49,13 @@ const $ = (id: string) => document.getElementById(id)!;
 
 type State = 'menu' | 'playing' | 'paused' | 'watch';
 let state: State = 'menu';
-let match = new Match({ difficulty: settings.difficulty, humanTeam: -1, seed });
+/** How the current match was made (the dev panel restarts with these). */
+let matchOpts: MatchOptions;
+function createMatch(o: MatchOptions): Match {
+  matchOpts = o;
+  return new Match(o);
+}
+let match = createMatch({ difficulty: settings.difficulty, humanTeam: -1, seed });
 const renderer = new Renderer(canvas, match.world);
 // Menu text follows the map (?map=).
 const teamFormat = `${match.world.settings.teamSize}v${match.world.settings.teamSize}`;
@@ -65,7 +77,7 @@ let deadT = 0;
 let overT = 0;
 let showBoard = false;
 const TOUCH = !matchMedia('(pointer: fine)').matches;
-let acc = 0;
+const clock = devPanel.clock;
 let last = performance.now();
 
 function applySettings(): void {
@@ -87,27 +99,35 @@ function resize(): void {
 }
 window.addEventListener('resize', resize);
 
-function startMatch(team: number): void {
+function startMatch(team: number, opts?: MatchOptions): void {
   settings.team = team;
   save();
   audio.start();
-  match = new Match({ difficulty: settings.difficulty, humanTeam: team, seed: Math.floor(Math.random() * 1e9) });
+  match = createMatch(opts ?? { difficulty: settings.difficulty, humanTeam: team, seed: Math.floor(Math.random() * 1e9) });
   me = match.human;
   renderer.setWorld(match.world);
   hud.reset();
   callouts.reset();
   hud.show(true);
   input.reset(match.world.players[me].yaw);
-  input.enabled = true;
-  acc = 0;
+  // With the dev panel open the mouse stays free until it closes.
+  input.enabled = !devPanel.isOpen;
+  clock.acc = 0;
   setState('playing');
-  input.lock();
+  if (!devPanel.isOpen) input.lock();
+}
+
+/** Back into play from the pause menu (closing the dev panel re-locks the mouse). */
+function resume(): void {
+  setState('playing');
+  if (devPanel.isOpen) devPanel.setOpen(false);
+  else input.lock();
 }
 
 function toMenu(): void {
   input.enabled = false;
   if (document.pointerLockElement) document.exitPointerLock();
-  match = new Match({ difficulty: settings.difficulty, humanTeam: -1, seed: Math.floor(Math.random() * 1e9) });
+  match = createMatch({ difficulty: settings.difficulty, humanTeam: -1, seed: Math.floor(Math.random() * 1e9) });
   me = -1;
   renderer.setWorld(match.world);
   hud.show(false);
@@ -124,10 +144,10 @@ function setState(s: State): void {
 }
 
 /** Spectate the bots. Picks up the match already running behind the menu. */
-function startWatch(view: 'chase' | 'first' = watchView): void {
+function startWatch(view: 'chase' | 'first' = watchView, opts?: MatchOptions): void {
   audio.start();
-  if (match.world.over || match.human >= 0) {
-    match = new Match({ difficulty: settings.difficulty, humanTeam: -1, seed: Math.floor(Math.random() * 1e9) });
+  if (opts || match.world.over || match.human >= 0) {
+    match = createMatch(opts ?? { difficulty: settings.difficulty, humanTeam: -1, seed: Math.floor(Math.random() * 1e9) });
     renderer.setWorld(match.world);
   }
   me = -1;
@@ -232,10 +252,7 @@ const onSet = () => {
   save();
 };
 for (const el of [diff, sens, fov, vol, inv]) el.addEventListener('input', onSet);
-$('btn-resume').addEventListener('click', () => {
-  setState('playing');
-  input.lock();
-});
+$('btn-resume').addEventListener('click', resume);
 $('btn-quit').addEventListener('click', toMenu);
 $('btn-watch').addEventListener('click', () => startWatch());
 $('spec-prev').addEventListener('click', () => cycleWatch(-1));
@@ -257,10 +274,10 @@ $('spec-exit').addEventListener('click', toMenu);
 $('build').textContent = `v${__VERSION__} · ${__BUILD__}`;
 
 document.addEventListener('pointerlockchange', () => {
-  if (state === 'playing' && !input.locked && !match.world.over) setState('paused');
+  if (state === 'playing' && !input.locked && !match.world.over && !devPanel.isOpen) setState('paused');
 });
 canvas.addEventListener('click', () => {
-  if (state === 'playing' && !input.locked && !match.world.over) input.lock();
+  if (state === 'playing' && !input.locked && !match.world.over && !devPanel.isOpen) input.lock();
 });
 window.addEventListener('keydown', (e) => {
   if (state === 'watch') {
@@ -277,10 +294,46 @@ window.addEventListener('keydown', (e) => {
   if (state === 'playing' && match.world.over) {
     if (e.code === 'Enter') startMatch(settings.team);
     else if (e.code === 'Escape') toMenu();
-  } else if (state === 'paused' && e.code === 'Enter') {
-    setState('playing');
-    input.lock();
-  }
+  } else if (state === 'paused' && e.code === 'Enter') resume();
+});
+
+// Dev panel (F1 / `, or ?dev): live tuning, time controls, cheats. See src/dev/panel.ts.
+devPanel.attach({
+  get match() {
+    return match;
+  },
+  get state() {
+    return state;
+  },
+  get me() {
+    return me;
+  },
+  get options() {
+    return matchOpts;
+  },
+  camera: renderer.camera,
+  canvas,
+  newMatch(o) {
+    if (o.humanTeam >= 0) startMatch(o.humanTeam, o);
+    else startWatch(watchView, o);
+  },
+  panelOpened(open) {
+    if (state !== 'playing' || match.world.over) return;
+    if (open) {
+      // Free the mouse for the panel; the match keeps running.
+      input.enabled = false;
+      if (document.pointerLockElement) document.exitPointerLock();
+      return;
+    }
+    const pitch = input.pitch;
+    input.reset(input.yaw); // drop keys held while the panel had them
+    input.pitch = pitch;
+    input.enabled = true;
+    const r = canvas.requestPointerLock?.() as unknown as Promise<void> | undefined;
+    r?.catch?.(() => {
+      if (state === 'playing' && !input.locked) setState('paused');
+    });
+  },
 });
 
 // Phones and tablets can't play yet (no mouse/keyboard), but they can watch.
@@ -294,23 +347,31 @@ function frame(now: number): void {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   overlays.begin(now);
+  devPanel.frame(dt);
+  // Game time this frame (dev time scale / sim pause): drives the sim and the effects.
+  const gdt = clock.paused ? 0 : dt * clock.scale;
+  const free = devPanel.freecam?.on ? devPanel.freecam : null;
   const world = match.world;
-  if (state === 'watch') stepWatch(dt);
+  if (state === 'watch') stepWatch(gdt);
   // Who we're following: the human, a bot being watched, or nobody (orbit camera).
   const viewId = me >= 0 ? me : state === 'watch' ? watchId : -1;
   // Through whose eyes (first person: viewmodel, own frame hidden).
-  const eyesId = me >= 0 ? me : state === 'watch' && watchView === 'first' ? watchId : -1;
+  const eyesId = free ? -1 : me >= 0 ? me : state === 'watch' && watchView === 'first' ? watchId : -1;
+  if (free && me >= 0) {
+    // Free camera: your frame stands still, looking where it was.
+    input.yaw = world.players[me].yaw;
+    input.pitch = world.players[me].pitch;
+  }
 
   if (state !== 'paused') {
-    acc += dt;
-    let steps = 0;
-    while (acc >= TICK && steps < 6) {
+    const n = stepsFor(clock, dt);
+    for (let i = 0; i < n; i++) {
       let inp: Input | undefined;
       if (me >= 0) {
         const p = world.players[me];
         input.currentWeapon = p.weapon;
         input.owned = p.has.map((_, i) => world.usable(p, i));
-        inp = input.sample();
+        inp = free ? idleInput(p.yaw, p.pitch) : input.sample();
       }
       const simT0 = performance.now();
       match.step(inp);
@@ -323,26 +384,24 @@ function frame(now: number): void {
       callouts.consume(ev, world, viewId, eyesId >= 0 && eyesId === viewId);
       audio.consume(ev, world, viewId);
       if (world.over && me >= 0 && document.pointerLockElement) document.exitPointerLock();
-      acc -= TICK;
-      steps++;
     }
-    if (steps === 6) acc = 0;
   }
 
   let view: ViewSpec;
-  if (me >= 0) view = { mode: 'first', id: me, yaw: input.yaw, pitch: input.pitch };
+  if (free) view = { mode: 'free', id: -1, yaw: free.yaw, pitch: free.pitch, pos: free.pos };
+  else if (me >= 0) view = { mode: 'first', id: me, yaw: input.yaw, pitch: input.pitch };
   else if (state === 'watch') {
     const p = world.players[viewId];
     view = { mode: watchView, id: viewId, yaw: p.yaw, pitch: p.pitch };
   } else view = { mode: 'orbit', id: -1, yaw: 0, pitch: 0 };
-  overlays.draw(match, acc / TICK, viewId, dt);
-  renderer.render(acc / TICK, view, dt);
+  overlays.draw(match, clock.acc / TICK, viewId, dt);
+  renderer.render(clock.acc / TICK, view, gdt);
   overlays.end(renderer.camera, match, dt);
   const cam = renderer.camera;
   audio.listener = { x: cam.position.x, y: cam.position.y, z: cam.position.z, yaw: cam.rotation.y };
-  hud.update(world, viewId >= 0 ? world.players[viewId] : null, dt, input.scoreboard || (state === 'watch' && showBoard));
+  hud.update(world, viewId >= 0 ? world.players[viewId] : null, gdt, input.scoreboard || (state === 'watch' && showBoard));
   hud.root.classList.toggle('chase', state === 'watch' && watchView === 'chase');
-  callouts.update(world, viewId, dt);
+  callouts.update(world, viewId, gdt);
   audio.setTension(state === 'playing' || state === 'watch' ? tension(world) : 0);
   if (state === 'watch' && Math.floor(now / 500) !== Math.floor((now - dt * 1000) / 500)) updateSpecBar();
   requestAnimationFrame(frame);
@@ -350,4 +409,4 @@ function frame(now: number): void {
 requestAnimationFrame(frame);
 
 // For tools/shot.mjs and debugging in the console.
-(window as unknown as { __tether: unknown }).__tether = { get match() { return match; }, renderer, input };
+(window as unknown as { __tether: unknown }).__tether = { get match() { return match; }, renderer, input, dev: devPanel, tuning: { getValue, setValue, diffTuning } };

@@ -19,6 +19,8 @@ import { RADIUS } from '../sim/physics.ts';
 import { CARBINE, HYDRA, WEAPONS } from '../sim/weapons.ts';
 import { headBox, PROJECTILE_PAD, torsoBox, type GameEvent, type Player, type World } from '../sim/world.ts';
 import { Lines } from './overlay-lines.ts';
+import { devPanel } from './panel.ts';
+import { checkbox, el } from './ui.ts';
 
 // ------------------------------------------------------------------ API
 
@@ -203,6 +205,16 @@ export class DebugOverlays {
     const q = new URLSearchParams(location.search).get('overlay');
     if (q) for (const n of q === 'all' ? OVERLAYS : q.split(',')) if (isName(n)) on[n] = true;
     window.addEventListener('keydown', (e) => this.onKey(e));
+    // A checkbox per overlay in the dev panel's Debug tab (kept in sync with the hotkeys).
+    devPanel.addSection(
+      'Overlays',
+      (body) => {
+        const checks = OVERLAYS.map((n) => checkbox(`${INFO[n].label} (${INFO[n].key})`, () => on[n], (v) => setOverlay(n, v)));
+        body.append(...checks.map((c) => c.root), el('div', { class: 'dv-info', text: `${MENU_KEY}: overlay menu without the panel · ?overlay=all in the URL` }));
+        return () => checks.forEach((c) => c.sync());
+      },
+      { tab: 'Debug', open: true },
+    );
     onOverlayChange((name, v) => {
       if (name === 'perf' && !v && this.built) this.renderer.gl.info.autoReset = true;
       if (name === 'perf' && v) this.lastFrame = 0;
