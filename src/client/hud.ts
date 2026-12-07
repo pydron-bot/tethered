@@ -1,0 +1,289 @@
+// DOM heads-up display. Damage reads as signal loss (static, tearing), not blood:
+// you're an operator watching a remote frame's feed.
+
+import { W, WEAPONS, CARBINE } from '../sim/weapons.ts';
+import { RESPAWN_TIME, TEAM_NAMES, type GameEvent, type KillWeapon, type Player, type World } from '../sim/world.ts';
+import { TEAM_COLORS } from './models.ts';
+
+const KILL_LABEL: Record<KillWeapon, string> = {
+  carbine: 'PULSE',
+  emp: 'EMP',
+  scatter: 'SCATTER',
+  slug: 'SLUG',
+  hydra: 'HYDRA',
+  fall: 'FELL',
+};
+
+const PICKUP_LABEL: Record<string, string> = {
+  health: '+25 INTEGRITY',
+  armour: '+50 PLATING',
+  plating: '+25 PLATING',
+  shield: 'OVERSHIELD',
+  hydra: 'HYDRA LAUNCHER',
+  ammo: 'AMMO',
+};
+
+const h = (tag: string, cls: string, parent: HTMLElement, html = ''): HTMLElement => {
+  const e = document.createElement(tag);
+  e.className = cls;
+  if (html) e.innerHTML = html;
+  parent.appendChild(e);
+  return e;
+};
+
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+export class Hud {
+  readonly root: HTMLElement;
+  private hit: HTMLElement;
+  private scoreL: HTMLElement;
+  private scoreR: HTMLElement;
+  private timer: HTMLElement;
+  private feed: HTMLElement;
+  private hpNum: HTMLElement;
+  private hpBar: HTMLElement;
+  private arNum: HTMLElement;
+  private arBar: HTMLElement;
+  private shRow: HTMLElement;
+  private shBar: HTMLElement;
+  private wName: HTMLElement;
+  private wAmmo: HTMLElement;
+  private wAlt: HTMLElement;
+  private slots: HTMLElement[] = [];
+  private center: HTMLElement;
+  private toast: HTMLElement;
+  private board: HTMLElement;
+  private dmgArcs: HTMLElement;
+  private noise: HTMLCanvasElement;
+  private noiseCtx: CanvasRenderingContext2D;
+  private noiseImg: ImageData;
+  private hitT = 0;
+  private toastT = 0;
+  private hurtFlash = 0;
+  private killedBy = '';
+  private streak = 0;
+  private lastKillT = -9;
+  private multi = 0;
+
+  constructor(parent: HTMLElement) {
+    const root = h('div', 'hud hidden', parent);
+    this.root = root;
+    this.noise = document.createElement('canvas');
+    this.noise.className = 'static';
+    this.noise.width = 192;
+    this.noise.height = 108;
+    root.appendChild(this.noise);
+    this.noiseCtx = this.noise.getContext('2d')!;
+    this.noiseImg = this.noiseCtx.createImageData(192, 108);
+    h('div', 'scanlines', root);
+
+    h('div', 'crosshair', root);
+    this.hit = h('div', 'hitmarker', root);
+    this.dmgArcs = h('div', 'dmg-arcs', root);
+
+    const top = h('div', 'topbar', root);
+    this.scoreL = h('div', 'score union', top);
+    this.timer = h('div', 'timer', top);
+    this.scoreR = h('div', 'score company', top);
+    this.feed = h('div', 'killfeed', root);
+
+    const vit = h('div', 'vitals', root);
+    const row = (label: string, cls: string) => {
+      const r = h('div', `vrow ${cls}`, vit);
+      h('span', 'vlabel', r, label);
+      const num = h('span', 'vnum', r);
+      const bar = h('div', 'vbar', r);
+      const fill = h('div', 'vfill', bar);
+      return { r, num, fill };
+    };
+    const sh = row('SHIELD', 'shield');
+    this.shRow = sh.r;
+    this.shBar = sh.fill;
+    const ar = row('PLATING', 'armour');
+    this.arNum = ar.num;
+    this.arBar = ar.fill;
+    const hp = row('INTEGRITY', 'health');
+    this.hpNum = hp.num;
+    this.hpBar = hp.fill;
+
+    const wp = h('div', 'weapon', root);
+    this.wName = h('div', 'wname', wp);
+    this.wAmmo = h('div', 'wammo', wp);
+    this.wAlt = h('div', 'walt', wp);
+    const slots = h('div', 'slots', wp);
+    WEAPONS.forEach((w, i) => this.slots.push(h('div', 'slot', slots, `<b>${i + 1}</b> ${w.short}<i></i>`)));
+
+    this.center = h('div', 'center-msg', root);
+    this.toast = h('div', 'toast', root);
+    this.board = h('div', 'scoreboard hidden', root);
+  }
+
+  show(on: boolean): void {
+    this.root.classList.toggle('hidden', !on);
+  }
+
+  reset(): void {
+    this.feed.innerHTML = '';
+    this.streak = 0;
+    this.killedBy = '';
+    this.center.innerHTML = '';
+    this.dmgArcs.innerHTML = '';
+  }
+
+  consume(events: GameEvent[], world: World, me: number): void {
+    for (const e of events) {
+      if (e.type === 'kill') {
+        const k = e.killer >= 0 ? world.players[e.killer] : null;
+        const v = world.players[e.victim];
+        this.addFeed(k, v, e.weapon, e.head);
+        if (e.victim === me) {
+          this.killedBy = k && k.id !== me ? `${esc(k.name)} · ${KILL_LABEL[e.weapon]}${e.head ? ' · HEADSHOT' : ''}` : 'Self-inflicted';
+          this.streak = 0;
+        } else if (e.killer === me) {
+          this.streak++;
+          const now = world.time;
+          this.multi = now - this.lastKillT < 3 ? this.multi + 1 : 1;
+          this.lastKillT = now;
+          const msg =
+            this.multi >= 3 ? 'TRIPLE BREAK' : this.multi === 2 ? 'DOUBLE BREAK' : this.streak === 5 ? 'LINK BREAKER · 5 STREAK' : this.streak === 10 ? 'UNSTOPPABLE · 10 STREAK' : e.head ? 'HEADSHOT' : `LINK SEVERED: ${esc(v.name)}`;
+          this.flashToast(msg, e.head || this.multi >= 2 ? 'big' : '');
+        }
+      } else if (e.type === 'hit') {
+        if (e.attacker === me && e.victim !== me) {
+          this.hitT = 0.15;
+          this.hit.classList.toggle('head', e.head);
+        }
+        if (e.victim === me) {
+          this.hurtFlash = Math.min(1, this.hurtFlash + e.damage / 60);
+          if (e.attacker >= 0 && e.attacker !== me) this.addArc(world, world.players[me], world.players[e.attacker]);
+        }
+      } else if (e.type === 'pickup' && e.p === me) {
+        this.flashToast(PICKUP_LABEL[e.kind], 'pickup');
+      } else if (e.type === 'spawn' && e.p === me) {
+        this.killedBy = '';
+        this.dmgArcs.innerHTML = '';
+      }
+    }
+  }
+
+  private addFeed(k: Player | null, v: Player, weapon: KillWeapon, head: boolean): void {
+    const name = (p: Player) => `<span style="color:${TEAM_COLORS[p.team].css}">${esc(p.name)}</span>`;
+    const row = document.createElement('div');
+    row.className = 'feedrow';
+    row.innerHTML = k && k !== v ? `${name(k)} <em>${KILL_LABEL[weapon]}${head ? ' ◎' : ''}</em> ${name(v)}` : `${name(v)} <em>${weapon === 'fall' ? 'FELL' : 'SELF'}</em>`;
+    this.feed.prepend(row);
+    while (this.feed.children.length > 6) this.feed.lastChild!.remove();
+    setTimeout(() => row.classList.add('fade'), 5000);
+    setTimeout(() => row.remove(), 6000);
+  }
+
+  private addArc(world: World, me: Player, from: Player): void {
+    const a = document.createElement('div');
+    a.className = 'arc';
+    const dx = from.pos.x - me.pos.x;
+    const dz = from.pos.z - me.pos.z;
+    const world_ang = Math.atan2(-dx, -dz);
+    const rel = world_ang - me.yaw;
+    a.style.transform = `translate(-50%,-50%) rotate(${-rel}rad)`;
+    this.dmgArcs.appendChild(a);
+    setTimeout(() => a.remove(), 900);
+    void world;
+  }
+
+  private flashToast(msg: string, cls: string): void {
+    this.toast.innerHTML = msg;
+    this.toast.className = `toast show ${cls}`;
+    this.toastT = 1.6;
+  }
+
+  update(world: World, me: Player | null, dt: number, scoreboard: boolean): void {
+    // Top bar.
+    const s = world.score;
+    this.scoreL.innerHTML = `<span>${TEAM_NAMES[0]}</span><b>${s[0]}</b>`;
+    this.scoreR.innerHTML = `<b>${s[1]}</b><span>${TEAM_NAMES[1]}</span>`;
+    const t = Math.ceil(world.timeLeft());
+    this.timer.textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+    this.timer.title = `First to ${world.settings.scoreLimit}`;
+
+    this.hitT -= dt;
+    this.hit.classList.toggle('show', this.hitT > 0);
+    this.toastT -= dt;
+    if (this.toastT <= 0) this.toast.classList.remove('show');
+
+    let staticLevel = 0;
+    if (me) {
+      this.root.classList.toggle('scrambled', me.scrambleT > 0);
+      if (me.alive) {
+        this.center.innerHTML = '';
+        this.hpNum.textContent = String(Math.max(0, Math.ceil(me.health)));
+        this.hpBar.style.width = `${Math.max(0, me.health)}%`;
+        this.hpBar.parentElement!.parentElement!.classList.toggle('low', me.health <= 35);
+        this.arNum.textContent = String(Math.ceil(me.armour));
+        this.arBar.style.width = `${me.armour}%`;
+        this.shRow.style.display = me.shield > 0 ? '' : 'none';
+        this.shBar.style.width = `${me.shield}%`;
+        const wd = WEAPONS[me.weapon];
+        this.wName.textContent = wd.name.toUpperCase();
+        this.wAmmo.textContent = String(me.ammo[me.weapon]);
+        if (me.weapon === W.Carbine) this.wAlt.textContent = me.empT > 0 ? `EMP ${me.empT.toFixed(1)}s` : me.ammo[W.Carbine] >= CARBINE.emp.cost ? 'EMP READY' : 'EMP —';
+        else if (me.weapon === W.Scatter) this.wAlt.textContent = 'ALT: BREACH SLUG';
+        else this.wAlt.textContent = me.load > 0 ? `LOADED ${'▮'.repeat(me.load)}${'▯'.repeat(3 - me.load)}` : 'ALT: HOLD TO LOAD';
+        this.slots.forEach((el, i) => {
+          el.classList.toggle('active', i === me.weapon);
+          el.classList.toggle('none', !me.has[i]);
+          el.querySelector('i')!.textContent = me.has[i] ? String(me.ammo[i]) : '';
+        });
+        if (me.health < 40) staticLevel += ((40 - me.health) / 40) * 0.28;
+        if (me.scrambleT > 0) staticLevel += 0.45;
+        this.root.classList.remove('dead');
+      } else {
+        this.root.classList.add('dead');
+        const left = Math.max(0, me.respawnAt - world.time);
+        this.center.innerHTML = `<div class="severed">LINK SEVERED</div><div class="by">${this.killedBy}</div><div class="retether">RE-TETHERING… ${left.toFixed(1)}</div>`;
+        staticLevel += 0.25 + 0.4 * Math.max(0, left / RESPAWN_TIME - 0.5);
+      }
+    }
+    this.hurtFlash = Math.max(0, this.hurtFlash - dt * 2.2);
+    staticLevel += this.hurtFlash * 0.35;
+    this.drawStatic(Math.min(0.9, staticLevel));
+
+    this.board.classList.toggle('hidden', !(scoreboard || world.over));
+    if (scoreboard || world.over) this.drawBoard(world, me);
+  }
+
+  private drawStatic(level: number): void {
+    this.noise.style.opacity = level.toFixed(3);
+    if (level < 0.01) return;
+    const d = this.noiseImg.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const v = Math.random() * 255;
+      d[i] = d[i + 1] = d[i + 2] = v;
+      d[i + 3] = 255;
+    }
+    this.noiseCtx.putImageData(this.noiseImg, 0, 0);
+    // Tearing bands.
+    if (level > 0.2) {
+      const y = Math.random() * 108;
+      this.noiseCtx.fillStyle = 'rgba(255,255,255,0.6)';
+      this.noiseCtx.fillRect(0, y, 192, 1 + Math.random() * 3);
+    }
+  }
+
+  private drawBoard(world: World, me: Player | null): void {
+    const team = (t: number) => {
+      const rows = world.players
+        .filter((p) => p.team === t)
+        .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths)
+        .map((p) => `<tr class="${me && p.id === me.id ? 'me' : ''}"><td>${esc(p.name)}${p.bot ? '' : ' ★'}</td><td>${p.kills}</td><td>${p.deaths}</td></tr>`)
+        .join('');
+      return `<div class="team t${t}"><h3><span>${TEAM_NAMES[t]}</span><b>${world.score[t]}</b></h3><table><tr><th>Operator</th><th>K</th><th>D</th></tr>${rows}</table></div>`;
+    };
+    let head = '';
+    if (world.over) {
+      const wn = world.winner;
+      const mine = me ? me.team : -1;
+      head = `<div class="result">${wn < 0 ? 'DRAW' : wn === mine ? 'VICTORY' : mine >= 0 ? 'DEFEAT' : `${TEAM_NAMES[wn]} WINS`}</div>`;
+    }
+    this.board.innerHTML = `${head}<div class="teams">${team(0)}${team(1)}</div>${world.over ? '<div class="hint">Press <b>Enter</b> to play again · <b>Esc</b> for menu</div>' : ''}`;
+  }
+}

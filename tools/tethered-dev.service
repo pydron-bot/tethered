@@ -1,0 +1,17 @@
+# Copy of the hive1 user unit (~/.config/systemd/user/tethered-dev.service), kept here so it can be reinstalled:
+#   cp tools/tethered-dev.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now tethered-dev
+[Unit]
+Description=TETHER Vite dev server (:5178)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/dev/tethered
+Environment=PATH=%h/.local/opt/node24/bin:/usr/bin:/bin
+Environment=NODE_ENV=development
+ExecStart=%h/.local/opt/node24/bin/npx vite --host
+Restart=on-failure
+RestartSec=5
+MemoryMax=1G
+
+[Install]
+WantedBy=default.target

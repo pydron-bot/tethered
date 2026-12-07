@@ -5,7 +5,7 @@ original Unreal Tournament; squads, base assaults, vehicles and ranks in the
 spirit of the original Planetside. Multiplayer only, and the bots are the
 centrepiece: most matches are one human plus bots.
 
-Status: brainstorming (started 2026-12-06). Everything here is a starting
+Status: **Milestone 1 (arena prototype) playable** — 4v4 team deathmatch on Refinery Yard, live at deeek.org/tethered/. Started 2026-12-06. Everything here is a starting
 point, and the numbers are first guesses to tune in play.
 
 ## Pillars
@@ -194,6 +194,21 @@ Names are placeholders.
 - **Campaign framing:** the Union takes sectors back, the Company retakes them.
   Bases change dressing with ownership: Company signage and floodlights versus
   Union banners, graffiti and rigged work lights.
+
+## Milestone 1 status (2026-12-07)
+
+Built: UT-style movement (run, jump, dodge, wall dodge, crouch-slide, jump
+pads), the three prototype weapons with alt-fires, armour/plating/overshield/
+health/ammo/Hydra pickups, 4v4 TDM (first to 40 or 10 minutes), bots with
+nav, perception, weapon choice, rocket dodging, pickup timing and team claims,
+frame-flavoured HUD (static, LINK SEVERED, RE-TETHERING), synth audio.
+
+Tuning so far (from headless bot matches): Pulse Carbine 10 dmg (was 14,
+fights ended too fast), frames spawn with 50 plating, tick order rotates so
+neither team acts first.
+
+Next: Derek plays it; tune feel (movement speeds, damage, bot difficulty);
+then Milestone 2 (one base with an objective chain, roles, squads).
 
 ## Open questions
 

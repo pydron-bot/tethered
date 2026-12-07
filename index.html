@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0b0c10" />
+    <title>TETHER</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b0c10'/%3E%3Cpath d='M6 8h20v4h-8v14h-4V12H6z' fill='%23ffb347'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="ui">
+      <div id="menu" class="panel">
+        <div class="logo">TETHER</div>
+        <div class="tagline">Operators. Frames. A war over the colony.</div>
+        <div class="deploy">
+          <button class="team-btn t0" data-team="0">
+            <span class="tname">LOCAL 9</span>
+            <span class="tsub">The Union · we keep it running</span>
+          </button>
+          <button class="team-btn t1" data-team="1">
+            <span class="tname">CASSIUS ORE</span>
+            <span class="tsub">The Company · safety, output, compliance</span>
+          </button>
+        </div>
+        <div class="settings">
+          <label>Bots
+            <select id="set-diff">
+              <option value="easy">Easy</option>
+              <option value="normal">Normal</option>
+              <option value="hard">Hard</option>
+            </select>
+          </label>
+          <label>Mouse <input id="set-sens" type="range" min="0.2" max="3" step="0.05" /> <output id="out-sens"></output></label>
+          <label>FOV <input id="set-fov" type="range" min="60" max="105" step="1" /> <output id="out-fov"></output></label>
+          <label>Volume <input id="set-vol" type="range" min="0" max="1" step="0.05" /></label>
+          <label class="check"><input id="set-invert" type="checkbox" /> Invert Y</label>
+        </div>
+        <details class="controls">
+          <summary>Controls</summary>
+          <table>
+            <tr><td>WASD</td><td>Move</td></tr>
+            <tr><td>Mouse</td><td>Aim · Left fire · Right alt-fire (or E)</td></tr>
+            <tr><td>Double-tap WASD / Shift+dir</td><td>Dodge (push off walls in mid-air too)</td></tr>
+            <tr><td>Space</td><td>Jump</td></tr>
+            <tr><td>C</td><td>Crouch · slide when running</td></tr>
+            <tr><td>1 2 3 / wheel / Q</td><td>Pulse Carbine · Scatter Cannon · Hydra Launcher · last</td></tr>
+            <tr><td>Tab</td><td>Scores</td></tr>
+            <tr><td>Esc</td><td>Pause</td></tr>
+          </table>
+          <p>Alt-fires: Carbine EMP charge strips plating and shields · Scatter breach slug · Hydra: hold to load up to 3, release to fire (hold fire too for a tight cluster).</p>
+        </details>
+        <div class="mode-note">4v4 Team Deathmatch · Refinery Yard · bots fill every slot</div>
+        <div class="build" id="build"></div>
+      </div>
+      <div id="pause" class="panel hidden">
+        <div class="logo small">PAUSED</div>
+        <button id="btn-resume" class="big">Resume</button>
+        <button id="btn-quit">Leave match</button>
+      </div>
+      <div id="nodesk" class="panel hidden">
+        <div class="logo small">TETHER</div>
+        <p>This prototype needs a mouse and keyboard. Try it on a desktop.</p>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
