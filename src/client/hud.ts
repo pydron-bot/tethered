@@ -286,6 +286,7 @@ export class Hud {
         const lungeAt = me.weapon === W.Blade && !inReach && me.lungeCd <= 0 ? world.meleeTarget(me, BLADE.lunge.range + BLADE.lunge.speed * BLADE.lunge.time) : null;
         const tgt = inReach ?? lungeAt;
         this.cross.classList.toggle('reach', !!tgt);
+        this.cross.classList.toggle('ads', me.ads > 0.5);
         this.cross.classList.toggle('spine', !!tgt && me.lungeCd <= 0 && world.behind(me, tgt));
         this.slots.forEach((el, i) => {
           el.classList.toggle('active', i === me.weapon);

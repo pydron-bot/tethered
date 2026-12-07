@@ -121,6 +121,22 @@ export const BLADE = {
 };
 
 /** Match rules (mutable, tunable live; see src/sim/tuning.ts). */
+/**
+ * Aim down sights (hold right mouse). `Player.ads` eases 0..1 over `inTime` /
+ * `outTime`; at full ADS the view zooms by `zoom` (client), primary-fire spread
+ * is × `spread`, carbine bloom builds × `bloom`, and movement is × `moveMult`.
+ * The blade can't aim; alt-fires (middle mouse) ignore it.
+ */
+export const ADS = {
+  inTime: 0.14,
+  outTime: 0.1,
+  moveMult: 0.6,
+  carbine: { zoom: 1.4, spread: 0.4, bloom: 0.6 },
+  scatter: { zoom: 1.15, spread: 0.7 },
+  hydra: { zoom: 1.25 },
+  pistol: { zoom: 1.5, spread: 0.35 },
+};
+
 export const RULES = {
   /** Seconds from LINK SEVERED to re-tethering. */
   respawnTime: 2.5,

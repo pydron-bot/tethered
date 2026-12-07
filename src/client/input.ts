@@ -1,4 +1,5 @@
 // Keyboard + mouse → sim Input. Pointer lock for mouse look.
+// Mouse: left fire, right aim down sights (held), middle alt-fire (or E).
 // Dodge: double-tap a direction, or Shift + direction. Crouch is C, never Ctrl
 // (Ctrl+W closes the browser tab).
 
@@ -13,6 +14,8 @@ export class InputState {
   pitch = 0;
   sensitivity = 1;
   invertY = false;
+  /** Look-speed scale while aiming down sights (the renderer sets it from the zoom). */
+  aimScale = 1;
   private keys = new Set<string>();
   private buttons = 0;
   private dodgeQueued = 0;
@@ -40,6 +43,8 @@ export class InputState {
       this.buttons &= ~(1 << e.button);
     });
     target.addEventListener('contextmenu', (e) => e.preventDefault());
+    // Middle click: no autoscroll / paste.
+    target.addEventListener('auxclick', (e) => e.preventDefault());
     // Chrome sends a mousemove with a bogus, huge delta right as pointer lock engages
     // (and occasionally later): skip the first one and any absurd jump.
     document.addEventListener('pointerlockchange', () => (this.skipMoves = 1));
@@ -50,7 +55,7 @@ export class InputState {
         return;
       }
       if (Math.abs(e.movementX) > 400 || Math.abs(e.movementY) > 400) return;
-      const k = 0.0022 * this.sensitivity;
+      const k = 0.0022 * this.sensitivity * this.aimScale;
       this.yaw = wrapAngle(this.yaw - e.movementX * k);
       this.pitch = clamp(this.pitch - e.movementY * k * (this.invertY ? -1 : 1), -1.5, 1.5);
     });
@@ -141,7 +146,9 @@ export class InputState {
     inp.jump = k.has('Space');
     inp.crouch = k.has('KeyC');
     inp.fire = (this.buttons & 1) !== 0;
-    inp.alt = (this.buttons & 4) !== 0 || k.has('KeyE');
+    // Button bits: 1 left, 2 middle, 4 right.
+    inp.alt = (this.buttons & 2) !== 0 || k.has('KeyE');
+    inp.ads = (this.buttons & 4) !== 0;
     inp.reload = k.has('KeyR');
     inp.dodge = this.dodgeQueued;
     this.dodgeQueued = 0;
