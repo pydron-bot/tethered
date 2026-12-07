@@ -870,7 +870,7 @@ export class Bot {
         // Rail Rifle: the long-range pick (useless point blank while it charges).
         score[W.Rail] = has(W.Rail) ? (d > 30 ? 1.3 : d > 18 ? 1.0 + t * 0.15 : d > 10 ? 0.55 : 0.1) : -1;
         // Arc Mortar: lobbed splash, best on someone below or at the same height.
-        score[W.Mortar] = has(W.Mortar) ? (d < 5 ? 0 : d < 22 ? (below ? 0.95 : 0.6) : 0.3) : -1;
+        score[W.Mortar] = has(W.Mortar) ? (d < 5 ? 0 : d < 22 ? (below ? 1.1 : 0.8) : 0.4) : -1;
         // Coil Pistol: the fallback when dry, and the accurate choice far out.
         score[W.Pistol] = d > 30 ? 0.75 : d > 20 ? 0.5 : 0.3;
         if (me.weapon === W.Pistol && me.reloadT > 0 && d < 30) score[W.Pistol] -= 0.3;
@@ -1041,8 +1041,8 @@ export class Bot {
     if (!tgt || !seen) {
       // Holding a volley with nobody in sight: keep holding briefly (world auto-releases).
       if (me.load > 0) inp.alt = true;
-      // A rail charge is kept for when they show again.
-      if (me.railCharge > 0) inp.fire = true;
+      // A rail charge is kept for when they show again (briefly: then it lets it go).
+      if (me.railCharge > 0 && w.time - this.lastKnownT < 2) inp.fire = true;
       return;
     }
     if (me.weapon === W.Rail) inp.ads = true;
@@ -1083,7 +1083,8 @@ export class Bot {
       if (me.railCharge <= 0) this.railWant = tgt.lastAttacker === me.id || d < 18 ? 0.35 + this.profile.tactics * 0.4 : 1;
       const aim = this.aimPoint(tgt);
       const off = Math.acos(clamp(dot(view, norm(sub(aim, eye))), -1, 1));
-      const on = off < Math.atan2(0.3, d) + 0.004;
+      // "Lined up" = within the chest, plus a bit of the bot's own wobble (it won't wait for perfect).
+      const on = off < Math.atan2(0.5, d) + this.profile.aimError * 0.35;
       inp.fire = !(on && me.railCharge >= this.railWant);
       return;
     }

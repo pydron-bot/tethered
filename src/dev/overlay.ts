@@ -16,8 +16,8 @@ import { BOT_FOV_DEG, BOT_HEARING, type Bot, type BotDebug } from '../sim/bot.ts
 import type { Match } from '../sim/match.ts';
 import type { NavGraph } from '../sim/nav.ts';
 import { RADIUS } from '../sim/physics.ts';
-import { CARBINE, HYDRA, WEAPONS } from '../sim/weapons.ts';
-import { headBox, PROJECTILE_PAD, torsoBox, type GameEvent, type Player, type World } from '../sim/world.ts';
+import { WEAPONS } from '../sim/weapons.ts';
+import { blastOf, headBox, PROJECTILE_PAD, torsoBox, type GameEvent, type Player, type World } from '../sim/world.ts';
 import { Lines } from './overlay-lines.ts';
 import { devPanel } from './panel.ts';
 import { checkbox, el } from './ui.ts';
@@ -661,7 +661,7 @@ export class DebugOverlays {
       // The projectile is a point; frames count as hit within PROJECTILE_PAD of their box.
       L.color(C.proj).cross(x, y, z, 0.25);
       L.circle(x, y, z, RADIUS + PROJECTILE_PAD, 'y', 10);
-      L.color(emp ? C.emp : C.blast, 0.35).circle(x, y, z, emp ? CARBINE.emp.radius : HYDRA.radius, 'y', 32);
+      L.color(emp ? C.emp : C.blast, 0.35).circle(x, y, z, blastOf(pr.kind).radius, 'y', 32);
       L.color(TEAM[pr.team], 0.6).seg(x, y, z, x - pr.vel.x * 0.05, y - pr.vel.y * 0.05, z - pr.vel.z * 0.05);
     }
     for (const b of this.blasts) {

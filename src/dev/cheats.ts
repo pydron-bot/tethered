@@ -4,7 +4,7 @@
 // untouched); world-wide switches on `World.dev`.
 
 import type { V3 } from '../sim/math.ts';
-import { WEAPONS } from '../sim/weapons.ts';
+import { THROWABLES, WEAPONS } from '../sim/weapons.ts';
 import { TEAM_NAMES, type Cheats, type Player, type World } from '../sim/world.ts';
 
 export type CheatKey = keyof Cheats;
@@ -32,6 +32,8 @@ export function giveAll(p: Player): void {
     p.has[i] = true;
     p.ammo[i] = w.maxAmmo;
   });
+  if (p.nade < 0) p.nade = 0;
+  p.nades = THROWABLES[p.nade].max;
 }
 
 /** Full integrity, plating and overshield. */

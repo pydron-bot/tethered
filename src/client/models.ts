@@ -233,6 +233,9 @@ export interface ViewWeapon {
   /** GLB art: the same glow as one material (coil rings + sights / blade edge), and its authored strength. */
   glowMat?: THREE.MeshStandardMaterial;
   glowBase?: number;
+  /** Rail Rifle: charge lights (one material each). Arc Mortar: the sticky-mode light. */
+  chargeMats?: THREE.MeshStandardMaterial[];
+  stickyMat?: THREE.MeshStandardMaterial;
 }
 
 /** Viewmodel GLB per weapon (W order), its glow material and the stand-in's placement. */
@@ -242,6 +245,9 @@ const VM_ART: { file: ArtName; tip?: string; glow?: string; pos?: [number, numbe
   { file: 'vm_hydra_launcher' },
   { file: 'vm_coil_pistol', glow: 'glow_teal', pos: [-0.02, -0.03, -0.16], rot: [0.04, 0.16, 0], scale: 0.85 },
   { file: 'vm_arc_blade', tip: 'tip', glow: 'glow_arc', pos: [0, -0.02, -0.08], rot: [0.12, 0.28, -0.35] },
+  { file: 'vm_flechette_smg', glow: 'glow_lime' },
+  { file: 'vm_rail_rifle', glow: 'glow_violet' },
+  { file: 'vm_arc_mortar', glow: 'glow_blue' },
 ];
 
 /** First-person weapon models (in view space: -z forward, right-hand side). */
@@ -264,6 +270,9 @@ export function buildViewWeapons(): ViewWeapon[] {
       vw.glowMat = materialsNamed(model, a.glow)[0];
       vw.glowBase = vw.glowMat?.emissiveIntensity ?? 1;
     }
+    const charge = [0, 1, 2, 3].map((n) => materialsNamed(model, `charge${n}`)[0]);
+    if (charge.every(Boolean)) vw.chargeMats = charge;
+    vw.stickyMat = materialsNamed(model, 'sticky')[0];
     return vw;
   });
 }
@@ -373,14 +382,106 @@ function boxViewWeapons(): ViewWeapon[] {
     g.rotation.set(0.12, 0.28, -0.35);
     out.push({ group: g, muzzle, glow: [edge] });
   }
+  // Flechette SMG: compact, a lime dart window.
+  {
+    const g = new THREE.Group();
+    part(B(0.08, 0.1, 0.42), darkMetal, 0, 0, -0.12, g);
+    part(B(0.04, 0.04, 0.16), midMetal, 0, 0.02, -0.4, g);
+    part(B(0.012, 0.03, 0.2), std(0x111111, 0.3, 0.2, 0x9dff3a), 0.042, 0.02, -0.12, g);
+    part(B(0.06, 0.2, 0.07), hazardMat, 0, -0.14, -0.14, g); // long magazine
+    part(B(0.06, 0.15, 0.08), darkMetal, 0, -0.11, 0.04, g);
+    const muzzle = new THREE.Object3D();
+    muzzle.position.set(0, 0.02, -0.5);
+    g.add(muzzle);
+    out.push({ group: g, muzzle });
+  }
+  // Rail Rifle: long twin rails, a scope, four charge lights.
+  {
+    const g = new THREE.Group();
+    part(B(0.08, 0.1, 0.6), darkMetal, 0, 0, -0.1, g);
+    const rail = std(0x111111, 0.3, 0.2, 0xb070ff);
+    part(B(0.015, 0.025, 0.55), rail, 0.03, 0.01, -0.62, g);
+    part(B(0.015, 0.025, 0.55), rail, -0.03, 0.01, -0.62, g);
+    part(B(0.05, 0.05, 0.2), midMetal, 0, 0.09, -0.08, g); // scope
+    part(B(0.06, 0.16, 0.08), darkMetal, 0, -0.12, 0.08, g);
+    const chargeMats: THREE.MeshStandardMaterial[] = [];
+    for (let i = 0; i < 4; i++) {
+      const m = std(0x222222, 0.4, 0.2, 0xb070ff);
+      chargeMats.push(m);
+      part(B(0.02, 0.015, 0.03), m, 0, 0.055, -0.22 - i * 0.05, g);
+    }
+    const muzzle = new THREE.Object3D();
+    muzzle.position.set(0, 0.01, -0.88);
+    g.add(muzzle);
+    out.push({ group: g, muzzle, chargeMats });
+  }
+  // Arc Mortar: a fat drum and a short wide barrel.
+  {
+    const g = new THREE.Group();
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.18, 12), midMetal);
+    drum.rotation.z = Math.PI / 2;
+    drum.position.set(0, -0.02, -0.08);
+    g.add(drum);
+    const barrel = new THREE.CylinderGeometry(0.06, 0.07, 0.4, 10);
+    barrel.rotateX(Math.PI / 2);
+    const b = new THREE.Mesh(barrel, darkMetal);
+    b.position.set(0, 0.03, -0.35);
+    g.add(b);
+    part(B(0.07, 0.16, 0.08), darkMetal, 0, -0.14, 0.06, g);
+    const stickyMat = std(0x222222, 0.4, 0.2, 0x3aa0ff);
+    part(B(0.03, 0.02, 0.03), stickyMat, 0, 0.1, -0.1, g);
+    const muzzle = new THREE.Object3D();
+    muzzle.position.set(0, 0.03, -0.56);
+    g.add(muzzle);
+    out.push({ group: g, muzzle, stickyMat });
+  }
   return out;
+}
+
+// ------------------------------------------------------------- throwables
+
+const NADE_ART: ArtName[] = ['grenade_shard', 'grenade_overload', 'grenade_haze'];
+const NADE_COLOR = [0xff7a2a, 0xe8f0ff, 0x9aa6b0];
+
+/**
+ * A grenade (T.Shard / Overload / Haze) or Tripmine (T.Mine) at world scale,
+ * with its blinking `light` mesh (null on the stand-in if none). The Tripmine's
+ * local +Y is the surface normal; its `laser` node is the beam origin.
+ */
+export function buildThrowable(kind: number): { root: THREE.Object3D; light: THREE.MeshStandardMaterial | null } {
+  const model = art(kind === 3 ? 'tripmine' : NADE_ART[kind], true);
+  if (model) {
+    const light = materialsNamed(model, 'light')[0] ?? null;
+    model.getObjectByName('pin')?.removeFromParent();
+    return { root: model, light };
+  }
+  const g = new THREE.Group();
+  const light = std(0x222222, 0.4, 0.2, kind === 3 ? 0xff3030 : 0xff5a1f);
+  if (kind === 3) {
+    part(B(0.16, 0.05, 0.1), std(0x3a3d42, 0.6, 0.3), 0, 0.025, 0, g);
+    part(B(0.03, 0.02, 0.03), light, 0, 0.06, 0, g);
+  } else {
+    g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.12, 8), std(NADE_COLOR[kind], 0.6, 0.3)));
+    part(B(0.03, 0.03, 0.03), light, 0, 0.07, 0, g);
+  }
+  return { root: g, light };
 }
 
 // ------------------------------------------------------------------ pickups
 
 /** A pickup model, centred on its origin (spun and bobbed by the renderer). */
 export function buildPickup(kind: PickupKind): THREE.Group {
-  const model = art(`pickup_${kind}`);
+  // Throwables have no pickup GLB: the grenade itself, scaled up.
+  const nade = ({ shard: 0, overload: 1, haze: 2, mine: 3 } as Partial<Record<PickupKind, number>>)[kind];
+  if (nade !== undefined) {
+    const g = new THREE.Group();
+    const m = buildThrowable(nade).root;
+    m.scale.setScalar(nade === 3 ? 2.4 : 3);
+    if (nade === 3) m.rotation.x = Math.PI / 2;
+    g.add(m);
+    return g;
+  }
+  const model = art(`pickup_${kind}` as ArtName);
   if (model) {
     for (const m of materialsNamed(model, 'glow')) m.emissive.setHex(PICKUP_GLOW[kind]);
     const g = new THREE.Group();
@@ -433,6 +534,11 @@ function boxPickup(kind: PickupKind): THREE.Group {
       part(B(0.28, 0.05, 0.2), std(0x111111, 0.4, 0.2, 0xff5a1f), 0, 0.18, 0.2, g);
       break;
     }
+    case 'rail':
+    case 'mortar':
+      part(B(0.18, 0.18, 0.9), darkMetal, 0, 0, 0, g);
+      part(B(0.2, 0.05, 0.3), std(0x111111, 0.4, 0.2, PICKUP_GLOW[kind]), 0, 0.12, 0, g);
+      break;
     case 'ammo': {
       part(B(0.6, 0.34, 0.38), std(0x4b5a2a, 0.7, 0.3), 0, 0, 0, g);
       part(B(0.62, 0.06, 0.4), hazardMat, 0, 0.1, 0, g);
@@ -450,4 +556,10 @@ export const PICKUP_GLOW: Record<PickupKind, number> = {
   shield: 0xb070ff,
   hydra: 0xff7a2a,
   ammo: 0xffd84a,
+  rail: 0xb070ff,
+  mortar: 0x3aa0ff,
+  shard: 0xff8a3a,
+  overload: 0xe8f0ff,
+  haze: 0x9aa6b0,
+  mine: 0xff3030,
 };

@@ -5,13 +5,13 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { GameMap, MapBox } from '../sim/map.ts';
 import { OBJECTIVES } from '../sim/assault.ts';
 import { lerp } from '../sim/math.ts';
-import { ADS, PISTOL, W, WEAPONS } from '../sim/weapons.ts';
+import { ADS, PISTOL, T, THROW, W, WEAPONS } from '../sim/weapons.ts';
 import { CROUCH_HEIGHT, HEIGHT } from '../sim/physics.ts';
 import type { GameEvent, Player, World } from '../sim/world.ts';
 import { dressMap } from '../kit/dress.ts';
 import { art, artReady, loadArt, mapKit, materialsNamed, type ArtName } from './assets.ts';
 import { animateFrame, animFire, animHit, animReset } from './frameanim.ts';
-import { buildFrame, buildPickup, buildViewWeapons, PICKUP_GLOW, TEAM_COLORS, type FrameModel, type ViewWeapon } from './models.ts';
+import { buildFrame, buildPickup, buildThrowable, buildViewWeapons, PICKUP_GLOW, TEAM_COLORS, type FrameModel, type ViewWeapon } from './models.ts';
 import { concrete, container, gasGiant, grating, hazard, softDot, steelPanels } from './textures.ts';
 
 export interface ViewSpec {
@@ -77,6 +77,12 @@ function kickFor(weapon: number, alt: boolean): { vm: number; pitch: number; yaw
       return alt ? { vm: 1.2, pitch: 0.045, yaw: 0.006 } : { vm: 0.9, pitch: 0.03, yaw: 0.004 };
     case W.Pistol:
       return alt ? { vm: 0.55, pitch: 0.012, yaw: 0.02 } : { vm: 0.75, pitch: 0.018, yaw: 0.005 };
+    case W.Smg:
+      return alt ? { vm: 0.3, pitch: 0, yaw: 0 } : { vm: 0.25, pitch: 0.004, yaw: 0.006 };
+    case W.Rail:
+      return alt ? { vm: 1.5, pitch: 0.07, yaw: 0.006 } : { vm: 1.1, pitch: 0.045, yaw: 0.004 };
+    case W.Mortar:
+      return alt ? { vm: 0.7, pitch: 0.025, yaw: 0.004 } : { vm: 1, pitch: 0.035, yaw: 0.006 };
     default:
       return { vm: 0, pitch: alt ? -0.015 : 0, yaw: alt ? 0 : 0.012 };
   }
@@ -109,6 +115,12 @@ export class Renderer {
   private padGlows: THREE.MeshStandardMaterial[] = [];
   private pickups: { item: THREE.Group; ring: THREE.Mesh; base: number }[] = [];
   private projMeshes = new Map<number, THREE.Object3D>();
+  /** Planted Tripmines (laser = the wire's beam, or null in proximity mode). */
+  private mineMeshes = new Map<number, { root: THREE.Object3D; light: THREE.MeshStandardMaterial | null; laser: THREE.Mesh | null }>();
+  /** Haze clouds: a clump of soft sprites each. */
+  private cloudMeshes = new Map<number, { group: THREE.Group; puffs: THREE.Sprite[] }>();
+  /** First person: the grenade in hand while cooking (rebuilt when the kind changes). */
+  private vmNade: { kind: number; root: THREE.Object3D; light: THREE.MeshStandardMaterial | null } | null = null;
   private particles: Particle[] = [];
   private freeParticles: Particle[] = [];
   private beams: Beam[] = [];
@@ -934,7 +946,8 @@ export class Renderer {
             const tip = this.gunTip(p);
             this.particle(tip, new THREE.Vector3(), 0xffc870, 0.06, 0.5, 0.2);
           }
-          if (e.weapon !== W.Carbine || e.alt) this.flash(e.p === viewId ? this.camera.position : this.gunTip(p), e.weapon === W.Pistol ? 0x7fdcff : 0xffb060, e.weapon === W.Pistol ? 4 : 6, 0.08);
+          const fc = e.weapon === W.Pistol ? 0x7fdcff : e.weapon === W.Rail ? 0xb070ff : e.weapon === W.Smg ? 0xb8ff70 : e.weapon === W.Mortar ? 0x6fb8ff : 0xffb060;
+          if ((e.weapon !== W.Carbine && e.weapon !== W.Smg) || e.alt) this.flash(e.p === viewId ? this.camera.position : this.gunTip(p), fc, e.weapon === W.Pistol ? 4 : e.weapon === W.Rail ? 10 : 6, 0.08);
           break;
         }
         case 'tracer': {
@@ -949,7 +962,11 @@ export class Renderer {
             from = this.gunTip(p);
           }
           const to = new THREE.Vector3(e.to.x, e.to.y, e.to.z);
+          // A ricochet dart's second leg starts at the wall it bounced off, not the gun.
+          if (e.weapon === W.Smg && e.alt && Math.hypot(e.from.x - p.pos.x, e.from.z - p.pos.z) > 1.5) from = new THREE.Vector3(e.from.x, e.from.y, e.from.z);
           if (e.weapon === W.Carbine) this.beam(from, to, p.team === 0 ? 0x4fc8ff : 0xff5a3a, 0.035, 0.07);
+          else if (e.weapon === W.Smg) this.beam(from, to, e.alt ? 0xe8ff60 : 0xa8ff50, 0.018, e.alt ? 0.1 : 0.05);
+          else if (e.weapon === W.Rail) this.railTrail(from, to, e.alt);
           else if (e.weapon === W.Pistol) this.beam(from, to, 0x9fe8ff, e.alt ? 0.025 : 0.03, e.alt ? 0.06 : 0.12);
           else if (e.alt) this.beam(from, to, 0xfff0b0, 0.09, 0.25);
           else this.beam(from, to, 0xffa040, 0.02, 0.06);
@@ -975,13 +992,39 @@ export class Renderer {
         }
         case 'impact': {
           const pos = new THREE.Vector3(e.pos.x, e.pos.y, e.pos.z);
-          this.burst(pos, e.weapon === W.Scatter ? 2 : 4, 0xffc070, 5, 0.25, 0.12, 12);
+          this.burst(pos, e.weapon === W.Scatter || e.weapon === W.Smg ? 2 : e.weapon === W.Rail ? 10 : 4, e.weapon === W.Rail ? 0xc890ff : 0xffc070, 5, 0.25, 0.12, 12);
           if (Math.random() < 0.4) this.smoke(pos, 1, 0.3, 0.6, 0x5a5550);
           break;
         }
         case 'explode': {
           const pos = new THREE.Vector3(e.pos.x, e.pos.y, e.pos.z);
-          if (e.kind === 'rocket') {
+          if (e.kind === 'haze') {
+            // The cloud itself is drawn from world.clouds; this is the canister popping.
+            this.smoke(pos, 8, 1.4, 1.2, 0x8a9098);
+            this.burst(pos, 6, 0xd0d8e0, 3, 0.3, 0.1);
+            break;
+          }
+          if (e.kind === 'overload') {
+            this.particle(pos, new THREE.Vector3(), 0xffffff, 0.25, 1, 9, { alpha: 1 });
+            this.burst(pos, 40, 0xe8f4ff, 14, 0.35, 0.12, 6);
+            this.flash(pos, 0xffffff, 120, 0.4);
+            break;
+          }
+          if (e.kind === 'mortar' || e.kind === 'sticky') {
+            this.particle(pos, new THREE.Vector3(), 0x8fd0ff, 0.3, 0.6, e.radius * 1.8, { alpha: 0.85 });
+            this.burst(pos, 26, 0x9fd8ff, 12, 0.45, 0.14, 6);
+            this.burst(pos, 10, 0xffc070, 8, 0.5, 0.18, 10);
+            this.smoke(pos, 6, 1.3, 1.3);
+            this.flash(pos, 0x6fb8ff, 35, 0.3);
+          } else if (e.kind === 'shard' || e.kind === 'mine') {
+            for (let i = 0; i < 24; i++) {
+              const v = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.8 - 0.2, Math.random() - 0.5).normalize().multiplyScalar(10 + Math.random() * 12);
+              this.particle(pos, v, e.kind === 'mine' ? 0xff6050 : 0xffd0a0, 0.3 + Math.random() * 0.2, 0.12, 0.04, { gravity: 10, drag: 1 });
+            }
+            this.burst(pos, 14, 0xffb060, 10, 0.4, 0.15, 10);
+            this.smoke(pos, 9, 1.5, 1.6);
+            this.flash(pos, 0xff9040, 40, 0.3);
+          } else if (e.kind === 'rocket') {
             for (let i = 0; i < 14; i++) {
               const v = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.3, Math.random() - 0.5).normalize().multiplyScalar(4 + Math.random() * 4);
               this.particle(pos, v, i % 3 === 0 ? 0xffe0a0 : 0xff7a20, 0.35 + Math.random() * 0.25, 1.4, 0.4, { drag: 3 });
@@ -995,7 +1038,8 @@ export class Renderer {
             this.flash(pos, 0x6fb8ff, 30, 0.3);
           }
           const d = this.camera.position.distanceTo(pos);
-          this.shake = Math.max(this.shake, (e.kind === 'rocket' ? 0.5 : 0.25) * Math.max(0, 1 - d / 14));
+          const big = e.kind === 'rocket' || e.kind === 'shard' || e.kind === 'mine' || e.kind === 'sticky' || e.kind === 'mortar';
+          this.shake = Math.max(this.shake, (big ? 0.5 : 0.25) * Math.max(0, 1 - d / 14));
           break;
         }
         case 'hit': {
@@ -1062,6 +1106,14 @@ export class Renderer {
           this.burst(new THREE.Vector3(e.pos.x, e.pos.y, e.pos.z), 4, 0x9fd8ff, 3, 0.2, 0.08);
           break;
         }
+        case 'stick': {
+          this.burst(new THREE.Vector3(e.pos.x, e.pos.y, e.pos.z), 8, 0x6fb8ff, 3, 0.25, 0.1);
+          break;
+        }
+        case 'plant': {
+          this.burst(new THREE.Vector3(e.pos.x, e.pos.y, e.pos.z), 6, 0xff5040, 2, 0.3, 0.08);
+          break;
+        }
         default:
           break;
       }
@@ -1123,6 +1175,12 @@ export class Renderer {
         m.emissiveIntensity = f.flash > 0 ? 1 : 0;
       }
       (f.spineLight.material as THREE.MeshStandardMaterial).emissiveIntensity = 1 + Math.sin(this.time * 5 + p.id) * 0.8;
+      if (me && me.alive && me.weapon === W.Rail && me.ads > 0.5 && p.team !== me.team) {
+        for (const m of f.mats) {
+          m.emissive.setRGB(1, 0.45, 0.12);
+          m.emissiveIntensity = 1.6;
+        }
+      }
     }
     this.spineBlink += dt;
 
@@ -1132,12 +1190,23 @@ export class Renderer {
       live.add(pr.id);
       let m = this.projMeshes.get(pr.id);
       if (!m) {
-        m = pr.kind === 'rocket' ? this.rocketMesh() : this.empMesh();
+        m = this.projectileMesh(pr.kind);
         this.scene.add(m);
         this.projMeshes.set(pr.id, m);
       }
       m.position.set(lerp(pr.prev.x, pr.pos.x, alpha), lerp(pr.prev.y, pr.pos.y, alpha), lerp(pr.prev.z, pr.pos.z, alpha));
-      if (pr.kind === 'rocket') {
+      if (pr.kind === 'shard' || pr.kind === 'overload' || pr.kind === 'haze') {
+        // Tumbling grenade, its light blinking faster as the fuse runs down.
+        const sp = Math.hypot(pr.vel.x, pr.vel.y, pr.vel.z);
+        m.rotation.x += dt * sp * 1.5;
+        m.rotation.z += dt * sp * 0.7;
+        const light = m.userData.light as THREE.MeshStandardMaterial | null;
+        if (light) light.emissiveIntensity = Math.sin(this.time * (8 + 30 * Math.min(1, pr.age / Math.max(0.1, pr.fuse)))) > 0 ? 3 : 0.2;
+        if (pr.kind === 'haze' && Math.random() < 0.3) this.particle(m.position, new THREE.Vector3(0, 0.5, 0), 0x9aa0a8, 0.6, 0.1, 0.5, { alpha: 0.4, additive: false });
+      } else if (pr.kind === 'mortar' || pr.kind === 'sticky') {
+        m.scale.setScalar(1 + Math.sin(this.time * (pr.kind === 'sticky' ? 12 : 30)) * 0.2);
+        if (pr.stuckTo === undefined && Math.random() < 0.6) this.particle(m.position, new THREE.Vector3(), 0x6fb8ff, 0.25, 0.25, 0.05);
+      } else if (pr.kind === 'rocket') {
         tmpV.set(pr.vel.x, pr.vel.y, pr.vel.z).normalize().add(m.position);
         m.lookAt(tmpV);
         if (Math.random() < 0.9) this.particle(m.position, new THREE.Vector3((Math.random() - 0.5) * 0.4, 0.3, (Math.random() - 0.5) * 0.4), 0x8a8680, 0.7, 0.2, 0.7, { alpha: 0.45, additive: false, drag: 1 });
@@ -1152,6 +1221,10 @@ export class Renderer {
         this.projMeshes.delete(id);
       }
     }
+    this.updateMines();
+    // Thermal optics: a zoomed Rail Rifle sees frames through Haze.
+    const thermal = !!me && me.alive && me.weapon === W.Rail && me.ads > 0.5;
+    this.updateClouds(thermal);
 
     // Pickups.
     w.pickups.forEach((pk, i) => {
@@ -1279,7 +1352,8 @@ export class Renderer {
 
     this.gl.clear();
     this.gl.render(this.scene, cam);
-    if (me && me.alive) {
+    // Rail Rifle optics: through the scope, no gun in the way.
+    if (me && me.alive && !(me.weapon === W.Rail && me.ads > 0.6)) {
       this.updateViewmodel(me, dt);
       this.gl.clearDepth();
       this.gl.render(this.vmScene, this.vmCam);
@@ -1344,13 +1418,167 @@ export class Renderer {
           : Math.min(3, base * ((me.lungeT > 0 ? 1.8 : 1) + Math.sin(this.time * 40) * 0.1));
     }
     if (vw.loadLights) vw.loadLights.forEach((l, i) => ((l.material as THREE.MeshStandardMaterial).emissiveIntensity = i < me.load ? 3 : 0.1));
+    // Rail Rifle: the charge lights fill up; full charge pulses. Mortar: sticky light on while one is out. SMG: ricochet brightens the glow.
+    if (vw.chargeMats) vw.chargeMats.forEach((m, i) => (m.emissiveIntensity = me.railCharge * 4 > i + 0.5 ? (me.railCharge >= 1 ? 2.2 + Math.sin(this.time * 20) * 0.8 : 2.5) : 0.1));
+    if (vw.stickyMat) vw.stickyMat.emissiveIntensity = this.world.projectiles.some((pr) => pr.kind === 'sticky' && pr.owner === me.id) ? 2.5 + Math.sin(this.time * 12) : 0.1;
+    if (vw.glowMat && me.weapon === W.Smg) vw.glowMat.emissiveIntensity = (vw.glowBase ?? 1) * (me.ricochetT > 0 ? 2 : 1);
+    if (vw.glowMat && me.weapon === W.Rail) vw.glowMat.emissiveIntensity = Math.min(3, (vw.glowBase ?? 1) * (1 + me.railCharge * 1.5));
+    this.updateVmNade(me);
     this.muzzleT -= dt;
     this.muzzleFlash.visible = this.muzzleT > 0;
     if (this.muzzleFlash.visible) {
       vw.muzzle.getWorldPosition(this.muzzleFlash.position);
       this.muzzleFlash.material.rotation = Math.random() * Math.PI;
-      this.muzzleFlash.scale.setScalar(me.weapon === W.Carbine ? 0.18 : me.weapon === W.Pistol ? 0.2 : 0.35);
+      this.muzzleFlash.scale.setScalar(me.weapon === W.Carbine ? 0.18 : me.weapon === W.Pistol || me.weapon === W.Smg ? 0.2 : 0.35);
     }
+  }
+
+  /** Rail trail: a bright core that lingers and a violet spiral of motes (gives the shooter away). */
+  private railTrail(from: THREE.Vector3, to: THREE.Vector3, full: boolean): void {
+    this.beam(from, to, 0xd8b0ff, full ? 0.07 : 0.05, full ? 1.4 : 1);
+    const len = from.distanceTo(to);
+    const dir = to.clone().sub(from).normalize();
+    const side = new THREE.Vector3(0, 1, 0).cross(dir).normalize();
+    if (side.lengthSq() < 0.01) side.set(1, 0, 0);
+    const up = dir.clone().cross(side);
+    const n = Math.min(90, Math.floor(len * 1.5));
+    for (let i = 0; i < n; i++) {
+      const t = (i / n) * len;
+      const a = t * 2.2;
+      const pos = from.clone().addScaledVector(dir, t).addScaledVector(side, Math.cos(a) * 0.12).addScaledVector(up, Math.sin(a) * 0.12);
+      this.particle(pos, new THREE.Vector3(0, 0.15, 0), 0xa060ff, 1.2 + Math.random() * 0.6, 0.12, 0.3, { alpha: 0.6, drag: 0.5 });
+    }
+    this.flash(to, 0xb070ff, 12, 0.15);
+  }
+
+  private projectileMesh(kind: string): THREE.Object3D {
+    if (kind === 'rocket') return this.rocketMesh();
+    if (kind === 'emp') return this.empMesh();
+    if (kind === 'shard' || kind === 'overload' || kind === 'haze') {
+      const t = buildThrowable(kind === 'shard' ? T.Shard : kind === 'overload' ? T.Overload : T.Haze);
+      t.root.scale.setScalar(1.4);
+      const g = new THREE.Group();
+      g.add(t.root);
+      g.userData.light = t.light;
+      return g;
+    }
+    // Arc Mortar charges: an electric-blue ball (stickies a little bigger, with a dark core).
+    const g = new THREE.Group();
+    const sticky = kind === 'sticky';
+    g.add(new THREE.Mesh(new THREE.IcosahedronGeometry(sticky ? 0.12 : 0.1, 0), new THREE.MeshStandardMaterial({ color: 0x111111, emissive: 0x3aa0ff, emissiveIntensity: sticky ? 1.2 : 2 })));
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.dot, color: 0x3aa0ff, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+    glow.scale.setScalar(sticky ? 0.5 : 0.7);
+    g.add(glow);
+    return g;
+  }
+
+  /** Planted Tripmines: the GLB (local +Y along the surface normal), blinking light, and the wire's laser. */
+  private updateMines(): void {
+    const live = new Set<number>();
+    for (const m of this.world.mines) {
+      live.add(m.id);
+      let v = this.mineMeshes.get(m.id);
+      if (!v) {
+        const t = buildThrowable(T.Mine);
+        t.root.position.set(m.pos.x, m.pos.y, m.pos.z);
+        t.root.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(m.normal.x, m.normal.y, m.normal.z));
+        t.root.scale.setScalar(1.3);
+        this.scene.add(t.root);
+        let laser: THREE.Mesh | null = null;
+        if (m.wire) {
+          const from = new THREE.Vector3(m.pos.x, m.pos.y, m.pos.z);
+          const to = new THREE.Vector3(m.end.x, m.end.y, m.end.z);
+          laser = new THREE.Mesh(
+            new THREE.BoxGeometry(1, 1, 1),
+            new THREE.MeshBasicMaterial({ color: TEAM_COLORS[m.team].light, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }),
+          );
+          laser.position.copy(from).add(to).multiplyScalar(0.5);
+          laser.lookAt(to);
+          laser.scale.set(0.012, 0.012, Math.max(0.01, from.distanceTo(to)));
+          this.scene.add(laser);
+        }
+        v = { root: t.root, light: t.light, laser };
+        this.mineMeshes.set(m.id, v);
+      }
+      const armed = this.world.time >= m.armAt;
+      if (v.light) v.light.emissiveIntensity = armed ? (Math.sin(this.time * 6 + m.id) > 0.6 ? 3 : 0.3) : Math.sin(this.time * 25) > 0 ? 2 : 0.2;
+      if (v.laser) (v.laser.material as THREE.MeshBasicMaterial).opacity = armed ? 0.55 + Math.sin(this.time * 9 + m.id) * 0.15 : 0.12;
+    }
+    for (const [id, v] of this.mineMeshes) {
+      if (live.has(id)) continue;
+      this.scene.remove(v.root);
+      if (v.laser) this.scene.remove(v.laser);
+      this.mineMeshes.delete(id);
+    }
+  }
+
+  /** Haze clouds: soft grey puffs that swell in, churn, and thin out at the end. Thermal optics see through them. */
+  private updateClouds(thermal: boolean): void {
+    const w = this.world;
+    const live = new Set<number>();
+    for (const c of w.clouds) {
+      live.add(c.id);
+      let v = this.cloudMeshes.get(c.id);
+      if (!v) {
+        const group = new THREE.Group();
+        group.position.set(c.pos.x, c.pos.y, c.pos.z);
+        const puffs: THREE.Sprite[] = [];
+        const n = TOUCH ? 10 : 18;
+        for (let i = 0; i < n; i++) {
+          const mat = new THREE.SpriteMaterial({ map: this.dot, color: c.chaff ? 0x9aa4b8 : 0xa0a4a8, transparent: true, depthWrite: false, opacity: 0 });
+          const s = new THREE.Sprite(mat);
+          const a = Math.random() * Math.PI * 2;
+          const r = Math.sqrt(Math.random()) * c.radius * 0.7;
+          s.position.set(Math.cos(a) * r, 0.4 + Math.random() * c.radius * 0.8, Math.sin(a) * r);
+          s.userData.base = s.position.clone();
+          s.userData.size = c.radius * (0.9 + Math.random() * 0.6);
+          group.add(s);
+          puffs.push(s);
+        }
+        this.scene.add(group);
+        v = { group, puffs };
+        this.cloudMeshes.set(c.id, v);
+      }
+      const age = w.time - c.born;
+      const left = c.until - w.time;
+      const k = Math.min(1, age / 0.6) * Math.min(1, left / 1.5);
+      v.puffs.forEach((s, i) => {
+        const b = s.userData.base as THREE.Vector3;
+        s.position.set(b.x + Math.sin(this.time * 0.4 + i) * 0.4, b.y + Math.sin(this.time * 0.3 + i * 2) * 0.2, b.z + Math.cos(this.time * 0.35 + i) * 0.4);
+        s.scale.setScalar((s.userData.size as number) * (0.5 + 0.5 * Math.min(1, age / 0.8)));
+        (s.material as THREE.SpriteMaterial).opacity = k * (thermal ? 0.08 : 0.82);
+      });
+      if (c.chaff && Math.random() < 0.5) {
+        const p = new THREE.Vector3(c.pos.x + (Math.random() - 0.5) * c.radius * 1.4, c.pos.y + Math.random() * c.radius, c.pos.z + (Math.random() - 0.5) * c.radius * 1.4);
+        this.particle(p, new THREE.Vector3(0, -0.3, 0), 0xd8e8ff, 0.3, 0.06, 0.02);
+      }
+    }
+    for (const [id, v] of this.cloudMeshes) {
+      if (live.has(id)) continue;
+      this.scene.remove(v.group);
+      for (const s of v.puffs) s.material.dispose();
+      this.cloudMeshes.delete(id);
+    }
+  }
+
+  /** The grenade in your left hand while you cook it. */
+  private updateVmNade(me: Player): void {
+    const cooking = me.cookT >= 0 && me.nade >= 0;
+    if (cooking && (!this.vmNade || this.vmNade.kind !== me.nade)) {
+      if (this.vmNade) this.vmRoot.remove(this.vmNade.root);
+      const t = buildThrowable(me.nade);
+      t.root.scale.setScalar(me.nade === T.Mine ? 0.9 : 1.1);
+      this.vmNade = { kind: me.nade, root: t.root, light: t.light };
+      this.vmRoot.add(t.root);
+    }
+    if (!this.vmNade) return;
+    this.vmNade.root.visible = cooking;
+    if (!cooking) return;
+    // Low on the left, rising into view as you wind up (vmRoot sits right of centre).
+    this.vmNade.root.position.set(-0.6, -0.16 + Math.min(1, me.cookT * 6) * 0.08, -0.08);
+    const fuse = me.nade === T.Shard ? THROW.shard.fuse : me.nade === T.Overload ? THROW.overload.fuse : 0;
+    const urgency = fuse > 0 ? Math.min(1, me.cookT / fuse) : 0;
+    if (this.vmNade.light) this.vmNade.light.emissiveIntensity = Math.sin(this.time * (8 + urgency * 40)) > 0 ? 3 : 0.2;
   }
 
   private rocketMesh(): THREE.Object3D {

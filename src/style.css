@@ -142,6 +142,17 @@ body.touch .dev-links { display: none; }
 .slot i { font-style: normal; margin-left: 5px; color: var(--ink); }
 .slot.active { border-bottom-color: var(--amber); color: var(--ink); }
 .slot.none { opacity: 0.3; }
+.slots { flex-wrap: wrap; max-width: 560px; margin-left: auto; }
+.wnade { font-size: 11px; letter-spacing: 0.1em; color: var(--dim); margin-top: 6px; text-align: right; }
+.wnade.cooking { color: #ff6a3a; }
+/* Rail Rifle optics: a dark ring round a clear circle, with fine cross lines. */
+.scope { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(circle at 50% 50%, transparent 0, transparent 33vmin, rgba(4, 2, 10, 0.92) 34vmin); }
+.scope::before, .scope::after { content: ''; position: absolute; background: rgba(190, 140, 255, 0.55); }
+.scope::before { left: 50%; top: calc(50% - 34vmin); width: 1px; height: 68vmin; }
+.scope::after { top: 50%; left: calc(50% - 34vmin); height: 1px; width: 68vmin; }
+/* Overload grenade: the optics white out. */
+.blind { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: #f4f8ff; mix-blend-mode: normal; }
+.hud.blinded .vitals, .hud.blinded .weapon, .hud.blinded .crosshair, .hud.blinded .feed { opacity: 0; }
 
 .center-msg { position: absolute; left: 50%; top: 34%; transform: translateX(-50%); text-align: center; }
 .severed { font-size: 56px; font-weight: 900; letter-spacing: 0.2em; color: #ff5040; animation: jitter 0.12s infinite steps(2); }

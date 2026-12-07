@@ -4,7 +4,7 @@
 // (Ctrl+W closes the browser tab).
 
 import { clamp, wrapAngle } from '../sim/math.ts';
-import { WEAPONS } from '../sim/weapons.ts';
+import { SPAWN_HAS, WEAPONS } from '../sim/weapons.ts';
 import { Dodge, idleInput, type Input } from '../sim/world.ts';
 
 const DOUBLE_TAP = 0.25;
@@ -78,7 +78,7 @@ export class InputState {
   }
 
   /** Which weapons the player holds with ammo (kept up to date by the game loop). */
-  owned = [true, true, false, true, true];
+  owned = [...SPAWN_HAS];
 
   lock(): void {
     // Returns a promise in newer browsers; a refusal (e.g. too soon after Esc) just means click again.
@@ -113,6 +113,9 @@ export class InputState {
       if (c === 'Digit3') this.weaponQueued = 2;
       if (c === 'Digit4') this.weaponQueued = 3;
       if (c === 'Digit5') this.weaponQueued = 4;
+      if (c === 'Digit6') this.weaponQueued = 5;
+      if (c === 'Digit7') this.weaponQueued = 6;
+      if (c === 'Digit8') this.weaponQueued = 7;
       if (c === 'KeyQ') this.weaponQueued = this.lastWeapon;
     }
     if (down) this.keys.add(c);
@@ -150,6 +153,8 @@ export class InputState {
     inp.alt = (this.buttons & 2) !== 0 || k.has('KeyE');
     inp.ads = (this.buttons & 4) !== 0;
     inp.reload = k.has('KeyR');
+    inp.throw = k.has('KeyG');
+    inp.throwAlt = k.has('KeyB');
     inp.dodge = this.dodgeQueued;
     this.dodgeQueued = 0;
     if (this.weaponQueued >= 0) {

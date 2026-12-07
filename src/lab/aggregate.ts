@@ -18,6 +18,13 @@ export const WEAPON_LABELS: Record<string, string> = {
   blade: 'Arc Blade',
   lunge: 'Blade lunge',
   spine: 'Spine cut',
+  smg: 'Flechette SMG',
+  ricochet: 'SMG ricochet',
+  rail: 'Rail Rifle',
+  mortar: 'Arc Mortar',
+  sticky: 'Mortar sticky',
+  shard: 'Shard Grenade',
+  mine: 'Tripmine',
   fall: 'Fall',
 };
 

@@ -37,6 +37,13 @@ export function weaponLabel(kind: string): string {
     blade: 'Arc Blade',
     lunge: 'Arc Blade lunge',
     spine: 'Arc Blade · uplink spine',
+    smg: 'Flechette SMG',
+    ricochet: 'Flechette SMG · ricochet',
+    rail: 'Rail Rifle',
+    mortar: 'Arc Mortar',
+    sticky: 'Arc Mortar · sticky charge',
+    shard: 'Shard Grenade',
+    mine: 'Tripmine',
   };
   return known[kind] ?? kind.charAt(0).toUpperCase() + kind.slice(1);
 }

@@ -142,6 +142,22 @@ export class Audio {
           } else if (e.weapon === W.Scatter) {
             this.hiss(o, 'lowpass', 5000, 300, 0.45, 1.2);
             this.tone(o, 'sawtooth', 160, 40, 0.35, 0.7);
+          } else if (e.weapon === W.Smg && !e.alt) {
+            // Flechette SMG: a light dry tick.
+            this.tone(o, 'square', 1600, 700, 0.035, 0.16);
+            this.hiss(o, 'highpass', 5000, 3000, 0.03, 0.25);
+          } else if (e.weapon === W.Smg) {
+            // Ricochet darts arming: a rising metallic shimmer.
+            this.tone(o, 'triangle', 900, 2600, 0.25, 0.35);
+          } else if (e.weapon === W.Rail) {
+            // Rail Rifle: a hard crack with a long violet ring (full charge rings longer).
+            this.tone(o, 'sawtooth', 2400, 200, e.alt ? 0.5 : 0.35, 0.5);
+            this.tone(o, 'sine', 3200, 2600, e.alt ? 1.1 : 0.7, 0.2);
+            this.hiss(o, 'highpass', 6000, 1500, 0.3, 0.8);
+          } else if (e.weapon === W.Mortar) {
+            // Arc Mortar: a hollow thoomp (sticky: a wetter, higher plunk).
+            this.tone(o, 'sine', e.alt ? 260 : 180, e.alt ? 120 : 70, 0.22, 0.8);
+            this.hiss(o, 'lowpass', 1200, 300, 0.18, 0.5);
           } else {
             this.hiss(o, 'bandpass', 400, 2400, 0.45, 0.9, 1.2);
             this.tone(o, 'sine', 90, 50, 0.3, 0.6);
@@ -157,9 +173,19 @@ export class Audio {
         case 'explode': {
           const o = this.out(e.pos, 1.2);
           if (!o) break;
-          if (e.kind === 'rocket') {
+          if (e.kind === 'rocket' || e.kind === 'shard' || e.kind === 'mine') {
             this.hiss(o, 'lowpass', 1600, 80, 1.1, 1.4);
             this.tone(o, 'sine', 70, 30, 0.7, 1.2);
+            if (e.kind !== 'rocket') this.hiss(o, 'highpass', 5000, 2000, 0.3, 0.5);
+          } else if (e.kind === 'mortar' || e.kind === 'sticky') {
+            this.hiss(o, 'lowpass', 2400, 120, 0.8, 1.2);
+            this.tone(o, 'sawtooth', 900, 90, 0.35, 0.45);
+          } else if (e.kind === 'overload') {
+            // Sensor overload: a piercing burst of noise.
+            this.hiss(o, 'highpass', 3000, 6000, 1.2, 1.1);
+            this.tone(o, 'square', 3500, 3300, 0.9, 0.3);
+          } else if (e.kind === 'haze') {
+            this.hiss(o, 'bandpass', 1500, 500, 1.6, 0.7, 0.8);
           } else {
             this.tone(o, 'sawtooth', 1400, 120, 0.4, 0.5);
             this.hiss(o, 'highpass', 4000, 800, 0.5, 0.5);
@@ -271,6 +297,31 @@ export class Audio {
           this.tone(o, 'square', 500, 380, 0.04, 0.4);
           this.tone(o, 'sine', 300, 1500, 0.5, 0.15, 0.1);
           this.tone(o, 'square', 700, 900, 0.05, 0.4, 0.95);
+          break;
+        }
+        case 'throw': {
+          const o = this.out(e.p === me ? null : world.players[e.p].pos, 0.35);
+          if (o) this.hiss(o, 'bandpass', 700, 1600, 0.15, 0.5, 1.5);
+          break;
+        }
+        case 'plant': {
+          const o = this.out(e.p === me ? null : e.pos, 0.4);
+          if (o) {
+            this.tone(o, 'square', 400, 400, 0.04, 0.4);
+            this.tone(o, 'sine', 1800, 1800, 0.06, 0.3, 0.25);
+          }
+          break;
+        }
+        case 'stick': {
+          const o = this.out(e.frame === me ? null : e.pos, 0.4);
+          if (o) this.tone(o, 'triangle', 500, 300, 0.08, 0.6);
+          break;
+        }
+        case 'blind': {
+          if (e.p !== me) break;
+          // The optics feed dropping out: a ringing tone that fades.
+          const o = this.out(null, 0.5);
+          if (o) this.tone(o, 'sine', 4200, 4000, Math.min(2.5, e.amount), 0.25);
           break;
         }
         case 'bounce': {

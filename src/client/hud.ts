@@ -1,7 +1,7 @@
 // DOM heads-up display. Damage reads as signal loss (static, tearing), not blood:
 // you're an operator watching a remote frame's feed.
 
-import { W, WEAPONS, CARBINE, PISTOL, BLADE, RULES } from '../sim/weapons.ts';
+import { W, WEAPONS, CARBINE, PISTOL, BLADE, RULES, SMG, MORTAR, T, THROW, THROWABLES } from '../sim/weapons.ts';
 import { TEAM_NAMES, type GameEvent, type KillWeapon, type Player, type World } from '../sim/world.ts';
 import type { V3 } from '../sim/math.ts';
 import { renderDebrief } from './debrief.ts';
@@ -20,6 +20,13 @@ const KILL_LABEL: Record<KillWeapon, string> = {
   blade: 'BLADE',
   lunge: 'LUNGE',
   spine: 'SPINE CUT',
+  smg: 'FLECHETTE',
+  ricochet: 'RICOCHET',
+  rail: 'RAIL',
+  mortar: 'MORTAR',
+  sticky: 'STICKY',
+  shard: 'SHARD',
+  mine: 'TRIPMINE',
 };
 
 const PICKUP_LABEL: Record<string, string> = {
@@ -29,7 +36,16 @@ const PICKUP_LABEL: Record<string, string> = {
   shield: 'OVERSHIELD',
   hydra: 'HYDRA LAUNCHER',
   ammo: 'AMMO',
+  rail: 'RAIL RIFLE',
+  mortar: 'ARC MORTAR',
+  shard: 'SHARD GRENADES',
+  overload: 'OVERLOAD GRENADES',
+  haze: 'HAZE CANISTERS',
+  mine: 'TRIPMINES',
 };
+
+/** Alt throw (B) per throwable. */
+const NADE_ALT = ['ROLL', 'ROLL', 'CHAFF', 'WIRE'];
 
 const h = (tag: string, cls: string, parent: HTMLElement, html = ''): HTMLElement => {
   const e = document.createElement(tag);
@@ -59,6 +75,9 @@ export class Hud {
   private wAmmo: HTMLElement;
   private wAlt: HTMLElement;
   private slots: HTMLElement[] = [];
+  private wNade: HTMLElement;
+  private blind: HTMLElement;
+  private scope: HTMLElement;
   private center: HTMLElement;
   private toast: HTMLElement;
   private board: HTMLElement;
@@ -92,6 +111,9 @@ export class Hud {
     this.noiseCtx = this.noise.getContext('2d')!;
     this.noiseImg = this.noiseCtx.createImageData(192, 108);
     h('div', 'scanlines', root);
+    // Rail Rifle optics, and the Overload white-out (over everything but the static).
+    this.scope = h('div', 'scope', root);
+    this.blind = h('div', 'blind', root);
 
     this.cross = h('div', 'crosshair', root);
     this.hit = h('div', 'hitmarker', root);
@@ -130,6 +152,7 @@ export class Hud {
     this.wAlt = h('div', 'walt', wp);
     const slots = h('div', 'slots', wp);
     WEAPONS.forEach((w, i) => this.slots.push(h('div', 'slot', slots, `<b>${i + 1}</b> ${w.short}<i></i>`)));
+    this.wNade = h('div', 'wnade', wp);
 
     this.center = h('div', 'center-msg', root);
     this.toast = h('div', 'toast', root);
@@ -280,7 +303,24 @@ export class Hud {
         else if (me.weapon === W.Scatter) this.wAlt.textContent = 'ALT: BREACH SLUG';
         else if (me.weapon === W.Pistol) this.wAlt.textContent = me.reloadT > 0 ? 'RELOADING…' : 'ALT: FAN FIRE · R RELOAD';
         else if (me.weapon === W.Blade) this.wAlt.textContent = me.lungeCd > 0 ? `LUNGE ${me.lungeCd.toFixed(1)}s` : 'ALT: LUNGE · BACKSTAB KILLS';
-        else this.wAlt.textContent = me.load > 0 ? `LOADED ${'▮'.repeat(me.load)}${'▯'.repeat(3 - me.load)}` : 'ALT: HOLD TO LOAD';
+        else if (me.weapon === W.Smg)
+          this.wAlt.textContent = me.ricochetT > 0 ? `RICOCHET ${me.ricochetT.toFixed(1)}s` : me.ricochetCd > 0 ? `RICOCHET ${me.ricochetCd.toFixed(1)}s` : me.ammo[W.Smg] >= SMG.ricochet.cost ? 'ALT: RICOCHET DARTS' : 'RICOCHET —';
+        else if (me.weapon === W.Rail) {
+          const n = Math.round(me.railCharge * 8);
+          this.wAlt.textContent = me.railCharge > 0 ? `CHARGE ${'▮'.repeat(n)}${'▯'.repeat(8 - n)}${me.railCharge >= 1 ? ' FULL' : ''}` : 'HOLD FIRE TO CHARGE · ALT/RMB OPTICS';
+        } else if (me.weapon === W.Mortar) {
+          const out = world.projectiles.some((pr) => pr.kind === 'sticky' && pr.owner === me.id);
+          this.wAlt.textContent = out ? 'ALT: DETONATE STICKY' : me.ammo[W.Mortar] >= MORTAR.sticky.cost ? 'ALT: STICKY CHARGE' : 'STICKY —';
+        } else this.wAlt.textContent = me.load > 0 ? `LOADED ${'▮'.repeat(me.load)}${'▯'.repeat(3 - me.load)}` : 'ALT: HOLD TO LOAD';
+        // Throwable: kind, count, and the fuse while cooking.
+        if (me.nade < 0 || me.nades <= 0) this.wNade.textContent = 'G —';
+        else {
+          const t = THROWABLES[me.nade];
+          const fuse = me.nade === T.Shard ? THROW.shard.fuse : me.nade === T.Overload ? THROW.overload.fuse : 0;
+          const cook = me.cookT >= 0 && fuse > 0 ? ` · FUSE ${Math.max(0, fuse - me.cookT).toFixed(1)}s` : '';
+          this.wNade.textContent = `G ${t.short} ×${me.nades} · B ${NADE_ALT[me.nade]}${cook}`;
+          this.wNade.classList.toggle('cooking', me.cookT >= 0);
+        }
         // Blade: the crosshair lights up in reach, red when the spine is exposed to a lunge.
         const inReach = me.weapon === W.Blade ? world.meleeTarget(me, BLADE.range) : null;
         const lungeAt = me.weapon === W.Blade && !inReach && me.lungeCd <= 0 ? world.meleeTarget(me, BLADE.lunge.range + BLADE.lunge.speed * BLADE.lunge.time) : null;
@@ -295,6 +335,11 @@ export class Hud {
         });
         if (me.health < 40) staticLevel += ((40 - me.health) / 40) * 0.28;
         if (me.scrambleT > 0) staticLevel += 0.45;
+        // Overload: optics white out, then fill with static; the HUD drops out while it's bad.
+        this.blind.style.opacity = String(Math.min(1, me.blindT / 1.2));
+        this.root.classList.toggle('blinded', me.blindT > 0.5);
+        if (me.blindT > 0) staticLevel += Math.min(0.5, me.blindT * 0.3);
+        this.scope.style.opacity = me.weapon === W.Rail ? String(Math.max(0, me.ads * 2 - 1)) : '0';
         this.root.classList.remove('dead');
       } else if (world.assault?.phase === 'intermission' || (world.assault && world.over)) {
         // Between rounds: the swap, not a death.
