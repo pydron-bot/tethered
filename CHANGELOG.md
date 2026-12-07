@@ -7,6 +7,19 @@ that the top entry matches `package.json`.
 
 Entry format: `## x.y.z — YYYY-MM-DD — Title`, then `- ` bullet lines (plain text, `**bold**` allowed).
 
+## 0.12.0 — 2026-12-07 — The full arsenal
+
+- **Flechette SMG (6):** everyone now carries it. A fast dart hose that shreds up close and falls off quickly at range. **Alt:** ricochet darts. For a few seconds your darts bounce once off walls, so you can hit someone round a corner.
+- **Rail Rifle (7), map pickup:** hold fire to charge it, then let go to shoot. A full-charge headshot severs a fresh frame. It's inaccurate from the hip: hold right mouse (or alt) for the optics, which also see frames straight through haze. Every shot leaves a glowing violet trail that gives you away, and bots hear rail shots from much further off.
+- **Arc Mortar (8), map pickup:** lobs bouncing charges that burst on a timer, or on contact with a frame. **Alt:** fires a sticky charge that clings to walls and frames. Press alt again to set it off. Stickies fizzle if you go down.
+- **Grenades on G.** Everyone spawns with 2 **Shard grenades**. Hold G to cook one (the fuse keeps running, so don't hold it too long), and let go to throw. **B** is the alt throw: an underhand roll.
+- New throwable pickups replace whatever grenade you're carrying:
+  - **Overload grenades** white out the optics of anyone looking at the burst, and their HUD drops out for a moment.
+  - **Haze canisters** make a smoke cloud that bots can't see through. B throws **chaff haze**, which also scrambles enemy frames inside it.
+  - **Tripmines** plant on the surface you're looking at and arm after a second. G plants a proximity mine; B plants one in **wire mode**, which fires a laser across to the far wall. You can shoot enemy mines off the wall.
+- New pickups on every map: a Rail Rifle on the pump-house roof and an Arc Mortar on the quay at Ore Terminal; two Mortars at Refinery Yard (it's too tight for a rifle); and grenades and mines out on the flanks.
+- Bots use all of it. They charge rail shots, lob mortar charges and stick charges on targets. They cook and throw Shards (including round the corner you just ducked behind), Overload you before they push, cover a retreat with Haze, mine power-weapon spots, shoot your Tripmines off the wall, and dodge away from a charge about to go off.
+
 ## 0.11.0 — 2026-12-07 — Install TETHER as an app
 
 - TETHER can now be **installed as an app**, with its own icon: use **Install app** on the main menu (Chrome, Edge, Android) or, on iPhone and iPad, Share → Add to Home Screen. It opens fullscreen in its own window.

@@ -64,6 +64,40 @@ that does something different, not just a stronger shot.
   Launcher, Arc Mortar.
 - **One throwable slot,** role sets the starting type, more can be picked up.
 
+### Arsenal status (2026-12-07, v0.12.0)
+Every weapon in the table below is in the game (sim in `src/sim/weapons.ts` +
+`world.ts`, bots in `bot.ts`, tests in `tests/arsenal.test.ts`). Until roles
+exist:
+- **Everyone carries** blade, pistol and all three role primaries (Carbine,
+  Scatter, SMG). Rail Rifle, Hydra and Arc Mortar are map pickups.
+- **Keys:** 1 Carbine · 2 Scatter · 3 Hydra · 4 Pistol · 5 Blade · 6 SMG ·
+  7 Rail · 8 Mortar (slot = key − 1; new weapons were appended so old slots
+  and tests stay put). **G** throws, **B** is the alt throw. Hold either to
+  cook: Shard and Overload fuses run from the press and go off in your hand.
+- **Throwables:** spawn with 2 Shards. Overload / Haze / Tripmine (and more
+  Shards) are map pickups. A different kind replaces what you carry, the
+  same kind tops it up (caps in `THROWABLES`).
+- Choices made while wiring them in (easy to revisit):
+  - The Rail Rifle's alt **is** its optics (the same as right mouse).
+  - The Arc Mortar has **one sticky out at a time**: alt fires it, alt again
+    detonates it (after 0.3 s to arm).
+  - Haze blocks **bot** sight only; human players just see the smoke.
+    Chaff scrambles enemy frames inside the cloud; there are no radar,
+    turrets or lock-ons yet.
+  - Overload whites out enemies and the thrower, scaled by how directly each
+    one faces it (teammates are spared, like all friendly fire).
+  - Tripmines: 2 per frame (a third removes the oldest). Prox = 2.4 m with
+    line of sight; wire = laser along the surface normal up to 15 m. Blasts
+    chain them, and enemy hitscan sets them off.
+- **Bots:** see `Bot.throwables`, `shootMine` and the SMG / Rail / Mortar
+  branches of `shoot`. Not done yet: routing round a tripwire (bots shoot
+  mines they spot instead), Haze before crossing open ground, and an
+  Overload → Scatter push combo.
+- **Balance note (8-match batch, Ore Terminal):** SMG ~21% of kills (taken
+  mostly from the carbine), Shards ~4%, Rail and Mortar ~1% each. Bots own
+  a Rail only ~20 s per match: it's on an exposed perch and lost on death.
+  Worth a look in the balance lab.
+
 ### Weapons
 
 | Classic | TETHER | Primary | Alt-fire |

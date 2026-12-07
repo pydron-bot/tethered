@@ -30,6 +30,10 @@ Browser FPS (UT99 speed + Planetside bases/squads later). Design: `docs/DESIGN.m
 - `npx -y -p playwright@1.63.0 node tools/watch-shot.mjs 25` — phone (touch, landscape) screenshots of the menu and watch mode.
 - `npx -y -p playwright@1.63.0 node tools/shot.mjs shots/x.png "/?autoplay&seed=3" 30` — screenshot a bot's first-person view (SwiftShader, slow).
 
+## Arsenal
+All 8 weapons + 4 throwables are in (see docs/DESIGN.md "Arsenal status"). `W` slots in weapons.ts are append-only (slot = number key − 1); `SPAWN_HAS` / `FALLBACK_ORDER` there. Throwables: `T`, `THROWABLES`, `THROW`; `Player.nade/nades/cookT`; `World.mines`, `World.clouds`, `World.hazeBlocks()` (bot sight). All blasts go through `World.blast(pos, kind, owner)` with numbers from `blastOf(kind)`. Pickup kind → weapon / throwable: `PICKUP_WEAPON` / `PICKUP_THROWABLE` in map.ts.
+- `npx -y -p playwright@1.63.0 node tools/arsenal-shot.mjs shots 14` — first-person screenshots of the new viewmodels, rail optics, cooking grenade, Overload white-out, a Haze cloud and Tripmines (pauses the sim and poses the watched frame).
+
 ## Menu
 Map picker (stored as `map` in `tethered.settings`; `?map=` overrides it) lists every map in `MAPS` including custom ones; the mode note says Team Deathmatch or Attack/Defend.
 
