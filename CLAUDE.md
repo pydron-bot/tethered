@@ -9,6 +9,7 @@ Browser FPS (UT99 speed + Planetside bases/squads later). Design: `docs/DESIGN.m
   - `nav.ts` bot nav graph: links exist only if `walkTest` (the real movement code) arrives — don't add hand-made links.
   - `bot.ts` bot brains: produce `Input`s like a human; perception = FOV + line of sight + hearing. Better bots decide better, never aim-bot.
   - `match.ts` World + bots.
+  - `assault.ts` attack/defend (stopwatch, two rounds, sides swap): stages (shield generator → console hack), shield gates (`Collider.gates`: defenders pass, attackers and shots blocked until the stage opens; nav links through them carry `gate`), forward spawns, `OBJECTIVES` tuning (dev panel group `assault`). A map opts in with `GameMap.assault`; `spawns[0]`/`spawns[1]` then hold all attacker/defender spawns. Kills don't score there: team score = objectives taken. Map: Deepcut Station (`deepcut`).
 - `src/client/` — three.js renderer, DOM HUD, Web Audio synth sfx, keyboard/mouse input. Reads sim state; never mutates it.
   - Art: Blender GLBs in `public/assets/` (built by `blender/`, see `docs/ASSETS.md`), loaded by `assets.ts` and swapped in over the grey-box stand-ins in `models.ts` once loaded. `?art=box` keeps the stand-ins.
 - `src/editor/` — the map designer (`editor.html`, a second Vite page). `src/sim/mapio.ts` — map JSON (de)serializer.
@@ -17,11 +18,14 @@ Browser FPS (UT99 speed + Planetside bases/squads later). Design: `docs/DESIGN.m
 ## Commands
 - `npm run dev` (port 5178; 5173-5177 are the other games), `npm test`, `npm run typecheck`, `npm run build`
 - `npm run botmatch -- 180 normal 1` — headless bot match: score, kills by weapon, pickups. Use it after any balance/bot change and check several seeds for team fairness. Add `--tuning tune.json` to run with a dev-panel tune (exported JSON); a map JSON file from the map designer works as the map (`... 1 path/map.json` or `--map path/map.json`). `--json` prints the balance lab's report for the match instead (or use the lab for batches).
-- `npm run batch -- 12 600 terminal [--diff hard,normal] [--tuning tune.json] [--score-limit N] [--first-seed N]` — the balance lab on the command line: matches in parallel processes, prints win rates, pace, weapon shares, pickup use, match length. Use it (not single botmatches) to judge any balance change: compare before/after on the same seeds, and confirm a fairness worry on fresh seeds before acting on it.
+- `npm run batch -- 12 600 terminal [--diff hard,normal] [--tuning tune.json] [--score-limit N] [--first-seed N]` — the balance lab on the command line: matches in parallel processes, prints win rates, pace, weapon shares, pickup use, match length (on an attack/defend map also how often and when each stage falls, where rounds stop and what decided the match: `npm run batch -- 16 600 deepcut`). Use it (not single botmatches) to judge any balance change: compare before/after on the same seeds, and confirm a fairness worry on fresh seeds before acting on it.
 - `npx -y -p playwright@1.63.0 node tools/smoke.mjs` — browser smoke test (needs dev server).
 - `npx -y -p playwright@1.63.0 node tools/editor-smoke.mjs` — map designer smoke test: draw/move/resize a box, validate, bot match, save, Play / Watch, export/import (needs dev server; leaves shots/editor-*.png).
 - `npx -y -p playwright@1.63.0 node tools/watch-shot.mjs 25` — phone (touch, landscape) screenshots of the menu and watch mode.
 - `npx -y -p playwright@1.63.0 node tools/shot.mjs shots/x.png "/?autoplay&seed=3" 30` — screenshot a bot's first-person view (SwiftShader, slow).
+
+## Menu
+Map picker (stored as `map` in `tethered.settings`; `?map=` overrides it) lists every map in `MAPS` including custom ones; the mode note says Team Deathmatch or Attack/Defend.
 
 ## Watch mode
 Phones/tablets (no fine pointer) get `body.touch`: no deploy buttons, only "Watch the bots". Watch mode spectates an all-bot match (chase cam or eyes, ◀ ▶ cycle, Auto = director follows whoever is fighting), auto-restarts 10 s after a match ends. `?autoplay` starts it in first person (screenshots).
@@ -43,6 +47,7 @@ Phones/tablets (no fine pointer) get `body.touch`: no deploy buttons, only "Watc
 - **Symmetry**: mirror x (default for symmetric maps, detected on load) stores one half; the other is generated with teams swapped like `mx()` (spawns too: yaw → −yaw). Optional mirror z. Faded = generated; clicking it selects (and dragging moves) its source. Turning mirror off bakes the copies.
 - **Validate** (worker, ~1 s on Ore Terminal): `buildNav` + the checks from tests/map.test.ts — traps, walled-off ground, pickups/spawns unreachable from either base, pads that never fire / fall out / land nowhere useful / no bot route, spawns inside boxes / floating / overlapping, pickups buried / floating, asymmetry (when mirror is off). Click an issue to find it; N draws the graph (magenta = trap). **Test** tab: headless bot match in the worker → score, kills by weapon, death heatmap, pickups taken (×N on the plan), stuck bots.
 - **Storage**: localStorage `tethered.maps` = `Record<id, GameMap JSON>`, ids `custom:<slug>` (src/editor/storage.ts); the editor's working copy autosaves to `tethered.editor.autosave`. The game calls `registerStoredMaps()` before `setDefaultMap`, so **Play** opens `./?map=custom:<slug>` and **Watch bots** `...&watch` (tab "tether-playtest"); custom maps also show up in the dev panel's map list. Export/Import JSON uses `mapToJSON` / `parseMap` (src/sim/mapio.ts: validates kinds, finite numbers, min<max, two spawn teams; fills defaults).
+- **Attack/defend maps** (`GameMap.assault`): the designer edits their boxes, spawns and pickups and carries the `assault` block (stages, objectives, gates) through save / export / Copy as TS untouched; there's no stage editor yet. They load with mirror off and skip the symmetry check. Box kinds `generator` / `console` / `rock`.
 - **Promote a map into the code**: Copy as TS gives `export function <name>(): GameMap` in map.ts style (`mb`/`box`, `both()` for mirror pairs). Paste it into src/sim/map.ts, add it to `MAPS` (`myid: myMap`), run `npm test` (tests/map.test.ts checks every map in MAPS: mirror, traps, reachability) and `npm run botmatch -- 180 normal 1 myid` on a few seeds.
 
 ## Debug overlays

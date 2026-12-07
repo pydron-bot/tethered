@@ -93,6 +93,9 @@ export class Audio {
     s.stop(t + dur + 0.02);
   }
 
+  private objHitT = -1;
+  private gateT = -9;
+
   consume(events: GameEvent[], world: World, me: number): void {
     if (!this.ctx) return;
     // The viewed frame's biggest feat this tick gets the announcer sting.
@@ -273,6 +276,49 @@ export class Audio {
         case 'bounce': {
           const o = this.out(e.pos, 0.3);
           if (o) this.tone(o, 'triangle', 900, 700, 0.05, 0.5);
+          break;
+        }
+        case 'objHit': {
+          // Rounds ringing off the generator's casing (throttled: a burst sounds like one hum).
+          if (world.time - this.objHitT < 0.12) break;
+          this.objHitT = world.time;
+          const o = this.out(e.pos, 0.5);
+          if (o) this.tone(o, 'square', 220 + Math.random() * 40, 160, 0.09, 0.35);
+          break;
+        }
+        case 'assault': {
+          const a = world.assault;
+          if (!a) break;
+          if (e.what === 'objectiveDown') {
+            // The objective going: a deep boom at it, then the PA.
+            const ob = a.def.stages[Math.min(e.stage, a.def.stages.length - 1)].objective;
+            const o = this.out(ob.pos, 3);
+            if (o) {
+              this.hiss(o, 'lowpass', 2000, 60, 2.2, 1.4);
+              this.tone(o, 'sine', 60, 22, 1.6, 1.5);
+              this.tone(o, 'sawtooth', 300, 40, 1.2, 0.4);
+            }
+            this.chime(true, 0.45);
+          } else if (e.what === 'roundStart' || e.what === 'roundEnd') this.chime(true, 0.4);
+          else if (e.what === 'stage') this.chime(false, 0.35);
+          else if (e.what === 'gateOpen') {
+            if (world.time - this.gateT < 1) break;
+            this.gateT = world.time;
+            const o = this.out(null, 0.35);
+            if (o) {
+              this.tone(o, 'sawtooth', 900, 90, 0.9, 0.4);
+              this.hiss(o, 'bandpass', 3000, 300, 0.8, 0.5, 2);
+            }
+          } else if (e.what === 'hackStart' || e.what === 'genAttacked') {
+            // Alarm: two-tone klaxon, louder for the side losing ground.
+            const mine = world.players[me]?.team;
+            const losing = mine !== undefined && mine !== e.team;
+            const o = this.out(null, losing ? 0.3 : 0.15);
+            if (o) for (let i = 0; i < 3; i++) this.tone(o, 'square', i % 2 ? 620 : 830, i % 2 ? 620 : 830, 0.18, 0.4, i * 0.2);
+          } else if (e.what === 'hackStop') {
+            const o = this.out(null, 0.15);
+            if (o) this.tone(o, 'triangle', 600, 300, 0.25, 0.4);
+          }
           break;
         }
         case 'matchEnd': {

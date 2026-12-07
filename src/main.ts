@@ -10,6 +10,7 @@ import { applyStoredTuning } from './dev/presets.ts';
 import { stepsFor } from './dev/timestep.ts';
 import { registerStoredMaps } from './editor/storage.ts';
 import type { Difficulty } from './sim/bot.ts';
+import { DEFAULT_MAP, MAPS } from './sim/map.ts';
 import { Match, setDefaultMap, type MatchOptions } from './sim/match.ts';
 import { diffTuning, getValue, setValue } from './sim/tuning.ts';
 import { idleInput, TICK, type Input } from './sim/world.ts';
@@ -24,6 +25,8 @@ interface Settings {
   fov: number;
   volume: number;
   invertY: boolean;
+  /** Map id picked on the menu (?map= overrides it for that visit). */
+  map?: string;
 }
 
 const KEY = 'tethered.settings';
@@ -41,7 +44,7 @@ const autoplay = params.has('autoplay');
 const seed = Number(params.get('seed') ?? Math.floor(Math.random() * 1e9));
 // ?map=yard: the original small arena (default: Ore Terminal). ?map=custom:<name>: a map from the map designer.
 registerStoredMaps();
-setDefaultMap(params.get('map'));
+setDefaultMap(params.get('map') ?? settings.map);
 // Dev panel tuning (localStorage tethered.tuning) applies before the first match is built.
 applyStoredTuning();
 
@@ -59,12 +62,18 @@ function createMatch(o: MatchOptions): Match {
 }
 let match = createMatch({ difficulty: settings.difficulty, humanTeam: -1, seed });
 const renderer = new Renderer(canvas, match.world);
-// Menu text follows the map (?map=).
-const teamFormat = `${match.world.settings.teamSize}v${match.world.settings.teamSize}`;
-$('mode-note').textContent = `${teamFormat} Team Deathmatch · ${match.world.map.name} · bots fill every slot`;
-$('btn-watch').querySelector('span')!.textContent = `spectate a live ${teamFormat} bot match`;
+// Menu text follows the map (?map= or the menu's map picker).
+function modeNote(): void {
+  const w = match.world;
+  const teamFormat = `${w.settings.teamSize}v${w.settings.teamSize}`;
+  const mode = w.assault ? 'Attack/Defend · two rounds, sides swap' : 'Team Deathmatch';
+  $('mode-note').textContent = `${teamFormat} ${mode} · ${w.map.name} · bots fill every slot`;
+  $('btn-watch').querySelector('span')!.textContent = `spectate a live ${teamFormat} bot match`;
+}
+modeNote();
 const hud = new Hud(ui);
 const callouts = new Callouts(hud.root);
+hud.project = (p) => renderer.project(p);
 const input = new InputState(canvas);
 const audio = new Audio();
 // Debug overlays (F2 menu, F3-F8): perf, nav graph, bot brains, hitboxes, pickup timers.
@@ -134,6 +143,7 @@ function toMenu(): void {
   renderer.setWorld(match.world);
   hud.show(false);
   setState('menu');
+  modeNote();
 }
 
 function setState(s: State): void {
@@ -228,6 +238,28 @@ function stepWatch(dt: number): void {
 
 // Menu wiring.
 document.querySelectorAll<HTMLButtonElement>('.team-btn').forEach((b) => b.addEventListener('click', () => startMatch(Number(b.dataset.team))));
+const mapSel = $('set-map') as HTMLSelectElement;
+for (const id of Object.keys(MAPS)) {
+  const o = document.createElement('option');
+  o.value = id;
+  let label = id;
+  try {
+    const m = MAPS[id]();
+    label = `${m.name}${m.assault ? ' · Attack/Defend' : ''}`;
+  } catch {
+    // a broken custom map still gets listed by id
+  }
+  o.textContent = label;
+  mapSel.appendChild(o);
+}
+mapSel.value = match.world.map.id in MAPS ? match.world.map.id : DEFAULT_MAP;
+mapSel.addEventListener('change', () => {
+  settings.map = mapSel.value;
+  save();
+  setDefaultMap(mapSel.value);
+  // Rebuild the match behind the menu on the new map.
+  if (state === 'menu') toMenu();
+});
 const diff = $('set-diff') as HTMLSelectElement;
 const sens = $('set-sens') as HTMLInputElement;
 const fov = $('set-fov') as HTMLInputElement;

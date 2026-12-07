@@ -3,7 +3,9 @@
 
 import { W, WEAPONS, CARBINE, PISTOL, BLADE, RULES } from '../sim/weapons.ts';
 import { TEAM_NAMES, type GameEvent, type KillWeapon, type Player, type World } from '../sim/world.ts';
+import type { V3 } from '../sim/math.ts';
 import { renderDebrief } from './debrief.ts';
+import { orders, progressLine, resultLines, roundLine, toBeatLine } from './objective.ts';
 import { TEAM_COLORS } from './models.ts';
 
 const KILL_LABEL: Record<KillWeapon, string> = {
@@ -61,6 +63,11 @@ export class Hud {
   private toast: HTMLElement;
   private board: HTMLElement;
   private dmgArcs: HTMLElement;
+  /** Attack/defend: objective panel under the top bar, and the objective marker. */
+  private obj: HTMLElement;
+  private objMarker: HTMLElement;
+  /** World → screen (set by main.ts from the camera): x, y in CSS px, or null if behind. */
+  project: ((p: V3) => { x: number; y: number } | null) | null = null;
   private noise: HTMLCanvasElement;
   private noiseCtx: CanvasRenderingContext2D;
   private noiseImg: ImageData;
@@ -94,6 +101,8 @@ export class Hud {
     this.scoreL = h('div', 'score union', top);
     this.timer = h('div', 'timer', top);
     this.scoreR = h('div', 'score company', top);
+    this.obj = h('div', 'objective hidden', root);
+    this.objMarker = h('div', 'obj-marker hidden', root);
     this.feed = h('div', 'killfeed', root);
 
     const vit = h('div', 'vitals', root);
@@ -242,7 +251,8 @@ export class Hud {
     this.scoreR.innerHTML = `<b>${s[1]}</b><span>${TEAM_NAMES[1]}</span>`;
     const t = Math.ceil(world.timeLeft());
     this.timer.textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
-    this.timer.title = `First to ${world.settings.scoreLimit}`;
+    this.timer.title = world.assault ? 'Attackers\' clock' : `First to ${world.settings.scoreLimit}`;
+    this.updateObjective(world, me);
 
     this.hitT -= dt;
     this.hit.classList.toggle('show', this.hitT > 0);
@@ -285,6 +295,14 @@ export class Hud {
         if (me.health < 40) staticLevel += ((40 - me.health) / 40) * 0.28;
         if (me.scrambleT > 0) staticLevel += 0.45;
         this.root.classList.remove('dead');
+      } else if (world.assault?.phase === 'intermission' || (world.assault && world.over)) {
+        // Between rounds: the swap, not a death.
+        this.root.classList.remove('dead');
+        const a = world.assault;
+        const last = a.results[a.results.length - 1];
+        this.center.innerHTML = world.over
+          ? ''
+          : `<div class="round-over">ROUND ${a.round + 1} OVER</div><div class="by">${last ? roundLine(a, last) : ''}</div><div class="retether">SIDES SWAP · RE-TETHERING IN ${Math.max(0, a.phaseEnd - world.time).toFixed(0)}</div>`;
       } else {
         this.root.classList.add('dead');
         const left = Math.max(0, me.respawnAt - world.time);
@@ -298,6 +316,43 @@ export class Hud {
 
     this.board.classList.toggle('hidden', !(scoreboard || world.over));
     if (scoreboard || world.over) this.drawBoard(world, me);
+  }
+
+  /** Attack/defend: the round, the orders, the objective's state, the target to beat, and its marker. */
+  private updateObjective(world: World, me: Player | null): void {
+    const a = world.assault;
+    const on = !!a && !world.over && a.phase === 'play';
+    this.obj.classList.toggle('hidden', !on);
+    this.root.classList.toggle('obj-on', on);
+    if (!a || !on) {
+      this.objMarker.classList.add('hidden');
+      return;
+    }
+    const viewer = me ? me.team : -1;
+    const pr = progressLine(a);
+    const n = a.def.stages.length;
+    const beat = toBeatLine(a);
+    const html =
+      `<div class="obj-top">ROUND ${a.round + 1}/2 · STAGE ${Math.min(a.stage + 1, n)}/${n} · ${a.stageDef.name.toUpperCase()}${beat ? ` · <span class="beat">${beat}</span>` : ''}</div>` +
+      `<div class="obj-orders t${viewer < 0 ? a.attackers : viewer}">${orders(a, viewer)}</div>` +
+      `<div class="obj-bar ${pr.state}"><i style="width:${(pr.value * 100).toFixed(1)}%"></i><span>${pr.label}</span></div>`;
+    if (this.obj.innerHTML !== html) this.obj.innerHTML = html;
+    this.obj.classList.toggle('attack', viewer >= 0 && a.isAttacker(viewer));
+    this.obj.classList.toggle('defend', viewer >= 0 && !a.isAttacker(viewer));
+    // Marker over the objective (through walls), with the distance.
+    const o = a.objective;
+    const b = o.box;
+    const at = { x: (b.min.x + b.max.x) / 2, y: b.max.y + 1.2, z: (b.min.z + b.max.z) / 2 };
+    const sp = a.phase === 'play' && this.project ? this.project(at) : null;
+    this.objMarker.classList.toggle('hidden', !sp);
+    if (sp) {
+      const d = me ? Math.round(Math.hypot(me.pos.x - at.x, me.pos.z - at.z)) : -1;
+      this.objMarker.style.transform = `translate(${sp.x.toFixed(0)}px, ${sp.y.toFixed(0)}px)`;
+      const label = `${o.kind === 'generator' ? 'GEN' : 'CONSOLE'}${d >= 0 ? ` ${d} m` : ''}`;
+      if (this.objMarker.textContent !== label) this.objMarker.textContent = label;
+      this.objMarker.classList.toggle('attack', viewer >= 0 && a.isAttacker(viewer));
+      this.objMarker.classList.toggle('alert', pr.state === 'hacking' || pr.state === 'contested' || (o.kind === 'generator' && world.time - a.genHitT < 1));
+    }
   }
 
   private drawStatic(level: number): void {
@@ -334,6 +389,8 @@ export class Hud {
       const mine = me ? me.team : -1;
       head = `<div class="result">${wn < 0 ? 'DRAW' : wn === mine ? 'VICTORY' : mine >= 0 ? 'DEFEAT' : `${TEAM_NAMES[wn]} WINS`}</div>`;
     }
-    this.board.innerHTML = `${head}<div class="teams">${team(0)}${team(1)}</div>${world.over ? '<div class="hint">Press <b>Enter</b> to play again · <b>Esc</b> for menu</div>' : ''}`;
+    const rounds = resultLines(world);
+    const ad = world.assault ? `<div class="rounds">${[...rounds, world.assault.round === 1 && !world.over ? toBeatLine(world.assault) : ''].filter(Boolean).map((l) => `<div>${l}</div>`).join('')}</div>` : '';
+    this.board.innerHTML = `${head}${ad}<div class="teams">${team(0)}${team(1)}</div>${world.over ? '<div class="hint">Press <b>Enter</b> to play again · <b>Esc</b> for menu</div>' : ''}`;
   }
 }

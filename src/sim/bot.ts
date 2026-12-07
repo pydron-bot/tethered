@@ -192,7 +192,8 @@ export class Bot {
     this.profile = profile;
     this.rng = new Rng(seed);
     // About a third of each side plays loose around the objective; the rest work it.
-    this.job = this.rng.chance(0.3) ? 'flex' : 'obj';
+    // (Rolled only in attack/defend, so team deathmatch seeds play out as before.)
+    this.job = world.assault && this.rng.chance(0.3) ? 'flex' : 'obj';
   }
 
   private get me(): Player {

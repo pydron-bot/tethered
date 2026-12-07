@@ -313,6 +313,63 @@ over the grey-box stand-ins (still the fallback, and `?art=box`).
 Next: Derek plays it; tune feel (movement speeds, damage, bot difficulty);
 then Milestone 2 (one base with an objective chain, roles, squads).
 
+## Milestone 2 plan: attack / defend (decided 2026-12-07)
+
+Big Planetside-style maps vs. a box-built, arena-speed game: grow the maps
+**in stages, not in open ground**. A sector map is a chain of compact fights
+(each about the size of Ore Terminal) joined by lanes, and the fight moves
+forward as objectives fall. Wide-open terrain (heightfields, long sightlines)
+only pays off with vehicles, so it waits for Milestone 3; until then the
+"outdoors" is rock shelves, berms and haulers built from boxes.
+
+- **Format for testing:** stopwatch, **two rounds with a side swap**. Round 1:
+  Local 9 attacks; round 2: Cassius Ore attacks and has to beat that result
+  (more objectives wins; with all objectives taken, the faster time wins;
+  otherwise further into the last one wins). Round 2 ends early as soon as the
+  result can't be beaten or has been beaten.
+- **Objective chain:** shield generator (shoot it down, explosives ×1.5, EMP ×8;
+  defenders standing next to it repair it) → control console (attackers hold
+  the zone to hack it; any defender in the zone freezes the hack; empty, it
+  drains). Each objective adds its own time to the attackers' clock.
+- **Shield gates:** faction-keyed doorways. Defenders walk through; attackers
+  (and every shot, both ways) are stopped until the gate's stage opens. They
+  hold the hall shut until the generator falls, and keep the defenders' rear
+  yard closed for the whole round.
+- **Forward spawn:** when the generator falls, the attackers re-tether at a
+  relay just outside the courtyard and the defenders fall back to the rear yard.
+- **Loadouts:** the current arsenal first; **roles** (Engineer repairs and
+  deploys, Infiltrator hacks faster, ...) come after the mode plays well.
+
+### Attack/defend status (2026-12-07)
+
+- `src/sim/assault.ts`: `Assault` (rounds, stages, generator/console, gates,
+  stopwatch, events) + `OBJECTIVES` tuning (dev panel group **assault**).
+  Maps opt in with `GameMap.assault` (stages with objective + spawns + time,
+  gates with `opensAt`). In assault, kills don't score: team score = objectives
+  taken.
+- **Deepcut Station** (`?map=deepcut`, menu Map picker): ~200 × 80 m. Attacker
+  staging and a rock shelf (west) → outer wall with three breaches → courtyard
+  with the shield generator under a canopy → control hall (three gated west
+  doors, galleries, the console on a dais) → gated rear yard (defender spawn).
+- **Bots:** ~70% work the objective, ~30% flex around it. Attackers push to
+  the objective while fighting, shoot the generator when nobody is in sight
+  (Hydra from range), hold the console zone; defenders repair, contest the
+  hack, guard. Nav links through gates are tagged and blocked by side.
+- **Balance** (`npm run batch -- 16 600 deepcut`): 50/50 wins, no draws; the
+  generator falls in ~55–60% of rounds (~150 s), the console in ~20–27%
+  (~290 s); matches ~10 min. Defenders re-tether 2 s slower than attackers
+  (`assault.defenderDelay`): without it the short defender run-back made the
+  generator nearly untakeable (31% / 0%); 3 s made it a walkover (87% / 58%).
+- **Client:** objective panel (round, stage, orders for your side, objective
+  bar, the time/result to beat), objective marker with distance, round-over
+  screen and side swap, banners and PA/alarm stings, round lines on the
+  scoreboard and shift report, generator core and console screen + hack ring
+  in the renderer, faction-coloured gates. Base dressing (banners, lights,
+  pods) follows the role, so it flips with the swap.
+- Not yet: editing stages/objectives/gates in the map designer (it keeps an
+  imported map's `assault` block untouched), roles, radio lines for
+  objectives, turrets, squads.
+
 ## Open questions
 
 - Where friends' matches are hosted and how they join.

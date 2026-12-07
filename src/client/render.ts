@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { GameMap, MapBox } from '../sim/map.ts';
+import { OBJECTIVES } from '../sim/assault.ts';
 import { lerp } from '../sim/math.ts';
 import { PISTOL, W } from '../sim/weapons.ts';
 import { HEIGHT } from '../sim/physics.ts';
@@ -82,6 +83,17 @@ export class Renderer {
   private frames: FrameModel[] = [];
   /** Map meshes, dressing and pickups: rebuilt once when the GLB art arrives. */
   private levelObjs: THREE.Object3D[] = [];
+  /** Lights that depend on the map (rebuilt when the map changes). */
+  private lightObjs: THREE.Object3D[] = [];
+  /** Attack/defend props that change with the match state (built with the level). */
+  private objs: {
+    gates: THREE.Mesh[];
+    cores: { stage: number; mesh: THREE.Mesh; light: THREE.PointLight; c: THREE.Vector3 }[];
+    screens: { stage: number; mesh: THREE.Mesh }[];
+    ring: THREE.Mesh | null;
+  } = { gates: [], cores: [], screens: [], ring: null };
+  /** Team whose colours dress each end of an attack/defend map (rebuilt when sides swap). */
+  private dressedFor = -1;
   /** Jump-pad glow materials (pulsed). */
   private padGlows: THREE.MeshStandardMaterial[] = [];
   private pickups: { item: THREE.Group; ring: THREE.Mesh; base: number }[] = [];
@@ -207,6 +219,107 @@ export class Renderer {
     this.buildMap();
     this.buildDressing();
     this.buildPickups();
+    this.buildObjectives();
+    this.dressedFor = this.world.assault?.attackers ?? -1;
+  }
+
+  /**
+   * Attack/defend: shield gates (translucent, in the defenders' colour), the
+   * generator's glowing core, the console's screen and its hack zone ring.
+   * State-driven: updateObjectives() shows / colours them every frame.
+   */
+  private buildObjectives(): void {
+    this.objs = { gates: [], cores: [], screens: [], ring: null };
+    const a = this.world.assault;
+    if (!a) return;
+    for (const g of a.gates) {
+      const m = new THREE.Mesh(
+        new THREE.BoxGeometry(g.max.x - g.min.x + 0.02, g.max.y - g.min.y, g.max.z - g.min.z + 0.02),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.25, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+      );
+      m.position.set((g.min.x + g.max.x) / 2, (g.min.y + g.max.y) / 2, (g.min.z + g.max.z) / 2);
+      this.objs.gates.push(m);
+      this.addLevel(m);
+    }
+    a.def.stages.forEach((st, stage) => {
+      const b = st.objective.box;
+      const c = new THREE.Vector3((b.min.x + b.max.x) / 2, b.max.y, (b.min.z + b.max.z) / 2);
+      if (st.objective.kind === 'generator') {
+        const r = Math.min(b.max.x - b.min.x, b.max.z - b.min.z) * 0.32;
+        const core = new THREE.Mesh(
+          new THREE.CylinderGeometry(r, r, 1.6, 20),
+          new THREE.MeshStandardMaterial({ color: 0x101418, emissive: 0x3fe0ff, emissiveIntensity: 1.3, metalness: 0.3, roughness: 0.4 }),
+        );
+        core.position.set(c.x, c.y + 0.8, c.z);
+        const light = new THREE.PointLight(0x3fe0ff, 14, 14, 1.8);
+        light.position.set(c.x, c.y + 1.0, c.z);
+        this.addLevel(core);
+        this.addLevel(light);
+        this.objs.cores.push({ stage, mesh: core, light, c: new THREE.Vector3(c.x, c.y + 0.8, c.z) });
+      } else {
+        const screen = new THREE.Mesh(
+          new THREE.BoxGeometry(b.max.x - b.min.x + 0.04, 0.7, (b.max.z - b.min.z) * 0.8),
+          new THREE.MeshStandardMaterial({ color: 0x101418, emissive: 0xffb347, emissiveIntensity: 1.5 }),
+        );
+        screen.position.set(c.x, c.y + 0.35, c.z);
+        this.addLevel(screen);
+        this.objs.screens.push({ stage, mesh: screen });
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(OBJECTIVES.hackRadius - 0.12, OBJECTIVES.hackRadius, 48),
+          new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+        );
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.set(st.objective.pos.x, st.objective.pos.y + 0.04, st.objective.pos.z);
+        this.objs.ring = ring;
+        this.addLevel(ring);
+      }
+    });
+  }
+
+  /** Per frame: gates up or down, the generator's health, the console's hack state. */
+  private updateObjectives(): void {
+    const a = this.world.assault;
+    if (!a) return;
+    if (this.dressedFor !== a.attackers) this.buildLevel();
+    const def = TEAM_COLORS[a.defenders].light;
+    const att = TEAM_COLORS[a.attackers].light;
+    a.gates.forEach((g, i) => {
+      const m = this.objs.gates[i];
+      if (!m) return;
+      m.visible = g.closed;
+      const mat = m.material as THREE.MeshBasicMaterial;
+      mat.color.setHex(def);
+      mat.opacity = 0.18 + Math.sin(this.time * 3 + i) * 0.05 + (Math.random() < 0.02 ? 0.15 : 0);
+    });
+    for (const k of this.objs.cores) {
+      const mat = k.mesh.material as THREE.MeshStandardMaterial;
+      const live = k.stage === a.stage && a.phase !== 'intermission';
+      const dead = k.stage < a.stage;
+      const hp = live ? a.genHealth / Math.max(1, a.genMax) : dead ? 0 : 1;
+      const hit = live && this.world.time - a.genHitT < 0.15;
+      mat.emissive.setHex(hit ? 0xffffff : hp < 0.35 ? 0xff5030 : 0x3fe0ff);
+      mat.emissiveIntensity = dead ? 0 : (0.6 + hp * 1.8) * (hp < 0.35 ? 0.7 + Math.sin(this.time * 12) * 0.3 : 1);
+      k.light.intensity = dead ? 0 : 4 + hp * 14;
+      k.mesh.rotation.y += 0.02 * hp;
+      // A dead generator smoulders.
+      if (dead && Math.random() < 0.15) this.smoke(k.c, 1, 0.6, 2.2, 0x2a2a2a);
+    }
+    for (const sc of this.objs.screens) {
+      const mat = sc.mesh.material as THREE.MeshStandardMaterial;
+      const live = sc.stage === a.stage && a.phase !== 'intermission';
+      const done = sc.stage < a.stage;
+      mat.emissive.setHex(done ? att : live && a.hackers > 0 ? (a.contesters > 0 ? 0xffffff : att) : 0xffb347);
+      mat.emissiveIntensity = done ? 1.2 : live && a.hackers > 0 ? 1.2 + Math.sin(this.time * 10) * 0.6 : 1.3;
+    }
+    const ring = this.objs.ring;
+    if (ring) {
+      const live = a.objective.kind === 'console' && a.phase === 'play' && a.stage < a.def.stages.length;
+      ring.visible = live;
+      const mat = ring.material as THREE.MeshBasicMaterial;
+      const contested = a.hackers > 0 && a.contesters > 0;
+      mat.color.setHex(contested ? (Math.sin(this.time * 14) > 0 ? 0xffffff : att) : a.hackers > 0 ? att : a.contesters > 0 ? def : 0xd9d4c8);
+      mat.opacity = 0.35 + a.hack * 0.5;
+    }
   }
 
   /** A GLB prop (null if not loaded), flagged so buildLevel doesn't dispose its shared data. */
@@ -279,7 +392,7 @@ export class Renderer {
     // Tether pods: frames re-tether inside them.
     map.spawns.forEach((list, team) => {
       for (const sp of list) {
-        const pod = this.prop(team === 0 ? 'prop_tether_pod_union' : 'prop_tether_pod_company');
+        const pod = this.prop(this.endTeam(team) === 0 ? 'prop_tether_pod_union' : 'prop_tether_pod_company');
         if (!pod) return;
         pod.position.set(sp.pos.x, sp.pos.y, sp.pos.z);
         pod.rotation.y = sp.yaw;
@@ -290,9 +403,10 @@ export class Renderer {
     // Back walls: faction banners / signs either side of the big wall sign, floodlights further out.
     const mb = mapBounds(map);
     const top = mb.top - 0.3;
-    for (const team of [0, 1]) {
-      const inward = team === 0 ? 1 : -1;
-      const wallX = team === 0 ? mb.minX : mb.maxX;
+    for (const end of [0, 1]) {
+      const team = this.endTeam(end);
+      const inward = end === 0 ? 1 : -1;
+      const wallX = end === 0 ? mb.minX : mb.maxX;
       const yaw = -inward * (Math.PI / 2); // model -z faces into the base
       const place = (name: ArtName, depth: number, width: number, height: number, zs: number[], max: number) => {
         let n = 0;
@@ -345,8 +459,26 @@ export class Renderer {
     this.projMeshes.clear();
     for (const d of this.debris) this.scene.remove(d.mesh);
     this.debris = [];
+    const mapChanged = world.map !== this.world.map;
     this.world = world;
+    if (mapChanged) {
+      // Another map: its own lights, fog depth and level.
+      for (const o of this.lightObjs) this.scene.remove(o);
+      this.lightObjs = [];
+      this.buildLights();
+      this.fitFog();
+      this.buildLevel();
+    } else if (world.assault && this.dressedFor !== world.assault.attackers) this.buildLevel();
     for (const p of world.players) this.addFrame(p);
+  }
+
+  /**
+   * Which team dresses each end of the map: Local 9 at -x, Cassius Ore at +x; on
+   * an attack/defend map the attackers at -x and the defenders (who own the base) at +x.
+   */
+  private endTeam(end: number): number {
+    const a = this.world.assault;
+    return a ? (end === 0 ? a.attackers : a.defenders) : end;
   }
 
   resize(w: number, h: number): void {
@@ -388,12 +520,21 @@ export class Renderer {
     planet.position.set(-230, 170, -380);
     planet.rotation.z = 0.35;
     this.scene.add(planet);
+    this.fitFog();
+  }
+
+  private fitFog(): void {
     const mb = mapBounds(this.world.map);
     this.scene.fog = new THREE.Fog(0x15161b, 70, Math.max(190, Math.hypot(mb.maxX - mb.minX, mb.maxZ - mb.minZ) * 1.4));
   }
 
+  private addLight(...o: THREE.Object3D[]): void {
+    this.scene.add(...o);
+    this.lightObjs.push(...o);
+  }
+
   private buildLights(): void {
-    this.scene.add(new THREE.HemisphereLight(0x8c9cc8, 0x3a3027, 1.1));
+    this.addLight(new THREE.HemisphereLight(0x8c9cc8, 0x3a3027, 1.1));
     // Light from the gas giant's direction, warm.
     const sun = new THREE.DirectionalLight(0xffdcb4, 2.4);
     const mb = mapBounds(this.world.map);
@@ -426,19 +567,20 @@ export class Renderer {
     c.updateProjectionMatrix();
     sun.shadow.bias = -0.0005;
     sun.shadow.normalBias = 0.03;
-    this.scene.add(sun, sun.target);
-    // Base lights in team colours.
-    for (const team of [0, 1]) {
-      const x = team === 0 ? mb.minX + 5 : mb.maxX - 5;
-      const l = new THREE.PointLight(TEAM_COLORS[team].light, 60, 35, 1.6);
+    this.addLight(sun, sun.target);
+    // Base lights in team colours (recoloured with the level: see buildMap).
+    for (const end of [0, 1]) {
+      const x = end === 0 ? mb.minX + 5 : mb.maxX - 5;
+      const l = new THREE.PointLight(TEAM_COLORS[end].light, 60, 35, 1.6);
       l.position.set(x, 7, 0);
-      this.scene.add(l);
+      l.userData.end = end;
+      this.addLight(l);
     }
     // Sodium work lights.
     for (const p of this.world.map.lamps) {
       const l = new THREE.PointLight(0xffb060, 35, 26, 1.6);
       l.position.set(p.x, p.y, p.z);
-      this.scene.add(l);
+      this.addLight(l);
     }
   }
 
@@ -550,8 +692,9 @@ export class Renderer {
     strip(0xff9a40, -sx, 7, mb.minZ + 0.1, sx, mb.minZ + 0.1);
     strip(0xff9a40, -sx, 7, mb.maxZ - 0.1, sx, mb.maxZ - 0.1);
     const sz = (mb.maxZ - mb.minZ) * 0.41;
-    strip(TEAM_COLORS[0].light, mb.minX + 0.1, mb.top - 1, -sz, mb.minX + 0.1, sz);
-    strip(TEAM_COLORS[1].light, mb.maxX - 0.1, mb.top - 1, -sz, mb.maxX - 0.1, sz);
+    strip(TEAM_COLORS[this.endTeam(0)].light, mb.minX + 0.1, mb.top - 1, -sz, mb.minX + 0.1, sz);
+    strip(TEAM_COLORS[this.endTeam(1)].light, mb.maxX - 0.1, mb.top - 1, -sz, mb.maxX - 0.1, sz);
+    for (const o of this.lightObjs) if (o.userData.end !== undefined) (o as THREE.PointLight).color.setHex(TEAM_COLORS[this.endTeam(o.userData.end)].light);
     for (const b of this.world.map.boxes) {
       // Team-lit front edge on base decks, hazard-yellow edges on towers.
       if (b.kind === 'deck' && b.team >= 0) {
@@ -563,11 +706,13 @@ export class Renderer {
       }
     }
 
-    this.addSign(0, 'LOCAL 9', 'WE KEEP IT RUNNING');
-    this.addSign(1, 'CASSIUS ORE', 'SAFETY · OUTPUT · COMPLIANCE');
+    const sign = (end: number) =>
+      this.endTeam(end) === 0 ? this.addSign(0, 'LOCAL 9', 'WE KEEP IT RUNNING', end) : this.addSign(1, 'CASSIUS ORE', 'SAFETY · OUTPUT · COMPLIANCE', end);
+    sign(0);
+    sign(1);
   }
 
-  private addSign(team: number, title: string, sub: string): void {
+  private addSign(team: number, title: string, sub: string, end = team): void {
     const c = document.createElement('canvas');
     c.width = 1024;
     c.height = 256;
@@ -600,9 +745,9 @@ export class Renderer {
       new THREE.MeshStandardMaterial({ map: t, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.35, roughness: 0.8 }),
     );
     const mb = mapBounds(this.world.map);
-    const x = team === 0 ? mb.minX + 0.05 : mb.maxX - 0.05;
+    const x = end === 0 ? mb.minX + 0.05 : mb.maxX - 0.05;
     m.position.set(x, mb.top - 3.8, 0);
-    m.rotation.y = team === 0 ? Math.PI / 2 : -Math.PI / 2;
+    m.rotation.y = end === 0 ? Math.PI / 2 : -Math.PI / 2;
     this.addLevel(m);
     void tc;
   }
@@ -783,6 +928,24 @@ export class Renderer {
           else this.beam(from, to, 0xffa040, 0.02, 0.06);
           break;
         }
+        case 'objHit': {
+          const pos = new THREE.Vector3(e.pos.x, e.pos.y, e.pos.z);
+          this.burst(pos, 3, 0x7fe8ff, 6, 0.3, 0.1, 10);
+          break;
+        }
+        case 'assault': {
+          // The generator blows. `stage` is the stage that fell (events fire before it advances).
+          const k = e.what === 'objectiveDown' ? this.objs.cores.find((c) => c.stage === e.stage) : undefined;
+          if (k) {
+            this.burst(k.c, 60, 0x7fe8ff, 16, 0.8, 0.2, 8);
+            this.burst(k.c, 30, 0xffd080, 10, 0.6, 0.18, 12);
+            this.smoke(k.c, 20, 2.4, 3);
+            this.flash(k.c, 0x7fe8ff, 80, 0.6);
+            const d = this.camera.position.distanceTo(k.c);
+            this.shake = Math.max(this.shake, 0.8 * Math.max(0, 1 - d / 40));
+          }
+          break;
+        }
         case 'impact': {
           const pos = new THREE.Vector3(e.pos.x, e.pos.y, e.pos.z);
           this.burst(pos, e.weapon === W.Scatter ? 2 : 4, 0xffc070, 5, 0.25, 0.12, 12);
@@ -875,6 +1038,20 @@ export class Renderer {
 
   // ------------------------------------------------------------------- render
 
+  private projV = new THREE.Vector3();
+  /** World point → CSS px on the canvas, or null if behind the camera (HUD markers). */
+  project(p: { x: number; y: number; z: number }): { x: number; y: number } | null {
+    const v = this.projV.set(p.x, p.y, p.z).project(this.camera);
+    if (v.z > 1 || v.z < -1) return null;
+    const el = this.gl.domElement;
+    const w = el.clientWidth || innerWidth;
+    const h = el.clientHeight || innerHeight;
+    // Clamp to the edges so an off-screen objective still points the way.
+    const x = Math.min(Math.max((v.x * 0.5 + 0.5) * w, 40), w - 40);
+    const y = Math.min(Math.max((-v.y * 0.5 + 0.5) * h, 60), h - 60);
+    return { x, y };
+  }
+
   render(alpha: number, view: ViewSpec, dt: number): void {
     this.time += dt;
     const w = this.world;
@@ -958,6 +1135,7 @@ export class Renderer {
     });
 
     for (const g of this.padGlows) g.emissiveIntensity = 1.6 + Math.sin(this.time * 4) * 0.6;
+    this.updateObjectives();
     this.stepEffects(dt);
 
     // Camera.

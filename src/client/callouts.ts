@@ -6,6 +6,7 @@
 
 import { MULTI_WINDOW } from '../sim/feats.ts';
 import { callName } from '../sim/radio.ts';
+import { objectiveNoun, roundLine, toBeatLine } from './objective.ts';
 import { TEAM_NAMES, type GameEvent, type Player, type World } from '../sim/world.ts';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -101,6 +102,17 @@ const FEED_TAG: Record<FeatEvent['feat'], (f: FeatEvent) => string> = {
 /** 0..1: how close the match is to its end (drives the tension drone and timer). */
 export function tension(w: World): number {
   if (w.over) return 0;
+  const a = w.assault;
+  if (a) {
+    // Attack/defend: the attackers' clock, a hack well under way, a generator nearly down.
+    if (a.phase !== 'play') return 0;
+    let t = 0;
+    const left = w.timeLeft();
+    if (left < 60) t = 0.45 + 0.55 * (1 - left / 60);
+    if (a.objective.kind === 'console' && a.hack > 0.4) t = Math.max(t, 0.3 + 0.6 * a.hack);
+    if (a.objective.kind === 'generator') t = Math.max(t, 0.7 * (1 - a.genHealth / Math.max(1, a.genMax)) - 0.1);
+    return Math.min(1, t);
+  }
   let t = 0;
   const left = w.timeLeft();
   if (w.settings.timeLimit >= 120 && left < 60) t = 0.45 + 0.55 * (1 - left / 60);
@@ -181,6 +193,8 @@ export class Callouts {
         this.tagFeed(e);
       } else if (e.type === 'announce') {
         this.announce(w, e);
+      } else if (e.type === 'assault') {
+        this.assault(w, e, viewId);
       } else if (e.type === 'radio') {
         this.addRadio(w, w.players[e.p], e.text);
       } else if (e.type === 'kill' && e.victim === viewId && e.killer >= 0 && e.killer !== e.victim) {
@@ -267,6 +281,57 @@ export class Callouts {
     else if (e.what === 'finalMinute') this.queueBanner('FINAL MINUTE', true);
     else if (e.what === 'nearLimit') this.queueBanner(`${team} · ${e.n} TO WIN`);
     else if (e.what === 'matchPoint') this.queueBanner(`MATCH POINT · ${team}`, true);
+  }
+
+  private hackBannerT = -99;
+  private gateBannerT = -99;
+  /** Attack/defend banners, worded for the viewer's side (attackers by default when spectating). */
+  private assault(w: World, e: Extract<GameEvent, { type: 'assault' }>, viewId: number): void {
+    const a = w.assault;
+    if (!a) return;
+    const viewer = w.players[viewId]?.team ?? -1;
+    const attacking = viewer < 0 || viewer === e.team;
+    const atk = `<b class="t${e.team}">${TEAM_NAMES[e.team].toUpperCase()}</b>`;
+    const def = `<b class="t${1 - e.team}">${TEAM_NAMES[1 - e.team].toUpperCase()}</b>`;
+    const stages = a.def.stages;
+    switch (e.what) {
+      case 'roundStart': {
+        const beat = toBeatLine(a);
+        this.queueBanner(`ROUND ${a.round + 1} · ${atk} ATTACK${beat ? ` · <i>${beat}</i>` : ''}`, true);
+        break;
+      }
+      case 'genAttacked':
+        if (!attacking) this.queueBanner(`${objectiveNoun(a)} UNDER ATTACK`);
+        break;
+      case 'objectiveDown': {
+        const name = stages[Math.min(e.stage, stages.length - 1)].objective.name.toUpperCase();
+        const what = stages[Math.min(e.stage, stages.length - 1)].objective.kind === 'generator' ? 'DESTROYED' : 'HACKED';
+        this.queueBanner(`${name} ${what} · ${atk}`, true);
+        break;
+      }
+      case 'gateOpen':
+        if (w.time - this.gateBannerT > 2) {
+          this.gateBannerT = w.time;
+          this.queueBanner(attacking ? 'SHIELDS DOWN · PUSH IN' : 'SHIELDS DOWN · FALL BACK');
+        }
+        break;
+      case 'stage':
+        this.queueBanner(`STAGE ${e.stage + 1} · ${stages[e.stage].name.toUpperCase()} · ${attacking ? 'ATTACK' : 'DEFEND'} THE ${objectiveNoun(a).toUpperCase()}`);
+        break;
+      case 'hackStart':
+        if (w.time - this.hackBannerT > 6) {
+          this.hackBannerT = w.time;
+          this.queueBanner(attacking ? `${atk} HACKING THE ${objectiveNoun(a)}` : `${objectiveNoun(a)} BEING HACKED · ${def} STOP IT`, !attacking);
+        }
+        break;
+      case 'hackStop':
+        break;
+      case 'roundEnd': {
+        const r = a.results[a.results.length - 1];
+        if (r) this.queueBanner(`ROUND ${a.results.length} OVER · ${roundLine(a, r)}`, true);
+        break;
+      }
+    }
   }
 
   private queueBanner(html: string, urgent = false): void {

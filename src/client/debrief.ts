@@ -4,6 +4,7 @@
 import { accuracy, computeAwards, favouriteWeapon } from '../sim/feats.ts';
 import { TEAM_NAMES, type Player, type World } from '../sim/world.ts';
 import { weaponLabel } from './callouts.ts';
+import { resultLines } from './objective.ts';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
@@ -22,6 +23,8 @@ export function debriefHtml(w: World, me: Player | null, watching: boolean): str
   const result = wn < 0 ? 'DRAW' : mine >= 0 ? (wn === mine ? 'VICTORY' : 'DEFEAT') : `${TEAM_NAMES[wn].toUpperCase()} WINS`;
   const line =
     wn < 0 ? 'Nobody takes the colony this shift.' : wn === 0 ? 'The colony stays with the workers.' : 'Colony assets secured for Cassius Ore.';
+  // Attack/defend: how each round went (the stopwatch decides, not kills).
+  const rounds = w.assault ? `<div class="rounds">${resultLines(w).map((l) => `<div>${l}</div>`).join('')}</div>` : '';
   const awards = computeAwards(w, w.stats)
     .slice(0, 8)
     .map((a, i) => {
@@ -50,6 +53,7 @@ export function debriefHtml(w: World, me: Player | null, watching: boolean): str
     <div class="db-head">SHIFT REPORT</div>
     <div class="result">${result}</div>
     <div class="db-line">${line} <b class="t0">${w.score[0]}</b> – <b class="t1">${w.score[1]}</b></div>
+    ${rounds}
     ${awards ? `<div class="awards">${awards}</div>` : ''}
     <div class="teams">${team(0)}${team(1)}</div>
     ${watching ? '<div class="db-next">Next shift starting shortly…</div>' : '<div class="hint">Press <b>Enter</b> to play again · <b>Esc</b> for menu</div>'}
