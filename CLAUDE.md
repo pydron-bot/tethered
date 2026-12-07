@@ -2,6 +2,11 @@
 
 Browser FPS (UT99 speed + Planetside bases/squads later). Design: `docs/DESIGN.md`. Live at deeek.org/tethered/ — **every push to `main` deploys** (`.github/workflows/pages.yml`).
 
+## Versions and changelog (every merge to main)
+- Each merge or push to `main` is a release: bump `version` in `package.json` (x.y.z: **x** major release, **y** standard release, **z** minor release, e.g. docs or assets-only) and add an entry at the top of `CHANGELOG.md` (`## x.y.z — YYYY-MM-DD — Title` + `- ` bullets written for players, not commit messages).
+- The menu's **What's new** panel shows CHANGELOG.md (src/client/changelog.ts); `npm test` fails if the top entry isn't the package.json version, and the Pages deploy runs the tests, so a forgotten bump blocks the deploy.
+- Two agents merge to main: `git fetch` first and bump from what's on main, not from your branch.
+
 ## Layout
 - `src/sim/` — the authoritative simulation. **No three.js, no DOM.** Runs in the browser, in Node (tests, `tools/botmatch.ts`) and later on a server.
   - `world.ts` World: fixed 60 Hz tick, driven only by one `Input` per player per tick; emits `events` per tick.

@@ -61,7 +61,7 @@ Layout: `blender/lib/kit.py` holds the hard-surface kit: bevelled boxes, cylinde
 - **Pickups:** `pickup_<kind>`, `glow` tinted to `PICKUP_GLOW`; the renderer keeps the glowing floor ring under each one.
 - **Dressing** (`Renderer.buildDressing`, no collision): `prop_jump_pad` on every pad (its `glow` pulses), a tether pod on every spawn point (frames re-tether inside them), two banners or company signs and two floodlights against each base's back wall (only on open, flat ground with headroom, found with collision rays), and ore carts fitted exactly over every `hauler` box (which then isn't drawn as a box). Static props are merged into one mesh per material.
 
-## Map kit (built and tested in the demo, not yet in the game)
+## Map kit (in the game since v0.5.0)
 
 Maps are arbitrary boxes, including ones drawn in the map designer, so the kit skins boxes of any size instead of using fixed-size modules.
 
@@ -78,15 +78,14 @@ Maps are arbitrary boxes, including ones drawn in the map designer, so the kit s
   - It places trims as InstancedMeshes, but only on exposed edges. Each module is collision-tested against the other boxes, so there are no caps where a deck meets a wall, and no columns on the outside of perimeter walls.
   - On both maps it comes to about 25-31 draw calls and 700-2,000 instances, built in about 0.1 s.
 - **Demo**: `kit-demo.html?map=terminal|yard|custom:<id>` (`?kit=0` shows the plain boxes, V cycles the views). `npx -y -p playwright@1.63.0 node tools/kit-shot.mjs shots/kit/x "?map=yard" 0,1,5` takes screenshots.
-- **Wiring it in** (code side): in `Renderer`, once the art has loaded, replace the box-building loop with the `dressMap` group.
-  - Skip `hauler` boxes in `dressMap`, because the ore carts already replace them.
-  - The light strips and signs can stay as they are.
-  - `railing` isn't placed on purpose: the sim has no railing collision, so a visual rail you can walk through would mislead players. Use it only where a wall or box already blocks the edge.
+- **In the game**: `assets.ts` loads the kit with the other art (half-resolution textures on touch devices, `?kit=0` to compare with the old box textures). `Renderer.buildMap` adds the `dressMap` group (hauler boxes are skipped, because the ore carts replace them) and falls back to the old per-kind materials until the kit loads.
+  - `railing` isn't placed on purpose: the sim has no railing collision, so a visual rail you can walk through would mislead players.
+  - Macro variation: `addMacroVariation` adds two octaves of world-space noise (about 9 m and 31 m) to the albedo tone and roughness, so tiles don't repeat visibly.
+  - Roofs get vents on a ~9 m grid plus one hatch; tanks get a hatch, a valve and a ladder on an open side.
 
 ## Next up (art backlog)
 
 - Third-person weapons: the frame's built-in arm cannon stands in for every gun for now. If players should be able to see what an enemy is holding, add a per-weapon arm attachment at `muzzleR`.
-- Map kit polish: large-scale variation so the 4 m concrete tile doesn't repeat visibly, half-resolution textures for slow devices, and roof and tank-top dressing (vents, hatches).
 - Base-ownership variants: Company floodlights and signage versus Union banners, graffiti and rigged work lights.
 - Frame damage states and LINK SEVERED wreck pieces.
 - Vehicles (Milestone 3).

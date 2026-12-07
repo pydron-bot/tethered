@@ -1,0 +1,52 @@
+# Changelog
+
+Version numbers are x.y.z: **x** = major release, **y** = standard release, **z** = minor release.
+Every merge to `main` bumps the version in `package.json` and adds an entry at the top of this file
+(newest first). The game shows this file under **What's new** on the main menu, and `npm test` checks
+that the top entry matches `package.json`.
+
+Entry format: `## x.y.z — YYYY-MM-DD — Title`, then `- ` bullet lines (plain text, `**bold**` allowed).
+
+## 0.5.0 — 2026-12-07 — Industrial map kit
+
+- Every map is now skinned with Blender-baked surfaces instead of flat grey-box textures: poured concrete slabs, ribbed wall cladding, diamond tread plate, bar grating, riveted plate, container corrugation and welded tank steel, all with normal maps.
+- Edge trims follow the level geometry automatically: hazard edge caps on decks and towers, stair nosings, wall columns, pipes and work lights along the walls, door jambs and light bars on the Pump House doors, container frames on crates.
+- Roofs get vents and a hatch. Tanks get a hatch, a valve and a ladder.
+- Large-scale grime and tone variation stops floors and walls from looking tiled.
+- Phones and tablets load half-resolution textures (0.8 MB instead of 2.2 MB).
+- Maps made in the map designer get the same dressing.
+- **What's new** panel on the main menu (this changelog).
+
+## 0.4.1 — 2026-12-07 — Map kit preview
+
+- The map kit's first version, viewable on a dev-only demo page (kit-demo.html). Not in the game yet.
+
+## 0.4.0 — 2026-12-07 — Blender art in the game
+
+- Combat frames in each side's livery (Local 9 blue with hand-painted numbers and field repairs; Cassius Ore white and red with corporate logos) replace the block stand-ins.
+- New first-person models for the Pulse Carbine, Scatter Cannon, Hydra Launcher, Coil Pistol and Arc Blade.
+- New pickup models, jump pads, tether pods on every spawn, base banners and company signs, floodlights, and ore carts on the hauler blocks.
+
+## 0.3.0 — 2026-12-07 — Fundamentals, Ore Terminal and dev tools
+
+- **Coil Pistol** and **Arc Blade** added. The blade's lunge cuts the uplink spine from behind.
+- Movement feel and combat feedback pass. Bots learn the new loadout, use cover and call out on the radio.
+- Announcer, bot radio chatter, killcam and an end-of-match debrief.
+- **Ore Terminal**: a 128 × 84 m three-lane map for 8v8, now the default.
+- Balance pass: matches run about 8 minutes, the carbine has damage falloff and bloom, the scatter's slug has a defined role, pickups sit higher.
+- Dev panel (F1) with live tuning and match controls, debug overlays (F2–F8), the **Balance lab** and the **Map designer**.
+
+## 0.2.1 — 2026-12-07 — Art assets (files only)
+
+- First Blender-built models (frames, weapons, pickups, props) added to the project. Not shown in the game yet.
+
+## 0.2.0 — 2026-12-07 — Watch mode
+
+- Spectate all-bot matches from a phone or desktop: chase cam or first person, cycle between frames, and an auto-director that follows the fighting.
+- Phone-friendly menu and HUD.
+
+## 0.1.0 — 2026-12-07 — Arena prototype
+
+- First playable build: UT-style movement (dodges, wall dodges, slides, jump pads), the Pulse Carbine, Scatter Cannon and Hydra Launcher with alt-fires, and armour, plating, overshield and health pickups.
+- 4v4 Team Deathmatch on Refinery Yard against bots with navigation, perception and pickup timing.
+- Frame-flavoured HUD (LINK SEVERED, RE-TETHERING) and synth audio.

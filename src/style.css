@@ -69,6 +69,18 @@ button.big { width: 100%; font-size: 20px; padding: 14px; margin-bottom: 10px; }
 .controls td:first-child { color: var(--amber); padding-right: 14px; white-space: nowrap; }
 .mode-note { margin-top: 14px; font-size: 12px; letter-spacing: 0.08em; color: var(--dim); text-transform: uppercase; }
 .build { margin-top: 6px; font-size: 11px; color: #5a5852; }
+.link-btn { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: #8a857b; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.link-btn:hover { color: var(--amber); }
+.link-btn.new::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 5px; border-radius: 50%; background: var(--amber); vertical-align: middle; }
+#changelog { width: min(720px, 94vw); }
+.changelog { text-align: left; max-height: calc(94vh - 170px); overflow: auto; margin: 10px 0 14px; padding-right: 6px; }
+.cl-entry { margin: 0 0 14px; }
+.cl-entry h3 { font-size: 15px; margin: 0 0 4px; font-weight: 600; }
+.cl-entry.current h3 .cl-ver { color: var(--amber); }
+.cl-ver { color: #9a958b; margin-right: 6px; }
+.cl-date { font-size: 11px; color: #6f6b63; font-weight: 400; margin-left: 6px; }
+.cl-entry ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.45; color: #c9c4b8; }
+.cl-entry code { font-size: 12px; color: #d9d2c2; }
 .dev-links { margin-top: 4px; font-size: 11px; }
 .dev-links a { color: #6f6b63; margin-right: 12px; }
 body.touch .dev-links { display: none; }
@@ -320,3 +332,4 @@ body.watching .weapon { bottom: 110px; }
 .arc { animation: none; transition: opacity 0.1s; }
 .crosshair.reach::before, .crosshair.reach::after { background: #ffb020; }
 .crosshair.spine::before, .crosshair.spine::after { background: #ff3030; box-shadow: 0 0 6px #ff3030; }
+@media (max-height: 500px) { #changelog .logo.small { font-size: 26px; margin-bottom: 0; } #changelog .changelog { max-height: calc(94vh - 120px); margin: 6px 0 8px; } }
