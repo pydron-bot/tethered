@@ -1,0 +1,30 @@
+{
+ "tread": {
+  "tile": 2.0,
+  "tint": false
+ },
+ "concrete": {
+  "tile": 4.0,
+  "tint": false
+ },
+ "cladding": {
+  "tile": 4.0,
+  "tint": true
+ },
+ "grating": {
+  "tile": 1.0,
+  "tint": false
+ },
+ "plate": {
+  "tile": 4.0,
+  "tint": true
+ },
+ "corrugated": {
+  "tile": 2.0,
+  "tint": true
+ },
+ "tank": {
+  "tile": 2.0,
+  "tint": true
+ }
+}

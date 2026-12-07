@@ -1,0 +1,72 @@
+{
+ "edge_cap": {
+  "length": 2.0,
+  "stretch": null,
+  "note": "top edge of decks, towers, catwalks, roofs: steel angle with a hazard face"
+ },
+ "railing": {
+  "length": 2.0,
+  "stretch": null,
+  "note": "catwalk/deck guard rail segment, post at x=0; add railing_post at the far end"
+ },
+ "railing_post": {
+  "length": 0.06,
+  "stretch": null,
+  "note": "end post for a railing run"
+ },
+ "stair_nosing": {
+  "length": 1.0,
+  "stretch": "x",
+  "note": "stair step nose: hazard-striped angle on each tread's front top edge"
+ },
+ "wall_column": {
+  "length": 1.0,
+  "stretch": "y",
+  "note": "I-beam column against a wall, 1 m tall unit: scale Y to the wall height"
+ },
+ "column_base": {
+  "length": 0.6,
+  "stretch": null,
+  "note": "column base: put one at the foot of each wall_column"
+ },
+ "wall_base": {
+  "length": 4.0,
+  "stretch": null,
+  "note": "wall foot: kick plate with a drain grate, along the base of walls"
+ },
+ "wall_pipes": {
+  "length": 4.0,
+  "stretch": null,
+  "note": "wall pipe run (three pipes on brackets), mount at ~5-7 m"
+ },
+ "wall_light": {
+  "length": 0.5,
+  "stretch": null,
+  "note": "caged bulkhead work light for walls and pillars"
+ },
+ "door_jamb": {
+  "length": 1.0,
+  "stretch": "y",
+  "note": "pressure-door jamb, 1 m tall unit centred on the doorway's side edge: scale Y to the doorway height"
+ },
+ "door_header": {
+  "length": 1.0,
+  "stretch": "x",
+  "note": "door header strip under a door lintel: warning light bar"
+ },
+ "crate_corner": {
+  "length": 0.2,
+  "stretch": null,
+  "note": "container corner casting: put one at each corner of a crate box (mirror per corner)"
+ },
+ "crate_rail": {
+  "length": 1.0,
+  "stretch": "x",
+  "note": "crate edge frame rail along a container's edges"
+ },
+ "vent": {
+  "length": 1.2,
+  "stretch": null,
+  "note": "roof/wall vent fan housing"
+ }
+}

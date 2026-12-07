@@ -8,7 +8,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from lib import frame, pickups, props, throwables, weapons  # noqa: E402
+import json  # noqa: E402
+
+from lib import frame, kitparts, pickups, props, surfaces, throwables, weapons  # noqa: E402
 from lib.kit import export_glb, reset  # noqa: E402
 
 
@@ -20,6 +22,9 @@ def args():
             out = Path(a[i + 1])
         if k == "--only":
             only = set(a[i + 1].split(","))
+        if k == "--surface":  # bake just these surfaces: --surface tread,grating
+            global ONLY_SURF
+            ONLY_SURF = set(a[i + 1].split(","))
     return out, only
 
 
@@ -50,7 +55,18 @@ def build_props(out):
         export_glb(out / f"{name}.glb", [make()])
 
 
-PARTS = {"frames": build_frames, "weapons": build_weapons, "pickups": build_pickups, "props": build_props}
+def build_surfaces(out):
+    surfaces.bake_all(out, ONLY_SURF)
+
+
+def build_kit(out):
+    reset()
+    export_glb(out / "kit.glb", [kitparts.build_all()])
+    (out / "kit.json").write_text(json.dumps(kitparts.meta(), indent=1))
+
+
+ONLY_SURF = None
+PARTS = {"surfaces": build_surfaces, "kit": build_kit, "frames": build_frames, "weapons": build_weapons, "pickups": build_pickups, "props": build_props}
 
 
 def main():
