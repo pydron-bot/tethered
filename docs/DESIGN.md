@@ -210,6 +210,27 @@ neither team acts first.
 Watch mode (2026-12-07, v0.2.0): spectate the bots from a phone or desktop — chase cam
 or first person, cycle frames, auto-director follows the fighting.
 
+Personality and "one more match" (2026-12-07): `src/sim/feats.ts` tracks
+streaks, multi-kills (4 s window), first blood ("FIRST OIL"), headshot kills
+("OPTICS POPPED"), sprees every 5 (KILLING SPREE → GODLIKE, with faction
+subtitles), ending a spree ("LOCKOUT / TAGOUT"), paybacks, gravity assists, lead
+changes, final minute and the run-in to the score limit, as `feat` / `announce`
+events. The client shows big glitchy callouts for the viewed frame, banners for
+everyone else's, kill-feed tags and synth announcer stings. `src/sim/radio.ts`:
+bots talk over the radio in their faction's voice (Company: incident logs and
+quotas; Union: shift banter), triggered by events, rate-limited (≥7 s between
+lines, 20 s per speaker; spree/match moments cut in sooner), deterministic on
+its own Rng; taunted bots sometimes answer back. On LINK SEVERED a killcam card
+("LAST FEED") shows the killer, weapon, their integrity/plating, distance,
+streak and NEMESIS count while the dead frame's camera zooms in on them;
+re-tethering plays a short boot-up sequence. Final minute / 5 from the limit:
+timer pulses and a tension drone with a heartbeat comes in. Match end: a "shift
+report" debrief with awards (MVP, Optician, Double Shift, Heavy Machinery,
+Lockout / Tagout, Quality Control, No Lost-Time Injuries, Most Incidents
+Logged, Workplace Hazard...) and per-frame K/D, accuracy, damage, best spree,
+headshots and favourite weapon. All of it works in watch mode too (the director
+also favours frames on a spree; the debrief stays up 16 s).
+
 Next: Derek plays it; tune feel (movement speeds, damage, bot difficulty);
 then Milestone 2 (one base with an objective chain, roles, squads).
 

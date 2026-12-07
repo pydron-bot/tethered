@@ -3,6 +3,7 @@
 
 import { W, WEAPONS, CARBINE } from '../sim/weapons.ts';
 import { RESPAWN_TIME, TEAM_NAMES, type GameEvent, type KillWeapon, type Player, type World } from '../sim/world.ts';
+import { renderDebrief } from './debrief.ts';
 import { TEAM_COLORS } from './models.ts';
 
 const KILL_LABEL: Record<KillWeapon, string> = {
@@ -144,9 +145,8 @@ export class Hud {
           const now = world.time;
           this.multi = now - this.lastKillT < 3 ? this.multi + 1 : 1;
           this.lastKillT = now;
-          const msg =
-            this.multi >= 3 ? 'TRIPLE BREAK' : this.multi === 2 ? 'DOUBLE BREAK' : this.streak === 5 ? 'LINK BREAKER · 5 STREAK' : this.streak === 10 ? 'UNSTOPPABLE · 10 STREAK' : e.head ? 'HEADSHOT' : `LINK SEVERED: ${esc(v.name)}`;
-          this.flashToast(msg, e.head || this.multi >= 2 ? 'big' : '');
+          // Streaks, multi-kills and headshots get the announcer (callouts.ts).
+          this.flashToast(`LINK SEVERED: ${esc(v.name)}`, '');
         }
       } else if (e.type === 'hit') {
         if (e.attacker === me && e.victim !== me) {
@@ -170,6 +170,7 @@ export class Hud {
     const name = (p: Player) => `<span style="color:${TEAM_COLORS[p.team].css}">${esc(p.name)}</span>`;
     const row = document.createElement('div');
     row.className = 'feedrow';
+    row.dataset.killer = String(k ? k.id : -1);
     row.innerHTML = k && k !== v ? `${name(k)} <em>${KILL_LABEL[weapon]}${head ? ' ◎' : ''}</em> ${name(v)}` : `${name(v)} <em>${weapon === 'fall' ? 'FELL' : 'SELF'}</em>`;
     this.feed.prepend(row);
     while (this.feed.children.length > 6) this.feed.lastChild!.remove();
@@ -270,6 +271,7 @@ export class Hud {
   }
 
   private drawBoard(world: World, me: Player | null): void {
+    if (world.over) return renderDebrief(this.board, world, me, document.body.classList.contains('watching'));
     const team = (t: number) => {
       const rows = world.players
         .filter((p) => p.team === t)

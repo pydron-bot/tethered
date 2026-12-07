@@ -2,6 +2,7 @@
 // stereo pan relative to the listener.
 
 import { W } from '../sim/weapons.ts';
+import type { FeatKind } from '../sim/feats.ts';
 import type { GameEvent, World } from '../sim/world.ts';
 
 export class Audio {
@@ -94,8 +95,25 @@ export class Audio {
 
   consume(events: GameEvent[], world: World, me: number): void {
     if (!this.ctx) return;
+    // The viewed frame's biggest feat this tick gets the announcer sting.
+    let feat: { feat: FeatKind; n: number; rank: number } | null = null;
     for (const e of events) {
       switch (e.type) {
+        case 'feat': {
+          if (e.p === me) {
+            const rank = FEAT_RANK[e.feat] + (e.feat === 'multi' ? e.n * 0.1 : 0);
+            if (!feat || rank > feat.rank) feat = { feat: e.feat, n: e.n, rank };
+          } else if (e.feat === 'spree' || e.feat === 'endSpree' || e.feat === 'firstBlood' || (e.feat === 'multi' && e.n >= 3)) {
+            this.chime(false, 0.18);
+          }
+          break;
+        }
+        case 'announce':
+          this.chime(e.what !== 'nearLimit', e.what === 'lead' ? 0.3 : 0.4);
+          break;
+        case 'radio':
+          this.squelch();
+          break;
         case 'fire': {
           const p = world.players[e.p];
           const o = this.out(e.p === me ? null : p.pos, e.p === me ? 0.5 : 0.6);
@@ -230,5 +248,158 @@ export class Audio {
           break;
       }
     }
+    if (feat) this.sting(feat.feat, feat.n);
+  }
+
+  // ------------------------------------------------------------- announcer
+
+  /** A short synth chord: `freqs` together, through a sweeping lowpass. */
+  private stab(dest: AudioNode, freqs: number[], dur: number, vol: number, delay = 0, f0 = 600, f1 = 3200, type: OscillatorType = 'sawtooth'): void {
+    const ctx = this.ctx!;
+    const t = ctx.currentTime + delay;
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.Q.value = 4;
+    f.frequency.setValueAtTime(f0, t);
+    f.frequency.exponentialRampToValueAtTime(f1, t + Math.min(0.08, dur * 0.3));
+    f.frequency.exponentialRampToValueAtTime(Math.max(80, f0 * 0.6), t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    f.connect(g).connect(dest);
+    for (const fr of freqs) {
+      for (const det of [-6, 6]) {
+        const o = ctx.createOscillator();
+        o.type = type;
+        o.frequency.value = fr;
+        o.detune.value = det;
+        o.connect(f);
+        o.start(t);
+        o.stop(t + dur + 0.02);
+      }
+    }
+  }
+
+  /** Announcer sting for the viewed frame's feat. */
+  sting(feat: FeatKind, n: number): void {
+    const o = this.out(null, 0.55);
+    if (!o) return;
+    const A = 220;
+    switch (feat) {
+      case 'headshot':
+        // Optics popping: a glassy crack and a falling ping.
+        this.hiss(o, 'highpass', 6000, 2500, 0.12, 0.9, 1);
+        this.tone(o, 'sine', 2900, 1500, 0.22, 0.5);
+        this.tone(o, 'square', 1800, 1800, 0.03, 0.15, 0.05);
+        break;
+      case 'multi': {
+        // One rising note per link, the last one held.
+        const steps = [0, 4, 7, 12, 16, 19, 24];
+        const k = Math.min(n, steps.length);
+        for (let i = 0; i < k; i++) {
+          const fr = A * 2 ** (steps[i] / 12);
+          this.stab(o, [fr, fr * 1.5], i === k - 1 ? 0.5 : 0.1, 0.22, i * 0.075);
+        }
+        this.tone(o, 'sine', 90, 40, 0.4, 0.6, (k - 1) * 0.075);
+        break;
+      }
+      case 'spree': {
+        // A big brassy chord stab with a sub boom; climbs with the spree.
+        const root = A * 2 ** (Math.min(4, Math.floor(n / 5) - 1) / 12) * 0.5;
+        this.stab(o, [root, root * 1.26, root * 1.5, root * 2], 0.9, 0.22, 0, 300, 3800);
+        this.stab(o, [root * 2, root * 3], 0.7, 0.12, 0.18, 800, 5000, 'square');
+        this.tone(o, 'sine', 70, 30, 0.8, 0.9);
+        this.hiss(o, 'bandpass', 600, 4000, 0.6, 0.35, 0.8);
+        break;
+      }
+      case 'endSpree':
+        // Lockout: power-down, clunk, two-tone lock beep.
+        this.tone(o, 'sawtooth', 700, 50, 0.6, 0.35);
+        this.hiss(o, 'lowpass', 900, 100, 0.25, 1, 0.7, 0.35);
+        this.tone(o, 'sine', 85, 40, 0.3, 0.9, 0.35);
+        this.tone(o, 'square', 880, 880, 0.07, 0.2, 0.55);
+        this.tone(o, 'square', 660, 660, 0.12, 0.2, 0.64);
+        break;
+      default:
+        // First oil, payback, gravity assist: a two-step stab up.
+        this.stab(o, [A, A * 1.5], 0.14, 0.22);
+        this.stab(o, [A * 1.335, A * 2], 0.45, 0.22, 0.11);
+        break;
+    }
+  }
+
+  /** PA chime for match-wide announcements; urgent adds a third, higher tone. */
+  chime(urgent: boolean, vol: number): void {
+    const o = this.out(null, vol);
+    if (!o) return;
+    const notes = urgent ? [659, 523, 784] : [659, 523];
+    notes.forEach((f, i) => {
+      this.tone(o, 'sine', f, f, 0.7, 0.5, i * 0.22);
+      this.tone(o, 'sine', f * 2, f * 2, 0.3, 0.12, i * 0.22);
+    });
+  }
+
+  /** Radio key-up: a click and a burst of band-limited static. */
+  squelch(): void {
+    const o = this.out(null, 0.12);
+    if (!o) return;
+    this.hiss(o, 'bandpass', 1900, 1500, 0.09, 0.8, 3);
+    this.tone(o, 'square', 1200, 1200, 0.015, 0.3);
+  }
+
+  private drone: { gain: GainNode; level: number; nextPulse: number } | null = null;
+
+  /** Tension bed for the final minute / near the score limit (0 = off). Call every frame. */
+  setTension(level: number): void {
+    const ctx = this.ctx;
+    if (!ctx || (level <= 0 && !this.drone)) return;
+    if (!this.drone) {
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      const f = ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = 260;
+      f.Q.value = 3;
+      const lfo = ctx.createOscillator();
+      lfo.frequency.value = 0.18;
+      const lfoAmt = ctx.createGain();
+      lfoAmt.gain.value = 120;
+      lfo.connect(lfoAmt).connect(f.frequency);
+      lfo.start();
+      for (const [fr, type, v] of [
+        [55, 'sawtooth', 0.5],
+        [55.35, 'sawtooth', 0.5],
+        [82.4, 'triangle', 0.35],
+        [27.5, 'sine', 0.9],
+      ] as const) {
+        const osc = ctx.createOscillator();
+        osc.type = type;
+        osc.frequency.value = fr;
+        const g = ctx.createGain();
+        g.gain.value = v;
+        osc.connect(g).connect(f);
+        osc.start();
+      }
+      f.connect(gain).connect(this.master);
+      this.drone = { gain, level: 0, nextPulse: 0 };
+    }
+    const d = this.drone;
+    const target = Math.max(0, Math.min(1, level)) * 0.2;
+    if (Math.abs(target - d.level) > 0.004) {
+      d.gain.gain.setTargetAtTime(target, ctx.currentTime, target > d.level ? 1.2 : 0.4);
+      d.level = target;
+    }
+    // A heartbeat thump that quickens as it gets closer.
+    if (level > 0.3 && ctx.currentTime >= d.nextPulse) {
+      const o = this.out(null, 0.25 + level * 0.3);
+      if (o) {
+        this.tone(o, 'sine', 62, 34, 0.22, 0.9);
+        this.tone(o, 'sine', 58, 32, 0.2, 0.6, 0.16);
+      }
+      d.nextPulse = ctx.currentTime + 1.25 - level * 0.5;
+    }
   }
 }
+
+const FEAT_RANK: Record<FeatKind, number> = { spree: 6, endSpree: 5, multi: 4, firstBlood: 3, payback: 2, gravity: 2, headshot: 1 };

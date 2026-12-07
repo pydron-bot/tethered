@@ -3,6 +3,7 @@
 // bot-behaviour check without a browser.
 
 import type { Difficulty } from '../src/sim/bot.ts';
+import { accuracy, computeAwards, favouriteWeapon } from '../src/sim/feats.ts';
 import { Match } from '../src/sim/match.ts';
 import { TEAM_NAMES, TICK } from '../src/sim/world.ts';
 
@@ -23,6 +24,8 @@ let maxIdle = 0;
 const fired: Record<string, number> = {};
 const dmg: Record<string, number> = {};
 const idle = new Map<number, number>();
+const feats: Record<string, number> = {};
+const radio: string[] = [];
 const ticks = Math.round(secs / TICK);
 for (let i = 0; i < ticks; i++) {
   m.step();
@@ -39,7 +42,11 @@ for (let i = 0; i < ticks; i++) {
     } else if (e.type === 'hit') {
       hits++;
       dmg[e.kind] = (dmg[e.kind] ?? 0) + e.damage;
-    }
+    } else if (e.type === 'feat') {
+      const k = e.feat + (e.feat === 'multi' || e.feat === 'spree' ? e.n : '');
+      feats[k] = (feats[k] ?? 0) + 1;
+    } else if (e.type === 'announce') feats[e.what] = (feats[e.what] ?? 0) + 1;
+    else if (e.type === 'radio') radio.push(`${w.time.toFixed(0).padStart(4)}s ${w.players[e.p].name}: ${e.text}`);
   }
   // Longest time any bot spent standing still while alive.
   for (const p of w.players) {
@@ -51,9 +58,16 @@ for (let i = 0; i < ticks; i++) {
 }
 const ms = performance.now() - t0;
 console.log(`${secs}s ${diff} seed ${seed}: ${TEAM_NAMES[0]} ${w.score[0]} - ${w.score[1]} ${TEAM_NAMES[1]}  (sim ${ms.toFixed(0)} ms, ${((ms / ticks) * 1000).toFixed(0)} µs/tick)`);
-for (const p of w.players) console.log(`  ${TEAM_NAMES[p.team].padEnd(11)} ${p.name.padEnd(10)} K ${String(p.kills).padStart(3)}  D ${String(p.deaths).padStart(3)}`);
+for (const p of w.players) {
+  const s = w.stats.of(p.id);
+  const extra = `best spree ${String(s.bestStreak).padStart(2)}  acc ${String(Math.round(accuracy(s) * 100)).padStart(2)}%  dmg ${String(Math.round(s.damage)).padStart(5)}  fav ${favouriteWeapon(s)}`;
+  console.log(`  ${TEAM_NAMES[p.team].padEnd(11)} ${p.name.padEnd(10)} K ${String(p.kills).padStart(3)}  D ${String(p.deaths).padStart(3)}  ${extra}`);
+}
 console.log('kills by weapon', byWeapon, 'headshot kills', heads);
 console.log('pickups', pickups);
 console.log('fired', fired);
 console.log('damage dealt', Object.fromEntries(Object.entries(dmg).map(([k, v]) => [k, Math.round(v)])));
+console.log('feats', feats);
+console.log('awards', computeAwards(w, w.stats).map((a) => `${a.title}: ${w.players[a.player].name} (${a.blurb})`));
+console.log(`radio ${radio.length} lines, e.g.\n${radio.slice(0, 12).join('\n')}`);
 console.log(`dodges ${dodges}, shots ${shots}, hits ${hits}, longest idle ${maxIdle.toFixed(1)}s`);

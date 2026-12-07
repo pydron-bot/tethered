@@ -82,6 +82,8 @@ export class Renderer {
   private chaseId = -1;
   private lastWeapon = -1;
   private spineBlink = 0;
+  /** Killcam: zoom towards the killer while the link is severed (0..1). */
+  private killZoom = 0;
   fov = 75;
 
   constructor(canvas: HTMLCanvasElement, world: World) {
@@ -707,6 +709,7 @@ export class Renderer {
           const pitch = Math.asin(dir.y);
           cam.rotation.y += wrapA(yaw - cam.rotation.y) * Math.min(1, dt * 3);
           cam.rotation.x += (pitch - cam.rotation.x) * Math.min(1, dt * 3);
+          this.killZoom = Math.min(1, this.killZoom + dt * 1.2);
         }
         cam.rotation.z = Math.min(0.35, cam.rotation.z + dt * 0.3);
       }
@@ -772,8 +775,10 @@ export class Renderer {
       cam.rotation.z += (Math.random() - 0.5) * this.shake * 0.05;
       this.shake = Math.max(0, this.shake - dt * 2.5);
     }
-    if (cam.fov !== this.fov) {
-      cam.fov = this.fov;
+    if (!me || me.alive) this.killZoom = 0;
+    const fov = this.fov * (1 - 0.4 * this.killZoom * this.killZoom);
+    if (cam.fov !== fov) {
+      cam.fov = fov;
       cam.updateProjectionMatrix();
     }
     cam.updateMatrixWorld();

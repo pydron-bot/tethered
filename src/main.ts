@@ -1,5 +1,6 @@
 import './style.css';
 import { Audio } from './client/audio.ts';
+import { Callouts, tension } from './client/callouts.ts';
 import { Hud } from './client/hud.ts';
 import { InputState } from './client/input.ts';
 import { Renderer, type ViewSpec } from './client/render.ts';
@@ -42,6 +43,7 @@ let state: State = 'menu';
 let match = new Match({ difficulty: settings.difficulty, humanTeam: -1, seed });
 const renderer = new Renderer(canvas, match.world);
 const hud = new Hud(ui);
+const callouts = new Callouts(hud.root);
 const input = new InputState(canvas);
 const audio = new Audio();
 let me = -1;
@@ -84,6 +86,7 @@ function startMatch(team: number): void {
   me = match.human;
   renderer.setWorld(match.world);
   hud.reset();
+  callouts.reset();
   hud.show(true);
   input.reset(match.world.players[me].yaw);
   input.enabled = true;
@@ -126,6 +129,7 @@ function startWatch(view: 'chase' | 'first' = watchView): void {
   showBoard = false;
   watchId = pickAction();
   hud.reset();
+  callouts.reset();
   hud.show(true);
   setState('watch');
   updateSpecBar();
@@ -143,6 +147,7 @@ function pickAction(): number {
     if (w.time - p.hurtT < 1.5) sc += 5;
     if (p.has[2]) sc += 2;
     sc += p.kills * 0.2;
+    sc += w.stats.of(p.id).streak * 0.6; // someone on a spree is worth watching
     if (p.id === watchId) sc -= 4; // prefer a change of scene
     if (sc > bestScore) {
       bestScore = sc;
@@ -176,7 +181,7 @@ function stepWatch(dt: number): void {
   const w = match.world;
   if (w.over) {
     overT += dt;
-    if (overT > 10) startWatch();
+    if (overT > 16) startWatch(); // time to read the debrief
     return;
   }
   const p = w.players[watchId];
@@ -302,6 +307,7 @@ function frame(now: number): void {
       for (const e of ev) if (e.type === 'spawn' && e.p === me) input.reset(world.players[me].yaw);
       renderer.consume(ev, eyesId);
       hud.consume(ev, world, viewId);
+      callouts.consume(ev, world, viewId, eyesId >= 0 && eyesId === viewId);
       audio.consume(ev, world, viewId);
       if (world.over && me >= 0 && document.pointerLockElement) document.exitPointerLock();
       acc -= TICK;
@@ -321,6 +327,8 @@ function frame(now: number): void {
   audio.listener = { x: cam.position.x, y: cam.position.y, z: cam.position.z, yaw: cam.rotation.y };
   hud.update(world, viewId >= 0 ? world.players[viewId] : null, dt, input.scoreboard || (state === 'watch' && showBoard));
   hud.root.classList.toggle('chase', state === 'watch' && watchView === 'chase');
+  callouts.update(world, viewId, dt);
+  audio.setTension(state === 'playing' || state === 'watch' ? tension(world) : 0);
   if (state === 'watch' && Math.floor(now / 500) !== Math.floor((now - dt * 1000) / 500)) updateSpecBar();
   requestAnimationFrame(frame);
 }

@@ -40,6 +40,7 @@ import {
   WALL_DODGE_SPEED,
   WALL_DODGE_UP,
 } from './physics.ts';
+import { MatchStats, type AnnounceKind, type FeatKind } from './feats.ts';
 import { Rng } from './rng.ts';
 import { CARBINE, HYDRA, SCATTER, SELF_DAMAGE, SWITCH_TIME, W, WEAPONS } from './weapons.ts';
 
@@ -161,7 +162,12 @@ export type GameEvent =
   | { type: 'land'; p: number; speed: number }
   | { type: 'load'; p: number; n: number }
   | { type: 'bounce'; pos: V3 }
-  | { type: 'matchEnd'; winner: number };
+  | { type: 'matchEnd'; winner: number }
+  // Feats (feats.ts): streaks, multi-kills, paybacks... and announcer moments.
+  | { type: 'feat'; p: number; feat: FeatKind; n: number; other: number }
+  | { type: 'announce'; what: AnnounceKind; team: number; n: number }
+  // Bot radio chatter (radio.ts).
+  | { type: 'radio'; p: number; text: string };
 
 export interface MatchSettings {
   teamSize: number;
@@ -186,6 +192,8 @@ export class World {
   score = [0, 0];
   over = false;
   winner = -1;
+  /** Streaks, multi-kills and debrief numbers (feats.ts). */
+  readonly stats = new MatchStats();
   private nextProj = 1;
 
   constructor(map: GameMap, settings: Partial<MatchSettings> = {}) {
@@ -273,6 +281,7 @@ export class World {
     this.stepProjectiles(dt);
     this.stepPickups(dt);
     if (this.time >= this.settings.timeLimit) this.endMatch();
+    this.stats.process(this);
   }
 
   // ---------------------------------------------------------------- players

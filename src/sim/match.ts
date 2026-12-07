@@ -4,6 +4,7 @@
 import { Bot, COMPANY_NAMES, makeProfile, TeamBoard, UNION_NAMES, type Difficulty } from './bot.ts';
 import { refineryYard, type GameMap } from './map.ts';
 import { buildNav, type NavGraph } from './nav.ts';
+import { Radio } from './radio.ts';
 import { Rng } from './rng.ts';
 import { TICK, World, type Input, type MatchSettings } from './world.ts';
 
@@ -21,6 +22,8 @@ export class Match {
   readonly bots: Bot[] = [];
   readonly human: number;
   readonly nav: NavGraph;
+  /** Bot radio chatter (flavour only; its own Rng, never touches the fight). */
+  readonly radio: Radio;
 
   constructor(opts: MatchOptions) {
     const map = cachedNav?.map ?? refineryYard();
@@ -45,6 +48,7 @@ export class Match {
       }
     }
     this.human = human;
+    this.radio = new Radio(opts.seed ?? 1);
   }
 
   /** One fixed tick. */
@@ -53,5 +57,6 @@ export class Match {
     for (const b of this.bots) inputs[b.id] = b.think(TICK);
     if (this.human >= 0) inputs[this.human] = humanInput;
     this.world.step(inputs);
+    this.radio.process(this.world);
   }
 }
