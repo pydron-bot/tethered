@@ -108,7 +108,7 @@ const CSS = `
 .dbg-label.sel { background: rgba(8, 9, 12, 0.9); outline: 1px solid #ffe14a; }
 .dbg-label.pk { border-left-color: #6a6; }
 .dbg-label.pk.wait { border-left-color: #666; color: #aaa; }
-.dbg-side { position: fixed; left: 10px; top: 10px; z-index: 41; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; pointer-events: none; max-width: 360px; }
+.dbg-side { position: fixed; left: 10px; top: 40px; z-index: 41; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; pointer-events: none; max-width: 360px; }
 .dbg-perf { white-space: pre; padding: 6px 9px; background: rgba(8, 9, 12, 0.82); border: 1px solid #2a2c31; font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #cfe; }
 .dbg-legend { padding: 5px 9px; background: rgba(8, 9, 12, 0.78); border: 1px solid #2a2c31; font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #ccc; }
 .dbg-legend .k { display: inline-block; margin-right: 10px; white-space: nowrap; }
