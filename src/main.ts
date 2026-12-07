@@ -4,6 +4,7 @@ import { Callouts, tension } from './client/callouts.ts';
 import { Hud } from './client/hud.ts';
 import { InputState } from './client/input.ts';
 import { Renderer, type ViewSpec } from './client/render.ts';
+import { registerStoredMaps } from './editor/storage.ts';
 import type { Difficulty } from './sim/bot.ts';
 import { Match, setDefaultMap } from './sim/match.ts';
 import { TICK, type Input } from './sim/world.ts';
@@ -33,7 +34,8 @@ const params = new URLSearchParams(location.search);
 // ?autoplay: watch a bot's first-person view (no menu). Used for screenshots and as a demo.
 const autoplay = params.has('autoplay');
 const seed = Number(params.get('seed') ?? Math.floor(Math.random() * 1e9));
-// ?map=yard: the original small arena (default: Ore Terminal).
+// ?map=yard: the original small arena (default: Ore Terminal). ?map=custom:<name>: a map from the map designer.
+registerStoredMaps();
 setDefaultMap(params.get('map'));
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
@@ -283,6 +285,8 @@ window.addEventListener('keydown', (e) => {
 // Phones and tablets can't play yet (no mouse/keyboard), but they can watch.
 document.body.classList.toggle('touch', TOUCH);
 if (autoplay) startWatch('first');
+// ?watch: straight into watch mode (the map designer's "Watch bots").
+else if (params.has('watch')) startWatch();
 
 applySettings();
 resize();

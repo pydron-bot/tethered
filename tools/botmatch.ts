@@ -1,17 +1,30 @@
 // Headless all-bot match: `npm run botmatch -- [seconds] [difficulty] [seed] [map]`.
 // Prints the score, per-bot stats and how kills were made: a quick balance and
-// bot-behaviour check without a browser.
+// bot-behaviour check without a browser. [map] is a map id (yard) or a map JSON
+// file from the map designer (path ending in .json); `--map file.json` works too.
 
 import type { Difficulty } from '../src/sim/bot.ts';
 import { accuracy, computeAwards, favouriteWeapon } from '../src/sim/feats.ts';
+import { readFileSync } from 'node:fs';
+import { registerMap } from '../src/sim/map.ts';
+import { parseMap } from '../src/sim/mapio.ts';
 import { Match } from '../src/sim/match.ts';
 import { WEAPONS } from '../src/sim/weapons.ts';
 import { TEAM_NAMES, TICK } from '../src/sim/world.ts';
 
-const secs = Number(process.argv[2] ?? 180);
-const diff = (process.argv[3] ?? 'normal') as Difficulty;
-const seed = Number(process.argv[4] ?? 1);
-const map = process.argv[5]; // e.g. yard (default: the default map)
+const args = process.argv.slice(2);
+const mapFlag = args.indexOf('--map');
+const mapArg = mapFlag >= 0 ? args.splice(mapFlag, 2)[1] : undefined;
+const secs = Number(args[0] ?? 180);
+const diff = (args[1] ?? 'normal') as Difficulty;
+const seed = Number(args[2] ?? 1);
+let map = mapArg ?? args[3]; // e.g. yard (default: the default map) or path/to/map.json
+if (map?.endsWith('.json')) {
+  const file = map;
+  const m = parseMap(readFileSync(file, 'utf8'));
+  registerMap(m.id, () => parseMap(readFileSync(file, 'utf8')));
+  map = m.id;
+}
 
 const t0 = performance.now();
 const m = new Match({ difficulty: diff, humanTeam: -1, seed, timeLimit: secs + 10, scoreLimit: 999, map });

@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0b0c10" />
+    <title>TETHER · Map designer</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b0c10'/%3E%3Cpath d='M6 8h20v4h-8v14h-4V12H6z' fill='%23ffb347'/%3E%3C/svg%3E" />
+  </head>
+  <body class="editor">
+    <header id="topbar">
+      <span class="brand">TETHER <b>MAP DESIGNER</b></span>
+      <select id="map-select" title="Open a map (built-in maps open as an editable copy)"></select>
+      <button id="btn-new" title="New empty map">New</button>
+      <button id="btn-dup" title="Save a copy under a new name">Duplicate</button>
+      <button id="btn-save" title="Save to this browser (Ctrl+S)">Save</button>
+      <button id="btn-delete" title="Delete this custom map from this browser">Delete</button>
+      <span class="sep"></span>
+      <button id="btn-import" title="Load a map from a .json file">Import</button>
+      <input id="file-import" type="file" accept=".json,application/json" hidden />
+      <button id="btn-export" title="Download the map as JSON">Export JSON</button>
+      <button id="btn-ts" title="Copy the map as a TypeScript function for src/sim/map.ts">Copy as TS</button>
+      <span class="sep"></span>
+      <button id="btn-undo" title="Undo (Ctrl+Z)">↶</button>
+      <button id="btn-redo" title="Redo (Ctrl+Shift+Z)">↷</button>
+      <span class="sep"></span>
+      <button id="btn-play" class="accent" title="Save and play it in the game (new tab)">▶ Play</button>
+      <button id="btn-watch" title="Save and spectate a bot match on it (new tab)">Watch bots</button>
+      <span class="grow"></span>
+      <span id="doc-title"></span>
+      <a class="toplink" href="./">Game</a>
+      <button id="btn-help" title="Keyboard shortcuts (?)">?</button>
+    </header>
+    <div id="main">
+      <aside id="tools">
+        <div class="group">
+          <div class="label">Tool</div>
+          <div class="toolgrid">
+            <button data-tool="select" title="Select / move / resize (V)">Select <kbd>V</kbd></button>
+            <button data-tool="box" title="Draw a box (B)">Box <kbd>B</kbd></button>
+            <button data-tool="spawn" title="Place a spawn (S)">Spawn <kbd>S</kbd></button>
+            <button data-tool="pickup" title="Place a pickup (P)">Pickup <kbd>P</kbd></button>
+            <button data-tool="pad" title="Draw a jump pad (J)">Pad <kbd>J</kbd></button>
+            <button data-tool="lamp" title="Place a work light (L)">Lamp <kbd>L</kbd></button>
+          </div>
+        </div>
+        <div class="group">
+          <div class="label">New box</div>
+          <label>Kind <select id="new-kind"></select></label>
+          <label>Team <select id="new-team"><option value="-1">neutral</option><option value="0">0 Union</option><option value="1">1 Company</option></select></label>
+          <div class="label">New pickup</div>
+          <label>Kind <select id="new-pickup"></select></label>
+        </div>
+        <div class="group">
+          <div class="label">Snap <kbd>G</kbd> <span class="hint">(Alt: off)</span></div>
+          <div class="seg" id="snap">
+            <button data-snap="0.5">0.5</button><button data-snap="1">1</button><button data-snap="2">2</button><button data-snap="0">off</button>
+          </div>
+        </div>
+        <div class="group">
+          <div class="label">Symmetry</div>
+          <label class="check"><input type="checkbox" id="mirror-x" /> Mirror x <kbd>M</kbd></label>
+          <label class="check"><input type="checkbox" id="mirror-z" /> Mirror z</label>
+          <div class="hint" id="mirror-hint"></div>
+        </div>
+        <div class="group">
+          <div class="label">Layer (height) <kbd>1</kbd>–<kbd>4</kbd></div>
+          <div class="seg" id="layer-presets">
+            <button data-lo="-2" data-hi="40">All</button><button data-lo="-1" data-hi="1">Ground</button><button data-lo="1" data-hi="5">Mid</button><button data-lo="5" data-hi="40">High</button>
+          </div>
+          <div class="range"><input id="layer-lo" type="number" step="0.5" /> – <input id="layer-hi" type="number" step="0.5" /> m</div>
+        </div>
+        <div class="group">
+          <div class="label">Show</div>
+          <label class="check"><input type="checkbox" data-show="box" checked /> Boxes</label>
+          <label class="check"><input type="checkbox" data-show="spawn" checked /> Spawns</label>
+          <label class="check"><input type="checkbox" data-show="pickup" checked /> Pickups</label>
+          <label class="check"><input type="checkbox" data-show="pad" checked /> Pads</label>
+          <label class="check"><input type="checkbox" data-show="lamp" checked /> Lamps</label>
+          <label class="check"><input type="checkbox" id="show-arcs" checked /> Pad flights</label>
+          <label class="check"><input type="checkbox" id="show-labels" checked /> Height labels</label>
+          <label class="check"><input type="checkbox" id="show-nav" /> Nav graph <kbd>N</kbd></label>
+          <label class="check"><input type="checkbox" id="show-heat" checked /> Test heatmap <kbd>H</kbd></label>
+        </div>
+        <div class="legend" id="legend"></div>
+      </aside>
+      <section id="plan-wrap">
+        <canvas id="plan" tabindex="0"></canvas>
+        <div id="status"></div>
+      </section>
+      <div id="splitter" title="Drag to resize"></div>
+      <aside id="side">
+        <div id="preview">
+          <div class="pane-bar"><span>3D preview</span><span class="hint">drag orbit · right-drag pan · wheel zoom · dbl-click look</span><button id="btn-preview-toggle">Hide</button></div>
+          <div id="preview-error" class="hidden"></div>
+        </div>
+        <nav class="tabs">
+          <button data-tab="inspect" class="on">Inspector</button>
+          <button data-tab="map">Map</button>
+          <button data-tab="check">Validate</button>
+          <button data-tab="test">Test</button>
+        </nav>
+        <div class="tab" id="tab-inspect"></div>
+        <div class="tab hidden" id="tab-map"></div>
+        <div class="tab hidden" id="tab-check">
+          <div class="row">
+            <button id="btn-validate" class="accent" title="Build the nav graph and check the map (Shift+V)">Validate</button>
+            <button id="btn-symmetry" title="Check mirror symmetry only (instant)">Check symmetry</button>
+            <span id="validate-status" class="hint"></span>
+          </div>
+          <div id="issues"></div>
+        </div>
+        <div class="tab hidden" id="tab-test">
+          <div class="row">
+            <label>Length <select id="test-secs"><option value="30">30 s</option><option value="60" selected>60 s</option><option value="120">2 min</option><option value="300">5 min</option></select></label>
+            <label>Bots <select id="test-diff"><option value="easy">easy</option><option value="normal" selected>normal</option><option value="hard">hard</option></select></label>
+            <label>Per team <input id="test-size" type="number" min="1" max="16" step="1" /></label>
+            <label>Seed <input id="test-seed" type="number" value="1" /></label>
+          </div>
+          <div class="row">
+            <button id="btn-test" class="accent" title="Headless bot match in a worker (Shift+T)">Run bot match</button>
+            <div class="progress"><div id="test-bar"></div></div>
+            <span id="test-status" class="hint"></span>
+          </div>
+          <div id="test-results"></div>
+        </div>
+      </aside>
+    </div>
+    <div id="help" class="overlay hidden">
+      <div class="help-box">
+        <h2>Map designer <span class="hint">Esc / ? to close</span></h2>
+        <div class="cols">
+          <table>
+            <tr><th colspan="2">Tools</th></tr>
+            <tr><td>V B S P J L</td><td>Select · Box · Spawn · Pickup · Jump pad · Lamp</td></tr>
+            <tr><td>Drag (Select)</td><td>Move; Shift = one axis; Alt = no snap</td></tr>
+            <tr><td>Shift/Ctrl+click</td><td>Add to / remove from selection</td></tr>
+            <tr><td>Drag on empty</td><td>Box-select (Shift adds)</td></tr>
+            <tr><td>Handles</td><td>Resize boxes/pads · white dot: spawn facing (15° steps, Shift free) · cyan dot: pad launch</td></tr>
+            <tr><td>Right/middle drag, Space+drag</td><td>Pan · wheel zoom</td></tr>
+            <tr><td>Double-click</td><td>Look there in the 3D preview</td></tr>
+            <tr><th colspan="2">Edit</th></tr>
+            <tr><td>Ctrl+Z / Ctrl+Shift+Z</td><td>Undo / redo (also Ctrl+Y)</td></tr>
+            <tr><td>Ctrl+C / Ctrl+V</td><td>Copy / paste at the cursor</td></tr>
+            <tr><td>Ctrl+D</td><td>Duplicate</td></tr>
+            <tr><td>Del / Backspace</td><td>Delete</td></tr>
+            <tr><td>Ctrl+A / Esc</td><td>Select all / none</td></tr>
+            <tr><td>Arrows (Shift ×4)</td><td>Nudge by the snap step</td></tr>
+            <tr><td>PgUp / PgDn</td><td>Raise / lower by 0.5 m (Shift: 0.1)</td></tr>
+            <tr><td>R</td><td>Rotate selection 90°</td></tr>
+          </table>
+          <table>
+            <tr><th colspan="2">View</th></tr>
+            <tr><td>F / Home</td><td>Frame selection / whole map</td></tr>
+            <tr><td>1 2 3 4</td><td>Layer: all · ground · mid (1–5 m) · high (5 m+)</td></tr>
+            <tr><td>G</td><td>Cycle snap 0.5 / 1 / 2 m</td></tr>
+            <tr><td>N / H</td><td>Nav graph / test heatmap</td></tr>
+            <tr><td>M</td><td>Mirror x on/off</td></tr>
+            <tr><th colspan="2">Map</th></tr>
+            <tr><td>Ctrl+S</td><td>Save (browser storage)</td></tr>
+            <tr><td>Shift+V</td><td>Validate (nav graph, reachability, pads)</td></tr>
+            <tr><td>Shift+T</td><td>Headless bot match</td></tr>
+            <tr><td>?</td><td>This help</td></tr>
+          </table>
+        </div>
+        <p class="hint">
+          Plan colours: fill = height of the top surface (labels in m; "2.6–3" = floating slab), outline = team (blue Union, red Company), dashed = raised off the ground.
+          With mirror x on you edit freely; the other half (shaded) is generated with team colours and team spawns swapped. Faded = generated or outside the layer.
+          Custom maps live in this browser (localStorage "tethered.maps"); Play opens the game with ?map=custom:&lt;name&gt;.
+        </p>
+      </div>
+    </div>
+    <div id="toast"></div>
+    <script type="module" src="/src/editor/main.ts"></script>
+  </body>
+</html>
