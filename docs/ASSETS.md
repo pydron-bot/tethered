@@ -61,10 +61,32 @@ Layout: `blender/lib/kit.py` holds the hard-surface kit: bevelled boxes, cylinde
 - **Pickups:** `pickup_<kind>`, `glow` tinted to `PICKUP_GLOW`; the renderer keeps the glowing floor ring under each one.
 - **Dressing** (`Renderer.buildDressing`, no collision): `prop_jump_pad` on every pad (its `glow` pulses), a tether pod on every spawn point (frames re-tether inside them), two banners or company signs and two floodlights against each base's back wall (only on open, flat ground with headroom, found with collision rays), and ore carts fitted exactly over every `hauler` box (which then isn't drawn as a box). Static props are merged into one mesh per material.
 
+## Map kit (built and tested in the demo, not yet in the game)
+
+Maps are arbitrary boxes, including ones drawn in the map designer, so the kit skins boxes of any size instead of using fixed-size modules.
+
+- **Surface sets**, `public/assets/tex/<name>_{albedo,normal,orm}.jpg`, about 6 MB in total. Each is baked in Blender (`blender/lib/surfaces.py`) from a periodic high-detail tile: the geometry is rendered top-down for the normal, height, material-id and AO passes, and numpy composes the maps with wear. All of them tile seamlessly.
+  - The sets are `concrete` (4 m slabs), `cladding` (ribbed wall sheet, 4 m), `tread` (diamond plate, 2 m), `grating` (1 m), `plate` (riveted 2 x 1 m plates, 4 m), `corrugated` (container, 2 m) and `tank` (welded courses, 2 m).
+  - `tex/surfaces.json` gives each set's tile size: set `texture.repeat = 1 / tile`, because box UVs are in metres. It also says whether the set is near-white and meant to be tinted with `material.color`.
+  - ORM packs ambient occlusion in R, roughness in G and metalness in B, read through three.js's `aoMap`, `roughnessMap` and `metalnessMap`. Keep `metalness` at about 0.35: there is no environment map.
+  - Rebake one set with `blender ... build.py -- --only surfaces --surface tread,plate` (about 35 s per surface).
+- **Trim pieces**, `kit.glb` (one mesh per piece) plus `kit.json` (module length, stretch axis, notes): `edge_cap`, `railing`/`railing_post`, `stair_nosing`, `wall_column`/`column_base`, `wall_base`, `wall_pipes`, `wall_light`, `door_jamb`/`door_header`, `crate_rail`/`crate_corner` and `vent`.
+  - Every piece runs along local +X from its origin on the edge, faces outward along +Z, with +Y up.
+  - `stretch` pieces scale along that axis. Repeating pieces fit a whole number of modules to the edge.
+- **`src/kit/dress.ts`**: `dressMap(map, await loadKit())` returns a Group.
+  - It skins the boxes with merged meshes, one per surface and tint, using the same metre UVs as `boxGeometry()`. The kind-to-surface table is `LOOKS`; team decks, steps and catwalk sides take the team tint.
+  - It places trims as InstancedMeshes, but only on exposed edges. Each module is collision-tested against the other boxes, so there are no caps where a deck meets a wall, and no columns on the outside of perimeter walls.
+  - On both maps it comes to about 25-31 draw calls and 700-2,000 instances, built in about 0.1 s.
+- **Demo**: `kit-demo.html?map=terminal|yard|custom:<id>` (`?kit=0` shows the plain boxes, V cycles the views). `npx -y -p playwright@1.63.0 node tools/kit-shot.mjs shots/kit/x "?map=yard" 0,1,5` takes screenshots.
+- **Wiring it in** (code side): in `Renderer`, once the art has loaded, replace the box-building loop with the `dressMap` group.
+  - Skip `hauler` boxes in `dressMap`, because the ore carts already replace them.
+  - The light strips and signs can stay as they are.
+  - `railing` isn't placed on purpose: the sim has no railing collision, so a visual rail you can walk through would mislead players. Use it only where a wall or box already blocks the edge.
+
 ## Next up (art backlog)
 
 - Third-person weapons: the frame's built-in arm cannon stands in for every gun for now. If players should be able to see what an enemy is holding, add a per-weapon arm attachment at `muzzleR`.
-- Modular map kit (wall panels, catwalk grating, stairs, pressure doors, tower shells) sized to the sim's boxes, so the grey-box can be skinned without touching collision.
+- Map kit polish: large-scale variation so the 4 m concrete tile doesn't repeat visibly, half-resolution textures for slow devices, and roof and tank-top dressing (vents, hatches).
 - Base-ownership variants: Company floodlights and signage versus Union banners, graffiti and rigged work lights.
 - Frame damage states and LINK SEVERED wreck pieces.
 - Vehicles (Milestone 3).
