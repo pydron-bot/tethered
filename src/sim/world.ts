@@ -17,6 +17,7 @@ import {
   scale,
   sub,
   v3,
+  type Box,
   type V3,
 } from './math.ts';
 import {
@@ -36,6 +37,23 @@ import { BLADE, CARBINE, HYDRA, PISTOL, SCATTER, W, WEAPONS, RULES } from './wea
 export const TICK = 1 / 60;
 export const TEAM_NAMES = ['Local 9', 'Cassius Ore'] as const;
 export const HEAD_DROP = 0.42;
+/** Half-width of the head hitbox. */
+export const HEAD_HALF = 0.26;
+
+/** Hitscan head box (the top HEAD_DROP of the frame). Also drawn by the hitbox overlay. */
+export function headBox(q: { pos: V3; height: number }): Box {
+  const top = q.pos.y + q.height;
+  return { min: { x: q.pos.x - HEAD_HALF, y: top - HEAD_DROP, z: q.pos.z - HEAD_HALF }, max: { x: q.pos.x + HEAD_HALF, y: top, z: q.pos.z + HEAD_HALF } };
+}
+
+/** Hitscan body box (below the head). */
+export function torsoBox(q: { pos: V3; height: number }): Box {
+  const top = q.pos.y + q.height;
+  return { min: { x: q.pos.x - RADIUS, y: q.pos.y, z: q.pos.z - RADIUS }, max: { x: q.pos.x + RADIUS, y: top - HEAD_DROP, z: q.pos.z + RADIUS } };
+}
+
+/** Projectiles hit a frame's whole box, padded by this much. */
+export const PROJECTILE_PAD = 0.15;
 
 /** Dodge directions, relative to where the frame faces. */
 export const Dodge = { None: 0, Forward: 1, Back: 2, Left: 3, Right: 4 } as const;
@@ -714,12 +732,8 @@ export class World {
     let head = false;
     for (const q of this.players) {
       if (!q.alive || q === p || q.team === p.team) continue;
-      const top = q.pos.y + q.height;
-      const hb = { min: { x: q.pos.x - 0.26, y: top - HEAD_DROP, z: q.pos.z - 0.26 }, max: { x: q.pos.x + 0.26, y: top, z: q.pos.z + 0.26 } };
-      const bb = {
-        min: { x: q.pos.x - RADIUS, y: q.pos.y, z: q.pos.z - RADIUS },
-        max: { x: q.pos.x + RADIUS, y: top - HEAD_DROP, z: q.pos.z + RADIUS },
-      };
+      const hb = headBox(q);
+      const bb = torsoBox(q);
       const h1 = rayBox(eye, dir, hb, maxT);
       if (h1) {
         maxT = h1.t;
@@ -841,7 +855,7 @@ export class World {
       for (const q of this.players) {
         if (!q.alive || q.id === pr.owner) continue;
         if (pr.kind === 'emp' && q.team === pr.team) continue;
-        const bb = bodyBox(q.pos, q.height, RADIUS + 0.15);
+        const bb = bodyBox(q.pos, q.height, RADIUS + PROJECTILE_PAD);
         const h = rayBox(pr.pos, d, bb, tHit);
         if (h) {
           tHit = h.t;

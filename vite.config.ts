@@ -33,6 +33,11 @@ export default defineConfig({
   build: {
     chunkSizeWarningLimit: 800,
     rolldownOptions: {
+      // Every page of the site, one per line.
+      input: {
+        main: 'index.html',
+        lab: 'lab.html', // balance lab (src/lab/)
+      },
       output: {
         codeSplitting: { groups: [{ name: 'three', test: /node_modules[\\/]three[\\/]/ }] },
       },

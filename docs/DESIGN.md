@@ -267,6 +267,10 @@ gallery and both yards. Headless 8v8 bot matches run ~110 kills in 3 minutes
 with even scores; bots rarely climb to the crane-cab armour. Refinery Yard
 (4v4) stays available with `?map=yard` (and `npm run botmatch -- 180 normal 1 yard`).
 
+Dev tools (2026-12-07): in-game debug overlays (F2–F8: perf, nav graph, bot
+brains, hitboxes, pickup timers) and a balance lab (`lab.html`: batches of
+headless bot matches in Web Workers, A/B tuning comparisons, heatmaps).
+
 Next: Derek plays it; tune feel (movement speeds, damage, bot difficulty);
 then Milestone 2 (one base with an objective chain, roles, squads).
 

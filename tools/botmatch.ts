@@ -1,17 +1,25 @@
 // Headless all-bot match: `npm run botmatch -- [seconds] [difficulty] [seed] [map]`.
 // Prints the score, per-bot stats and how kills were made: a quick balance and
-// bot-behaviour check without a browser.
+// bot-behaviour check without a browser. `--json` prints the balance report
+// (src/sim/report.ts, the same numbers the balance lab aggregates) instead.
 
 import type { Difficulty } from '../src/sim/bot.ts';
 import { accuracy, computeAwards, favouriteWeapon } from '../src/sim/feats.ts';
 import { Match } from '../src/sim/match.ts';
+import { runReport } from '../src/sim/report.ts';
 import { WEAPONS } from '../src/sim/weapons.ts';
 import { TEAM_NAMES, TICK } from '../src/sim/world.ts';
 
-const secs = Number(process.argv[2] ?? 180);
-const diff = (process.argv[3] ?? 'normal') as Difficulty;
-const seed = Number(process.argv[4] ?? 1);
-const map = process.argv[5]; // e.g. yard (default: the default map)
+const json = process.argv.includes('--json');
+const argv = process.argv.filter((a) => a !== '--json');
+const secs = Number(argv[2] ?? 180);
+const diff = (argv[3] ?? 'normal') as Difficulty;
+const seed = Number(argv[4] ?? 1);
+const map = argv[5]; // e.g. yard (default: the default map)
+if (json) {
+  console.log(JSON.stringify(runReport({ seconds: secs, difficulty: diff, seed, map }), null, 1));
+  process.exit(0);
+}
 
 const t0 = performance.now();
 const m = new Match({ difficulty: diff, humanTeam: -1, seed, timeLimit: secs + 10, scoreLimit: 999, map });
