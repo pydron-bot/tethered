@@ -21,7 +21,7 @@ Layout: `blender/lib/kit.py` holds the hard-surface kit: bevelled boxes, cylinde
 - 1 unit = 1 m. Models face three.js **-Z** (Blender +Y). Y is up.
 - Origin sits at the feet or base (frames and props) or at the centre (pickups), and at the stand-in's origin for viewmodels.
 - **Materials are looked up by name**, so the code can recolour, flash or pulse them without knowing the mesh layout. Clone materials per instance before changing them.
-- Metalness is kept at or below 0.55 and emissive strength at or below 3 (KHR_materials_emissive_strength), because the game has no environment map and uses ACES. Higher metalness renders near-black, and stronger emission blows out to white.
+- Metalness was kept at or below 0.55 and emissive strength at or below 3 (KHR_materials_emissive_strength) while the game had no environment map. Since 0.14.0 the scene has one (`src/client/sky.ts` `buildEnvironment`), so higher metalness now reflects the night sky and floodlights instead of going black; check new values in the game, not only Cycles. Emission above about 1.1 crosses the bloom threshold (`src/client/post.ts` `LOOK`): keep big glowing areas modest or they bloom into a white smear.
 - Textures: a near-white worn-paint `wear` map is multiplied by the material colour, so `material.color` still sets the livery. `hazard` is a striped map. Decals (`decal_*`, banners and signs) are alpha-blended one-sided quads.
 
 ## Inventory and node contract
@@ -71,7 +71,7 @@ Maps are arbitrary boxes, including ones drawn in the map designer, so the kit s
 - **Surface sets**, `public/assets/tex/<name>_{albedo,normal,orm}.jpg`, about 6 MB in total. Each is baked in Blender (`blender/lib/surfaces.py`) from a periodic high-detail tile: the geometry is rendered top-down for the normal, height, material-id and AO passes, and numpy composes the maps with wear. All of them tile seamlessly.
   - The sets are `concrete` (4 m slabs), `cladding` (ribbed wall sheet, 4 m), `tread` (diamond plate, 2 m), `grating` (1 m), `plate` (riveted 2 x 1 m plates, 4 m), `corrugated` (container, 2 m) and `tank` (welded courses, 2 m).
   - `tex/surfaces.json` gives each set's tile size: set `texture.repeat = 1 / tile`, because box UVs are in metres. It also says whether the set is near-white and meant to be tinted with `material.color`.
-  - ORM packs ambient occlusion in R, roughness in G and metalness in B, read through three.js's `aoMap`, `roughnessMap` and `metalnessMap`. Keep `metalness` at about 0.35: there is no environment map.
+  - ORM packs ambient occlusion in R, roughness in G and metalness in B, read through three.js's `aoMap`, `roughnessMap` and `metalnessMap`. `metalness` around 0.35 was tuned before the environment map existed; it can go higher now (check in game).
   - Rebake one set with `blender ... build.py -- --only surfaces --surface tread,plate` (about 35 s per surface).
 - **Trim pieces**, `kit.glb` (one mesh per piece) plus `kit.json` (module length, stretch axis, notes): `edge_cap`, `railing`/`railing_post`, `stair_nosing`, `wall_column`/`column_base`, `wall_base`, `wall_pipes`, `wall_light`, `door_jamb`/`door_header`, `crate_rail`/`crate_corner` and `vent`.
   - Every piece runs along local +X from its origin on the edge, faces outward along +Z, with +Y up.

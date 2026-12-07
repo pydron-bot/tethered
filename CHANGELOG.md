@@ -7,6 +7,17 @@ that the top entry matches `package.json`.
 
 Entry format: `## x.y.z — YYYY-MM-DD — Title`, then `- ` bullet lines (plain text, `**bold**` allowed).
 
+## 0.14.0 — 2026-12-07 — A new look
+
+- **The world has real lighting now.** Metal plating reflects the night sky and the floodlights instead of going flat and dark, and shadows get soft fill light, so you can see into them.
+- **Glow and bloom.** Light strips, visors, jump pads, muzzle flashes, tracers, rail trails and explosions now glow properly.
+- **Ambient occlusion** (Graphics: High) shades the corners and contact points, so crates, frames and stairs sit on the ground instead of floating on it.
+- **A new sky.** A warm sodium haze sits on the horizon above the ore works. Beyond the walls is a refinery skyline: smoke stacks with red aviation lights and drifting smoke, gantry cranes, tank farms and lit windows. The gas giant is lit by its sun, with a hazy rim. Distant parts of the map now fade into the haze instead of into black.
+- **Softer base lights.** The team floodlights no longer wash the whole base in red or blue.
+- **Combat leaves marks.** Shots throw streaking sparks and leave glowing pits in the wall that cool to soot. Grenades, mortars and rockets scorch the floor and send a shockwave ring along it.
+- New **Graphics** setting on the menu: High (desktop default), Medium (phones and tablets) or Low (no effects, for slow devices).
+- Fixed the integrity number overlapping its bar on the HUD.
+
 ## 0.13.0 — 2026-12-07 — Bots with human senses
 
 - **Bots have to notice you now.** They used to see anyone in their field of view the instant you had line of sight. Now spotting takes a moment. They're quick if you're right in front of them, close, moving or shooting, and slow if you're at the edge of their vision, far off, or keeping still. If you're crouched and still, a bot can look right past you.

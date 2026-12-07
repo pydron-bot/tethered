@@ -120,7 +120,7 @@ body.touch .dev-links { display: none; }
 .feedrow.fade { opacity: 0; }
 
 .vitals { position: absolute; left: 22px; bottom: 22px; display: flex; flex-direction: column; gap: 6px; width: 300px; }
-.vrow { display: grid; grid-template-columns: 82px 46px 1fr; align-items: center; gap: 8px; font-size: 12px; letter-spacing: 0.1em; color: var(--dim); }
+.vrow { display: grid; grid-template-columns: 82px 66px 1fr; align-items: center; gap: 8px; font-size: 12px; letter-spacing: 0.1em; color: var(--dim); }
 .vnum { font-size: 22px; color: var(--ink); text-align: right; font-variant-numeric: tabular-nums; }
 .vrow.health .vnum { font-size: 38px; }
 .vbar { height: 8px; background: rgba(255, 255, 255, 0.08); }
