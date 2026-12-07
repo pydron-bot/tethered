@@ -1,0 +1,173 @@
+# TETHER — Design
+
+A fast multiplayer browser FPS. Arena speed and weapon feel in the spirit of the
+original Unreal Tournament; squads, base assaults, vehicles and ranks in the
+spirit of the original Planetside. Multiplayer only, and the bots are the
+centrepiece: most matches are one human plus bots.
+
+Status: brainstorming (started 2026-12-06). Everything here is a starting
+point, and the numbers are first guesses to tune in play.
+
+## Pillars
+
+1. **Twitchy and skillful.** Big health pools, fast movement, dodges, weapons with
+   real alt-fires. Fights are won by movement and aim, not by who saw whom first.
+2. **The bots are the game.** Bots should play like good human players: they use
+   weapons properly, flank, control pickups, follow squad orders and fight over
+   objectives. They get harder by making better decisions, never by aiming like an aimbot.
+3. **Every match matters.** Matches feed a persistent war over a sector map.
+4. **Readable chaos.** Every weapon, effect and objective reads clearly at speed.
+
+## Setting
+
+Players are **operators** remote-piloting combat **frames** (humanoid combat
+shells). Mining corporations fight over orbital mining colonies with frames
+instead of people. When a frame is destroyed the operator's link is cut and
+they **re-tether** into a fresh frame at a spawn point. That gives an in-world
+reason for fast respawns, swapping loadouts at spawn, and bots fighting
+alongside humans (some frames are AI-run).
+
+Vocabulary: frame, operator, tether / re-tether, link severed (death), uplink spine.
+
+## Format (decided)
+
+- **8v8.** Bots fill every empty slot; humans replace bots as they join.
+- Players: mostly solo (Derek) against and alongside bots, sometimes friends.
+- Matches run **10–20 minutes** over one sector. The result moves the front line
+  on the campaign map.
+
+## Combat basics (decided / proposed)
+
+- **Health:** 100 frame integrity + up to 100 armour plating. Overshield pickup
+  can take the total to 200 (decays back down over time).
+- **Headshots: big bonus** (decided). Proposed: ×2 for most weapons, ×2.5 for
+  the rail rifle (a charged rail-rifle headshot kills from full health
+  without overshield). Shotgun pellets get a smaller bonus (×1.25) so close
+  range stays about positioning.
+- **Self damage: yes** (decided). Your own explosives hurt you (proposed 50% of normal damage).
+- **No rocket jumping** (decided). Explosions do not push their owner. Knockback
+  on *other* players stays.
+- **Movement:** run, jump, double-tap dodge (ground and wall), crouch-slide.
+  Tuning target: UT-fast.
+- **Loadout:** see below. Spawn with blade + sidearm + role primary + role
+  throwable; power weapons are map pickups.
+
+## Arsenal
+
+Futuristic versions of the classic weapon set. Every weapon has an alt-fire
+that does something different, not just a stronger shot.
+
+### Carry rules
+- **Always:** Arc Blade, Coil Pistol.
+- **Role primary at spawn:** Flechette SMG, Scatter Cannon or Pulse Carbine.
+- **Map pickups (respawn on a timer, contested spots):** Rail Rifle, Hydra
+  Launcher, Arc Mortar.
+- **One throwable slot,** role sets the starting type, more can be picked up.
+
+### Weapons
+
+| Classic | TETHER | Primary | Alt-fire |
+|---|---|---|---|
+| Combat knife | **Arc Blade** — energy-edged blade | Fast slash (~40) | **Lunge:** short dash-stab (~65). From behind it cuts the **uplink spine**: instant kill |
+| Pistol | **Coil Pistol** — magnetic slug thrower | Accurate semi-auto (~22) | **Fan fire:** dumps the magazine fast, wide spread |
+| SMG | **Flechette SMG** | High-RoF darts (~9 each), strong close to mid range | **Ricochet darts:** a few seconds of darts that bounce once off surfaces |
+| Shotgun | **Scatter Cannon** — plasma scatter | Wide burst (10 × ~10) | **Breach slug:** tight heavy shot (~70), big knockback on the target |
+| Assault rifle | **Pulse Carbine** | Full-auto pulse rounds (~14) | **EMP charge:** underbarrel grenade, strips armour and overshield, briefly slows vehicles and scrambles the target's HUD |
+| Sniper rifle | **Rail Rifle** (pickup) | Charge-to-fire rail slug (60 → 110 at full charge) | **Optics:** zoom; while zoomed, thermal shows frames through smoke. Every shot leaves a visible rail trail that gives away the shooter |
+| Rocket launcher | **Hydra Launcher** (pickup) | Single micro-missile (~100 direct, splash) | **Load up to 3**, release as a spread, or a tight cluster if aim is held |
+| Grenade launcher | **Arc Mortar** (pickup) | Bouncing charges, burst on a timer | **Sticky mode:** charges stick to walls, frames and vehicles. Alt again detonates them by hand |
+| Frag grenade | **Shard Grenade** | Throw (~100 splash) | Underhand roll |
+| Flashbang | **Overload Grenade** | Sensor overload: optics white out and fill with static, HUD drops out | Cook to shorten the fuse |
+| Smoke grenade | **Haze Canister** | Smoke cloud | **Chaff haze:** also scrambles radar, turret targeting and lock-ons inside it |
+| Proximity mine | **Tripmine** | Plant; arms after 1 s; triggers on proximity | **Wire mode:** laser line to the nearest surface |
+
+### Bots and weapons
+Each weapon ships with bot knowledge: when it is the right choice (range,
+indoor/outdoor, the target's armour), combos (Overload then push with the
+Scatter Cannon; Haze then cross open ground), and counters (dodge an incoming
+Hydra, spot a tripwire laser and route around it, stop standing still near a
+rail trail).
+
+## Frame flavour
+
+Because every body is a remotely piloted machine, damage and status effects are
+shown as **signal and sensor failures** instead of blood and pain. This is mostly
+presentation and costs little gameplay work:
+
+- **Low integrity:** screen static, scanline tearing and audio crackle instead of
+  red blood vignette.
+- **Headshots:** the head is the frame's sensor package, so it's the weak point and
+  that explains the big bonus. A headshot kill pops the optics.
+- **Arc Blade backstab:** severs the uplink spine on the frame's back, the
+  in-world reason for the instant kill. The spine is visible on every frame model.
+- **Overload / EMP:** sensor overload and HUD corruption, not a human being dazzled.
+- **Death:** "LINK SEVERED". The killcam is the dead frame's last camera feed.
+- **Respawn:** "RE-TETHERING…" with a short boot-up sequence as you come online.
+- **Comms:** voice and text pings sound like radio links.
+
+## Bases and objectives (later milestone)
+
+Each sector holds 1–3 bases with layered objectives: outer turrets → shield
+generator → control console hack. Bases have spawn tubes and vehicle pads;
+destroying or holding them decides fights. Holding neighbouring sectors grants
+perks (faster vehicle respawn, extra role, better start position).
+
+## Roles
+
+Assault, Engineer (repairs, deploys turrets, plants Tripmines), Infiltrator
+(hacks consoles, short cloak, Arc Blade focus), Support (repairs other frames,
+resupplies ammo). Role picks the starting primary and throwable.
+
+## Vehicles (later milestone)
+
+Scout bike (1 seat), light APC (driver + gunner, deploys as a mobile spawn),
+heavy tank (driver + gunner). Maybe a gunship much later.
+
+## Squads and command (later milestone)
+
+Squads of 4–5 with waypoints, pings and squad spawn on the leader or a
+deployed APC. The squad leader can give **bot squadmates orders** (hold, follow,
+attack target, mount vehicle). Optional faction commander: sector map,
+priority objectives, limited orbital strike or supply drop.
+
+## Progression (later milestone)
+
+XP mostly from objectives, repairs, transport and following orders, with kills
+worth less. Ranks unlock **side-grades, not power** (alt-fire variants,
+cosmetics, implant slots). Separate command rank unlocks squad leader, then commander.
+
+## Bots
+
+- **Two layers:** a strategic faction brain (objectives, force split, reacting to
+  losses) and a tactical brain per bot (cover, flank, retreat, grab armour
+  before pushing, weapon choice).
+- **Squad behaviour:** suppress while one flanks, cover each other, board
+  vehicles together.
+- **Personalities:** aggressive, cautious, marksman, objective-focused. Named and persistent.
+- **Difficulty from decisions,** not aim.
+- **Map learning:** log where fights and deaths happen; feed it back into where
+  bots look and push.
+
+## Tech (proposed)
+
+- Same stack as the other browser games: three.js + TypeScript (strict) + Vite + Vitest.
+- **One authoritative simulation** with a fixed tick and no rendering
+  knowledge. Solo play runs it in a Web Worker; friends' matches run it on a
+  server (hive2 is a candidate). The client does prediction and lag compensation.
+- Bots run inside the simulation, so they behave the same in solo and online play.
+
+## Build order (decided)
+
+1. **Arena prototype:** movement, 3 weapons with alt-fires, 1 small map,
+   authoritative sim, first bot brain. Gate: it's fun against bots.
+2. One base with an objective chain, roles, squads, bot squad orders.
+3. Vehicles (bike + APC first).
+4. Campaign map, persistence, ranks.
+5. Commander role, more sectors, polish.
+
+## Open questions
+
+- Which 3 weapons go in the prototype? (Suggest Pulse Carbine, Scatter Cannon, Hydra.)
+- Art direction for frames and maps.
+- Faction names and identities (two corporations? three?).
+- Where friends' matches are hosted and how they join.
