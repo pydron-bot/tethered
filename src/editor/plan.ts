@@ -2,15 +2,19 @@
 // world z (a true top view, looking down -y). Height shows as fill colour and
 // labels; mirrored (generated) entities are drawn faded and select their source.
 
+import { OBJECTIVES } from '../sim/assault.ts';
 import type { GameMap } from '../sim/map.ts';
 import type { Box, V3 } from '../sim/math.ts';
 import { Collider } from '../sim/physics.ts';
-import { entBounds, entKey, findEnt, isGhost, KIND_HEIGHTS, PICKUP_RESPAWN, translate, type EBox, type EntKey, type EntType, type EPad, type ESpawn, type GenRef } from './doc.ts';
+import { entBounds, entKey, findEnt, isGhost, KIND_HEIGHTS, PICKUP_RESPAWN, stageBox, translate, type EBox, type EntKey, type EntType, type EPad, type ESpawn, type GenRef } from './doc.ts';
 import { fmt, heightColor, padFlight, snap, type Flight } from './geom.ts';
 import type { EditorState } from './state.ts';
 import { wrapAngle, type Flip } from './symmetry.ts';
 
 const TEAM_CSS = ['#4f8cff', '#ff5a5a'];
+const GATE_CSS = '#b070ff';
+const OBJ_CSS = '#ffd27a';
+const SRC: Flip = { x: false, z: false };
 const PICKUP_CSS: Record<string, [string, string]> = {
   health: ['#5fd47a', 'H'],
   armour: ['#ffb347', 'A'],
@@ -32,7 +36,7 @@ type Drag =
   | { kind: 'move'; start: { x: number; z: number }; ref: { x: number; z: number }; flip: Flip; applied: { x: number; z: number } }
   | { kind: 'handle'; key: EntKey; handle: Handle }
   | { kind: 'marquee'; sx: number; sy: number; ex: number; ey: number; add: boolean }
-  | { kind: 'create'; type: 'box' | 'pad'; x0: number; z0: number; x1: number; z1: number };
+  | { kind: 'create'; type: 'box' | 'pad' | 'gate'; x0: number; z0: number; x1: number; z1: number };
 
 /** How long (s) the launch handle projects the pad's horizontal launch speed. */
 const LAUNCH_HANDLE_T = 0.5;
@@ -176,12 +180,19 @@ export class PlanView {
     const m = st.built.map;
     const r = this.pickRadius();
     const near = (p: V3) => Math.hypot(p.x - w.x, p.z - w.z) <= r && st.inLayer(p.y, p.y);
+    const asl = st.doc.mode === 'assault';
+    if (asl && st.layers.show.stage) for (const sg of st.doc.stages) if (near(sg.pos)) return this.hit({ type: 'stage', uid: sg.uid, flip: SRC });
     if (st.layers.show.lamp) for (let i = m.lamps.length - 1; i >= 0; i--) if (near(m.lamps[i])) return this.hit(st.built.lamps[i]);
     if (st.layers.show.spawn)
       for (let t = 1; t >= 0; t--) for (let i = m.spawns[t].length - 1; i >= 0; i--) if (near(m.spawns[t][i].pos)) return this.hit(st.built.spawns[t][i]);
     if (st.layers.show.pickup) for (let i = m.pickups.length - 1; i >= 0; i--) if (near(m.pickups[i].pos)) return this.hit(st.built.pickups[i]);
     const inside = (b: Box) => w.x >= b.min.x && w.x <= b.max.x && w.z >= b.min.z && w.z <= b.max.z;
     if (st.layers.show.pad) for (let i = m.pads.length - 1; i >= 0; i--) if (inside(m.pads[i].zone) && st.inLayer(m.pads[i].zone.min.y, m.pads[i].zone.max.y)) return this.hit(st.built.pads[i]);
+    if (asl && st.layers.show.gate)
+      for (let i = st.doc.gates.length - 1; i >= 0; i--) {
+        const g = st.doc.gates[i];
+        if (inside(g) && st.inLayer(g.min.y, g.max.y)) return this.hit({ type: 'gate', uid: g.uid, flip: SRC });
+      }
     if (!st.layers.show.box) return null;
     // Topmost box under the cursor; among equal tops, the smallest.
     let best = -1;
@@ -209,7 +220,7 @@ export class PlanView {
     if (sel.length !== 1) return [];
     const { key, type, ent } = sel[0];
     const out: { key: EntKey; handle: Handle; sx: number; sy: number }[] = [];
-    if (type === 'box' || type === 'pad') {
+    if (type === 'box' || type === 'pad' || type === 'gate') {
       const b = entBounds(type, ent);
       for (const xs of [-1, 0, 1] as const)
         for (const zs of [-1, 0, 1] as const) {
@@ -251,7 +262,7 @@ export class PlanView {
     if (e.button !== 0) return;
     const w = this.toWorld(sx, sy);
     const step = e.altKey ? 0 : st.snapStep;
-    if (st.tool === 'box' || st.tool === 'pad') {
+    if (st.tool === 'box' || st.tool === 'pad' || st.tool === 'gate') {
       const x = snap(w.x, step);
       const z = snap(w.z, step);
       this.drag = { kind: 'create', type: st.tool, x0: x, z0: z, x1: x, z1: z };
@@ -442,12 +453,16 @@ export class PlanView {
     if (st.layers.show.pickup) m.pickups.forEach((x, i) => take(st.built.pickups[i], pt(x.pos)));
     if (st.layers.show.spawn) m.spawns.forEach((t, ti) => t.forEach((x, i) => take(st.built.spawns[ti][i], pt(x.pos))));
     if (st.layers.show.lamp) m.lamps.forEach((x, i) => take(st.built.lamps[i], pt(x)));
+    if (st.doc.mode === 'assault') {
+      if (st.layers.show.gate) for (const g of st.doc.gates) take({ type: 'gate', uid: g.uid, flip: SRC }, g);
+      if (st.layers.show.stage) for (const sg of st.doc.stages) take({ type: 'stage', uid: sg.uid, flip: SRC }, pt(sg.pos));
+    }
     return [...keys];
   }
 
   // ------------------------------------------------------------ creating
 
-  private createRect(type: 'box' | 'pad', x0: number, z0: number, x1: number, z1: number): void {
+  private createRect(type: 'box' | 'pad' | 'gate', x0: number, z0: number, x1: number, z1: number): void {
     const st = this.st;
     const g = this.groundAt((x0 + x1) / 2, (z0 + z1) / 2);
     let key: EntKey = '';
@@ -458,6 +473,10 @@ export class PlanView {
         const y0 = base ?? g;
         d.boxes.push({ uid, kind: st.newKind, team: st.newTeam, min: { x: x0, y: y0, z: z0 }, max: { x: x1, y: y0 + hgt, z: z1 } });
         key = entKey('box', uid);
+      } else if (type === 'gate') {
+        // A doorway-high shield; opens (for the attackers) when stage 2 starts, by default.
+        d.gates.push({ uid, min: { x: x0, y: g, z: z0 }, max: { x: x1, y: g + 3.5, z: z1 }, opens: d.stages[1]?.uid ?? 0 });
+        key = entKey('gate', uid);
       } else {
         const cx = (x0 + x1) / 2;
         d.pads.push({ uid, zone: { min: { x: x0, y: g - 0.1, z: z0 }, max: { x: x1, y: g + 0.3, z: z1 } }, launch: { x: cx > 0 ? -7 : cx < 0 ? 7 : 0, y: 14, z: 0 } });
@@ -475,7 +494,10 @@ export class PlanView {
       const uid = d.nextUid++;
       if (tool === 'spawn') {
         const team = st.newTeam >= 0 ? st.newTeam : x < 0 ? 0 : 1;
-        d.spawns.push({ uid, team, pos: { x, y, z }, yaw: x > 0 ? Math.PI / 2 : x < 0 ? -Math.PI / 2 : 0 });
+        const sp: ESpawn = { uid, team, pos: { x, y, z }, yaw: x > 0 ? Math.PI / 2 : x < 0 ? -Math.PI / 2 : 0 };
+        // Attack/defend: it serves the stage being worked on (or all of them).
+        if (d.mode === 'assault') sp.stages = st.stageView ? [st.stageView] : d.stages.map((x) => x.uid);
+        d.spawns.push(sp);
         key = entKey('spawn', uid);
       } else if (tool === 'pickup') {
         d.pickups.push({ uid, kind: st.newPickup, pos: { x, y, z }, respawn: PICKUP_RESPAWN[st.newPickup] });
@@ -568,6 +590,8 @@ export class PlanView {
       }
     }
     ctx.globalAlpha = 1;
+
+    if (st.doc.mode === 'assault') this.drawAssaultUnder();
 
     if (L.nav && st.nav) this.drawNav();
     if (L.heat && st.test) this.drawHeat();
@@ -671,11 +695,14 @@ export class PlanView {
     }
 
     // Spawns.
+    const asl = st.doc.mode === 'assault';
     if (L.show.spawn) {
       m.spawns.forEach((team, t) =>
         team.forEach((s, i) => {
           const ref = st.built.spawns[t][i];
-          const on = st.inLayer(s.pos.y, s.pos.y);
+          const src = asl ? (findEnt(st.doc, st.refKey(ref)) as ESpawn | undefined) : undefined;
+          const inStage = !asl || !st.stageView || !!src?.stages?.includes(st.stageView);
+          const on = st.inLayer(s.pos.y, s.pos.y) && inStage;
           const [sx, sy] = this.toScreen(s.pos.x, s.pos.z);
           const r = Math.min(9, Math.max(4, 0.45 * this.scale));
           const len = Math.min(60, Math.max(12, 1.8 * this.scale));
@@ -711,6 +738,16 @@ export class PlanView {
             ctx.textBaseline = 'top';
             ctx.fillText(`y${fmt(s.pos.y)}`, sx + r + 1, sy + 1);
           }
+          if (asl && src && (this.scale > 3 || !src.stages?.length)) {
+            // Which stages it serves ("1 2"); red "–" when none (unused in attack/defend).
+            const nums = st.doc.stages.map((x, k) => (src.stages?.includes(x.uid) ? k + 1 : 0)).filter(Boolean);
+            ctx.globalAlpha = on ? 1 : 0.3;
+            ctx.fillStyle = nums.length ? '#e9e6dd' : '#ff4d4d';
+            ctx.font = 'bold 9px ui-monospace, monospace';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'bottom';
+            ctx.fillText(nums.length ? nums.join(' ') : '–', sx + r + 1, sy - 1);
+          }
         }),
       );
       ctx.globalAlpha = 1;
@@ -739,6 +776,8 @@ export class PlanView {
       });
       ctx.globalAlpha = 1;
     }
+
+    if (asl) this.drawStages();
 
     // Issue markers from the last validation.
     if (!st.resultsStale || st.issues.length) {
@@ -783,7 +822,7 @@ export class PlanView {
     if (d?.kind === 'create') {
       const [x0, y0] = this.toScreen(Math.min(d.x0, d.x1), Math.min(d.z0, d.z1));
       const [x1, y1] = this.toScreen(Math.max(d.x0, d.x1), Math.max(d.z0, d.z1));
-      ctx.fillStyle = d.type === 'pad' ? 'rgba(63,224,255,0.25)' : 'rgba(255,179,71,0.25)';
+      ctx.fillStyle = d.type === 'pad' ? 'rgba(63,224,255,0.25)' : d.type === 'gate' ? 'rgba(176,112,255,0.3)' : 'rgba(255,179,71,0.25)';
       ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
       ctx.strokeStyle = '#ffb347';
       ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
@@ -828,6 +867,134 @@ export class PlanView {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'bottom';
     ctx.fillText('+x →   +z ↓   (top view)', 8, this.h - 6);
+  }
+
+  /** Attack/defend, under the pads and spawns: gates, and each stage's objective box marked. */
+  private drawAssaultUnder(): void {
+    const { ctx, st } = this;
+    const L = st.layers;
+    const d = st.doc;
+    if (L.show.gate) {
+      for (const g of d.gates) {
+        const on = st.inLayer(g.min.y, g.max.y);
+        const [x0, y0] = this.toScreen(g.min.x, g.min.z);
+        const [x1, y1] = this.toScreen(g.max.x, g.max.z);
+        const selected = st.selection.has(entKey('gate', g.uid));
+        ctx.globalAlpha = on ? 1 : 0.15;
+        ctx.fillStyle = 'rgba(176,112,255,0.35)';
+        ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+        ctx.strokeStyle = selected ? '#ffb347' : GATE_CSS;
+        ctx.lineWidth = selected ? 2 : 1.5;
+        ctx.setLineDash([3, 2]);
+        ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+        ctx.setLineDash([]);
+        if (on && L.labels) {
+          const i = d.stages.findIndex((s) => s.uid === g.opens);
+          ctx.fillStyle = '#e4d2ff';
+          ctx.font = 'bold 10px ui-monospace, monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          const tx = (x0 + x1) / 2;
+          const ty = (y0 + y1) / 2;
+          const label = i < 0 ? '⊘' : `→${i + 1}`;
+          // Thin gates: put the label beside them.
+          if (x1 - x0 < 18 && y1 - y0 < 18) ctx.fillText(label, tx, y0 - 7);
+          else ctx.fillText(label, tx, ty);
+        }
+      }
+    }
+    if (L.show.stage) {
+      d.stages.forEach((sg, k) => {
+        const b = stageBox(d, sg);
+        if (!b) return;
+        const faded = st.stageView && st.stageView !== sg.uid;
+        const [x0, y0] = this.toScreen(b.min.x, b.min.z);
+        const [x1, y1] = this.toScreen(b.max.x, b.max.z);
+        ctx.globalAlpha = faded ? 0.35 : 1;
+        ctx.strokeStyle = OBJ_CSS;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x0 - 2, y0 - 2, x1 - x0 + 4, y1 - y0 + 4);
+        this.badge(x0 - 2, y0 - 2, String(k + 1));
+      });
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /** Attack/defend, on top: each stage's work spot (draggable) and the zone it's worked from. */
+  private drawStages(): void {
+    const { ctx, st } = this;
+    if (!st.layers.show.stage) return;
+    const d = st.doc;
+    d.stages.forEach((sg, k) => {
+      const b = stageBox(d, sg);
+      const selected = st.selection.has(entKey('stage', sg.uid));
+      const faded = st.stageView && st.stageView !== sg.uid && !selected;
+      const on = st.inLayer(sg.pos.y, sg.pos.y);
+      ctx.globalAlpha = faded || !on ? 0.3 : 1;
+      const [sx, sy] = this.toScreen(sg.pos.x, sg.pos.z);
+      // Zone: the console's hack radius around the spot; the generator's repair range around the box.
+      ctx.strokeStyle = 'rgba(255,210,122,0.7)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      if (b?.kind === 'console') ctx.arc(sx, sy, OBJECTIVES.hackRadius * this.scale, 0, Math.PI * 2);
+      else if (b) {
+        const R = OBJECTIVES.repairRange;
+        const [x0, y0] = this.toScreen(b.min.x - R, b.min.z - R);
+        const [x1, y1] = this.toScreen(b.max.x + R, b.max.z + R);
+        ctx.roundRect(x0, y0, x1 - x0, y1 - y0, R * this.scale);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // A line from the spot to its box, so a stray spot is easy to see.
+      if (b) {
+        const [cx, cz] = this.toScreen((b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2);
+        ctx.strokeStyle = 'rgba(255,210,122,0.5)';
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(cx, cz);
+        ctx.stroke();
+      }
+      // The spot: a diamond with the stage number.
+      const r = selected ? 10 : 8;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - r);
+      ctx.lineTo(sx + r, sy);
+      ctx.lineTo(sx, sy + r);
+      ctx.lineTo(sx - r, sy);
+      ctx.closePath();
+      ctx.fillStyle = '#0b0c10';
+      ctx.fill();
+      ctx.strokeStyle = selected ? '#ffffff' : b ? OBJ_CSS : '#ff4d4d';
+      ctx.lineWidth = selected ? 3 : 2;
+      ctx.stroke();
+      ctx.fillStyle = b ? OBJ_CSS : '#ff4d4d';
+      ctx.font = 'bold 10px ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(k + 1), sx, sy + 0.5);
+      if (st.layers.labels && this.scale > 2) {
+        ctx.fillStyle = b ? '#f3e3bd' : '#ff8080';
+        ctx.font = '10px ui-monospace, monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText(b ? sg.name : `${sg.name}: no objective box`, sx + r + 3, sy);
+      }
+    });
+    ctx.globalAlpha = 1;
+  }
+
+  /** A small numbered tag at a screen point. */
+  private badge(x: number, y: number, text: string): void {
+    const { ctx } = this;
+    ctx.fillStyle = OBJ_CSS;
+    ctx.beginPath();
+    ctx.arc(x, y, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0b0c10';
+    ctx.font = 'bold 10px ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x, y + 0.5);
   }
 
   private drawGrid(): void {

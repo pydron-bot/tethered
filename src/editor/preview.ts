@@ -193,8 +193,9 @@ export class Preview {
     const st = this.st;
     for (const s of st.selected()) {
       const b = entBounds(s.type, s.ent);
-      const pad = s.type === 'box' || s.type === 'pad' ? 0.03 : 0.5;
-      const box = new THREE.Box3(new THREE.Vector3(b.min.x - pad, b.min.y - (s.type === 'box' ? pad : 0), b.min.z - pad), new THREE.Vector3(b.max.x + pad, b.max.y + (s.type === 'box' ? pad : 2), b.max.z + pad));
+      const solid = s.type === 'box' || s.type === 'gate';
+      const pad = solid || s.type === 'pad' ? 0.03 : 0.5;
+      const box = new THREE.Box3(new THREE.Vector3(b.min.x - pad, b.min.y - (solid ? pad : 0), b.min.z - pad), new THREE.Vector3(b.max.x + pad, b.max.y + (solid ? pad : 2), b.max.z + pad));
       this.selGroup.add(new THREE.Box3Helper(box, new THREE.Color(0xffb347)));
     }
     // Mirror ghosts of the selection, fainter.

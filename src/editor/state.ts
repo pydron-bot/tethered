@@ -2,12 +2,12 @@
 // and view settings. UI modules call `change()` to edit and listen with `on()`.
 
 import type { BoxKind, PickupKind } from '../sim/map.ts';
-import { buildMap, entKey, findEnt, listOf, parseKey, type AnyEnt, type Built, type EditorDoc, type EntKey, type EntType, type GenRef } from './doc.ts';
+import { buildMap, entKey, ENT_TYPES, findEnt, listOf, parseKey, type AnyEnt, type Built, type EditorDoc, type EntKey, type EntType, type GenRef } from './doc.ts';
 import { History } from './history.ts';
 import type { PlaytestResult } from './playtest.ts';
 import type { Issue, NavSummary } from './validate.ts';
 
-export type Tool = 'select' | 'box' | 'spawn' | 'pickup' | 'pad' | 'lamp';
+export type Tool = 'select' | 'box' | 'spawn' | 'pickup' | 'pad' | 'lamp' | 'gate';
 
 export interface Layers {
   /** Height filter: only entities at this level are drawn solid and pickable. */
@@ -32,10 +32,15 @@ export class EditorState {
   newKind: BoxKind = 'crate';
   newTeam = -1;
   newPickup: PickupKind = 'health';
+  /**
+   * Attack/defend: the stage being worked on (uid; 0 = all). Spawns of other
+   * stages fade on the plan, and new spawns join it (with "all": every stage).
+   */
+  stageView = 0;
   layers: Layers = {
     lo: -2,
     hi: 40,
-    show: { box: true, spawn: true, pickup: true, pad: true, lamp: true },
+    show: { box: true, spawn: true, pickup: true, pad: true, lamp: true, gate: true, stage: true },
     nav: false,
     heat: true,
     arcs: true,
@@ -81,6 +86,7 @@ export class EditorState {
   }
 
   private rebuild(): void {
+    if (this.stageView && !this.doc.stages.some((s) => s.uid === this.stageView)) this.stageView = 0;
     this.built = buildMap(this.doc);
     this.gen++;
     this.emit('doc');
@@ -158,7 +164,7 @@ export class EditorState {
   /** Every source entity key (for select all). */
   allKeys(): EntKey[] {
     const out: EntKey[] = [];
-    for (const t of ['box', 'spawn', 'pickup', 'pad', 'lamp'] as EntType[]) for (const e of listOf(this.doc, t)) out.push(entKey(t, e.uid));
+    for (const t of ENT_TYPES) for (const e of listOf(this.doc, t)) out.push(entKey(t, e.uid));
     return out;
   }
 

@@ -1,5 +1,6 @@
 // Browser smoke test of the map designer: draw + move a box, validate, run a
-// short bot match, save, then Play opens the game on the custom map.
+// short bot match, save, then Play opens the game on the custom map; then
+// attack/defend on a copy of Deepcut (stages, work spot, gates, spawn stages).
 // `npx -y -p playwright@1.63.0 node tools/editor-smoke.mjs` with the dev server up (or TETHER_URL).
 import { mkdirSync } from 'node:fs';
 import { launch } from './pw.mjs';
@@ -163,6 +164,88 @@ await page.setInputFiles('#file-import', file);
 await page.waitForTimeout(500);
 const imported = await page.evaluate(() => ({ name: window.__editor.st.doc.name, boxes: window.__editor.st.built.map.boxes.length }));
 check(imported.name === 'Smoke Test' && imported.boxes === d1.built, `imported: ${JSON.stringify(imported)}`);
+
+// Attack/defend: open a copy of Deepcut Station, edit stages, gates and spawn stages.
+await page.selectOption('#map-select', 'deepcut');
+await page.waitForTimeout(800);
+const ad = () => page.evaluate(() => {
+  const d = window.__editor.st.doc;
+  return { mode: d.mode, stages: d.stages.map((s) => ({ uid: s.uid, pos: s.pos })), gates: d.gates.map((g) => ({ uid: g.uid, opens: g.opens })), sel: [...window.__editor.st.selection], spawns: d.spawns.length };
+});
+const a0 = await ad();
+check(a0.mode === 'assault' && a0.stages.length === 2 && a0.gates.length === 5, `Deepcut opens as attack/defend: ${JSON.stringify(a0)}`);
+await page.click('.tabs button[data-tab="stages"]');
+check((await page.$$('.stage-row')).length === 2, 'Stages tab lists both stages');
+await page.keyboard.press('Home');
+await page.waitForTimeout(200);
+await page.screenshot({ path: 'shots/editor-6-stages.png' });
+
+// Drag stage 2's work spot (the diamond) 2 m in -x.
+const p2 = a0.stages[1].pos;
+[sx, sy] = await toScreen(p2.x, p2.z);
+[ex, ey] = await toScreen(p2.x - 2, p2.z);
+await page.mouse.move(bb.x + sx, bb.y + sy);
+await page.mouse.down();
+await page.mouse.move(bb.x + ex, bb.y + ey, { steps: 6 });
+await page.mouse.up();
+const a1 = await ad();
+check(a1.sel[0] === `stage:${a0.stages[1].uid}` && Math.abs(a1.stages[1].pos.x - (p2.x - 2)) <= 0.5 && a1.stages[1].pos.z === p2.z, `work spot dragged: ${JSON.stringify(a1.stages[1])}`);
+await page.keyboard.press('Control+z');
+
+// Draw a gate (E) in the rear yard: it opens at stage 2 by default; set it to never, then remove it.
+await page.keyboard.press('e');
+[sx, sy] = await toScreen(64, 18);
+[ex, ey] = await toScreen(65, 22);
+await page.mouse.move(bb.x + sx, bb.y + sy);
+await page.mouse.down();
+await page.mouse.move(bb.x + ex, bb.y + ey, { steps: 5 });
+await page.mouse.up();
+const a2 = await ad();
+const newGate = a2.gates[a2.gates.length - 1];
+check(a2.gates.length === 6 && newGate.opens === a0.stages[1].uid && a2.sel[0] === `gate:${newGate.uid}`, `gate drawn: ${JSON.stringify(a2.gates)}`);
+await page.click('.tabs button[data-tab="inspect"]');
+await page.selectOption('#tab-inspect select', '0');
+check((await ad()).gates[5].opens === 0, 'gate set to never open');
+await page.keyboard.press('v');
+await page.keyboard.press('Delete');
+check((await ad()).gates.length === 5, 'gate removed');
+
+// A staging spawn: tick stage 2 for it in the Inspector, then undo.
+[sx, sy] = await toScreen(-106, 0);
+await page.mouse.click(bb.x + sx, bb.y + sy);
+const toggles = await page.$$('#tab-inspect .stage-toggles input');
+check(toggles.length === 2, `spawn shows stage toggles: ${toggles.length}`);
+await toggles[1].click();
+const spawnStages = () => page.evaluate(() => window.__editor.st.selected()[0].ent.stages);
+check((await spawnStages()).length === 2, 'spawn now serves both stages');
+await page.keyboard.press('Control+z');
+check((await spawnStages()).length === 1, 'undo');
+
+// Show only stage 2: a new spawn joins just that stage.
+await page.click('.tabs button[data-tab="stages"]');
+await page.selectOption('#tab-stages select >> nth=1', String(a0.stages[1].uid));
+await page.keyboard.press('s');
+[sx, sy] = await toScreen(-30, 30);
+await page.mouse.click(bb.x + sx, bb.y + sy);
+check(JSON.stringify(await spawnStages()) === JSON.stringify([a0.stages[1].uid]), 'new spawn joins the stage shown');
+await page.keyboard.press('Control+z');
+await page.keyboard.press('v');
+await page.screenshot({ path: 'shots/editor-7-stage2.png' });
+await page.selectOption('#tab-stages select >> nth=1', '0');
+
+// Validate (stage checks + gated reachability) and a short bot match with stage results.
+await page.keyboard.press('Shift+V');
+await page.waitForFunction(() => !window.__editor.st.resultsStale && window.__editor.st.nav, null, { timeout: 30000 });
+const adIssues = await page.evaluate(() => window.__editor.st.issues.filter((i) => i.sev !== 'info').map((i) => `${i.sev} ${i.msg}`));
+console.log('deepcut validation:', adIssues.length ? adIssues : 'clean');
+check(!adIssues.some((i) => i.startsWith('error')), 'Deepcut validates without errors');
+await page.click('.tabs button[data-tab="test"]');
+await page.selectOption('#test-secs', '30');
+await page.click('#btn-test');
+await page.waitForFunction(() => window.__editor.st.test?.assault, null, { timeout: 90000 });
+const adTest = await page.textContent('#test-results');
+check(/Round 1 \(running\)/.test(adTest), `test tab shows the round: ${adTest.slice(0, 200)}`);
+await page.screenshot({ path: 'shots/editor-8-ad-test.png' });
 
 // The help overlay.
 await page.keyboard.press('?');

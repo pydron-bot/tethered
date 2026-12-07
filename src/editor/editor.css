@@ -203,3 +203,17 @@ table.stats tr.clickable:hover { background: #1f2026; }
 }
 #toast.show { opacity: 1; }
 #toast.bad { border-color: var(--company); }
+
+/* Attack/defend: stage list, stage toggles on spawns. */
+.tab .label { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; margin: 8px 0 2px; }
+.stage-toggles { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 2px 0 6px; }
+.stage-toggles label { display: flex; align-items: center; gap: 4px; }
+.stage-list { display: flex; flex-direction: column; gap: 3px; margin: 6px 0; }
+.stage-row { display: flex; gap: 6px; align-items: center; padding: 5px 6px; background: #14151a; border-left: 3px solid #ffd27a; cursor: pointer; font-size: 12px; }
+.stage-row:hover { background: #1f2026; }
+.stage-row.on { box-shadow: inset 0 0 0 1px var(--amber); }
+.stage-row.viewing { background: #22201a; }
+.stage-row .stage-main { flex: 1; line-height: 1.45; }
+.stage-row .bad { color: #ff6b6b; }
+.stage-btns { display: flex; gap: 2px; }
+.stage-btns button { padding: 1px 6px; font-size: 11px; }

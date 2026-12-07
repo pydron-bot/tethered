@@ -3,8 +3,31 @@
 import type { BoxKind, PickupKind } from '../sim/map.ts';
 import { BOX_KINDS, PICKUP_KINDS } from '../sim/mapio.ts';
 import type { V3 } from '../sim/math.ts';
-import { Collider } from '../sim/physics.ts';
-import { buildMap, findEnt, isGhost, setMirror, type EBox, type EditorDoc, type ELamp, type EntKey, type EPad, type EPickup, type ESpawn } from './doc.ts';
+import { Collider, HEIGHT } from '../sim/physics.ts';
+import { OBJECTIVES } from '../sim/assault.ts';
+import {
+  addStage,
+  buildMap,
+  defaultWorkSpot,
+  entKey,
+  findEnt,
+  isGhost,
+  isObjectiveKind,
+  moveStage,
+  setMirror,
+  setMode,
+  stageBox,
+  stageSpawns,
+  type EBox,
+  type EditorDoc,
+  type EGate,
+  type ELamp,
+  type EntKey,
+  type EPad,
+  type EPickup,
+  type ESpawn,
+  type EStage,
+} from './doc.ts';
 import { fmt, padFlight } from './geom.ts';
 import type { EditorState } from './state.ts';
 import { checkSymmetry, wrapAngle } from './symmetry.ts';
@@ -17,6 +40,8 @@ export interface PanelHooks {
   remove(): void;
   frame(): void;
   toast(msg: string, bad?: boolean): void;
+  /** Show a tab of the side panel. */
+  showTab(tab: string): void;
 }
 
 /** Number input bound to a field of the selected entity (one undo step per change). */
@@ -55,6 +80,50 @@ const TEAMS: [number, string][] = [
   [0, '0 · Union (−x)'],
   [1, '1 · Company (+x)'],
 ];
+/** Attack/defend spawn sides (team 0 attacks first, then the sides swap). */
+const SIDES: [number, string][] = [
+  [0, '0 · Attackers'],
+  [1, '1 · Defenders'],
+];
+
+/** "Courtyard (1)" style label for a stage. */
+const stageLabel = (d: EditorDoc, uid: number) => {
+  const i = d.stages.findIndex((s) => s.uid === uid);
+  return i < 0 ? '?' : `${i + 1} · ${d.stages[i].name}`;
+};
+
+/** A row of stage toggles for some spawns: on when every one of them serves that stage. */
+function stageToggles(st: EditorState, keys: EntKey[]): HTMLElement {
+  const d = st.doc;
+  const wrap = el('div', 'stage-toggles');
+  const spawns = keys.map((k) => findEnt(d, k) as ESpawn | undefined).filter((x): x is ESpawn => !!x);
+  d.stages.forEach((sg, i) => {
+    const all = spawns.every((p) => p.stages?.includes(sg.uid));
+    const some = spawns.some((p) => p.stages?.includes(sg.uid));
+    const lab = el('label', 'check');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = all;
+    cb.indeterminate = some && !all;
+    cb.addEventListener('change', () =>
+      st.change((x) => {
+        for (const k of keys) {
+          const p = findEnt(x, k) as ESpawn | undefined;
+          if (!p) continue;
+          const set = new Set(p.stages ?? []);
+          if (cb.checked) set.add(sg.uid);
+          else set.delete(sg.uid);
+          // Keep doc order so the built spawn lists are stable.
+          p.stages = x.stages.map((s) => s.uid).filter((u) => set.has(u));
+        }
+      }),
+    );
+    lab.append(cb, document.createTextNode(` ${i + 1} ${sg.name}`));
+    wrap.append(lab);
+  });
+  if (!d.stages.length) wrap.append(el('span', 'hint', 'No stages yet (Stages tab).'));
+  return wrap;
+}
 
 function el(tag: string, cls = '', html = ''): HTMLElement {
   const e = document.createElement(tag);
@@ -164,6 +233,25 @@ export function renderInspector(root: HTMLElement, st: EditorState, hooks: Panel
       }
       root.append(kv);
     }
+    const spawns = sel.filter((s) => s.type === 'spawn').map((s) => s.key);
+    if (spawns.length && st.doc.mode === 'assault') {
+      root.append(el('div', 'label', `Stages of the ${spawns.length} spawn${spawns.length > 1 ? 's' : ''}`));
+      root.append(stageToggles(st, spawns));
+      const kv = el('div', 'kv');
+      kv.append(
+        el('span', '', 'Side (all)'),
+        selectInput<number>([[-9, '(mixed)'], ...SIDES], -9, (v) =>
+          v > -9 &&
+          st.change((d) => {
+            for (const k of spawns) {
+              const p = findEnt(d, k) as ESpawn | undefined;
+              if (p) p.team = v;
+            }
+          }),
+        ),
+      );
+      root.append(kv);
+    }
     return;
   }
 
@@ -194,10 +282,25 @@ export function renderInspector(root: HTMLElement, st: EditorState, hooks: Panel
     );
     root.append(el('div', 'note', `Size ${fmt(b.max.x - b.min.x)} × ${fmt(b.max.y - b.min.y)} × ${fmt(b.max.z - b.min.z)} m (x · y · z). Top at ${fmt(b.max.y)} m${b.min.y > 0.05 ? `, ${fmt(b.min.y)} m clear underneath` : ''}.`));
     if (b.max.y - b.min.y <= 0.55 && b.min.y < 0.05) root.append(el('div', 'note', 'Low enough to step onto (step height 0.55 m).'));
+    if (st.doc.mode === 'assault') {
+      const used = st.doc.stages.findIndex((sg) => sg.box === b.uid);
+      if (used >= 0) root.append(el('div', 'note', `Objective of stage ${used + 1} (${esc(st.doc.stages[used].name)}).`));
+      else if (isObjectiveKind(b.kind)) {
+        const btn = document.createElement('button');
+        btn.textContent = 'Make it a stage objective';
+        btn.addEventListener('click', () => {
+          let uid = 0;
+          st.change((d) => (uid = addStage(d, b.uid)));
+          st.select([entKey('stage', uid)]);
+        });
+        root.append(el('div', 'note', `A ${b.kind} that no stage uses yet.`), btn);
+      }
+    }
   } else if (type === 'spawn') {
     const s = ent as ESpawn;
+    const asl = st.doc.mode === 'assault';
     const kv = el('div', 'kv');
-    kv.append(el('span', '', 'Team'), selectInput<number>(TEAMS.slice(1), s.team, (v) => st.change((d) => ((findEnt(d, key) as ESpawn).team = v))));
+    kv.append(el('span', '', asl ? 'Side' : 'Team'), selectInput<number>(asl ? SIDES : TEAMS.slice(1), s.team, (v) => st.change((d) => ((findEnt(d, key) as ESpawn).team = v))));
     const yaw = document.createElement('input');
     yaw.type = 'number';
     yaw.step = '15';
@@ -210,6 +313,11 @@ export function renderInspector(root: HTMLElement, st: EditorState, hooks: Panel
     root.append(kv);
     root.append(vecGrid(st, key, [{ label: 'pos', get: (e) => (e as ESpawn).pos }]));
     root.append(el('div', 'note', 'Yaw 90° faces −x (towards the Union end), −90° faces +x, 0° faces −z.'));
+    if (asl) {
+      root.append(el('div', 'label', 'Used in stages'));
+      root.append(stageToggles(st, [key]));
+      if (!s.stages?.length) root.append(el('div', 'note warn', 'Not used by any stage: nobody spawns here in attack/defend.'));
+    }
   } else if (type === 'pickup') {
     const p = ent as EPickup;
     const kv = el('div', 'kv');
@@ -267,6 +375,38 @@ export function renderInspector(root: HTMLElement, st: EditorState, hooks: Panel
       );
     }
     root.append(el('div', 'note', 'The zone must contain the ground (default y −0.1..0.3). Drag the cyan dot on the plan to aim; launch y sets the height (apex ≈ y²/40 m). The renderer draws pads at ground level.'));
+  } else if (type === 'gate') {
+    const g = ent as EGate;
+    const kv = el('div', 'kv');
+    kv.append(
+      el('span', '', 'Opens at'),
+      selectInput<number>(
+        [...st.doc.stages.map((sg, i) => [sg.uid, `stage ${i + 1} · ${sg.name}`] as [number, string]), [0, 'never (defenders only)']],
+        st.doc.stages.some((sg) => sg.uid === g.opens) ? g.opens : 0,
+        (v) => st.change((d) => ((findEnt(d, key) as EGate).opens = v)),
+      ),
+    );
+    root.append(kv);
+    root.append(
+      vecGrid(
+        st,
+        key,
+        [
+          { label: 'min', get: (e) => (e as EGate).min },
+          { label: 'max', get: (e) => (e as EGate).max },
+        ],
+        (e) => fixBox(e as EGate),
+      ),
+    );
+    root.append(
+      el(
+        'div',
+        'note',
+        `Shield gate ${fmt(g.max.x - g.min.x)} × ${fmt(g.max.y - g.min.y)} × ${fmt(g.max.z - g.min.z)} m. Defenders walk through; attackers and every shot (both ways) are stopped until the stage it opens at begins. "Never" keeps the defenders' rear closed all round. Fill a doorway with it, taller than a frame (${fmt(HEIGHT)} m).`,
+      ),
+    );
+  } else if (type === 'stage') {
+    renderStageForm(root, st, ent as EStage, hooks);
   } else {
     root.append(vecGrid(st, key, [{ label: 'pos', get: (e) => (e as ELamp).pos }]));
     root.append(el('div', 'note', 'Sodium work light (renderer only, no effect on play).'));
@@ -349,6 +489,11 @@ export function renderMapTab(root: HTMLElement, st: EditorState, hooks: PanelHoo
 
 /** Mirror on/off with a confirmation when entities get dropped. */
 export function toggleMirror(st: EditorState, axis: 'x' | 'z', on: boolean, hooks: PanelHooks): void {
+  if (on && st.doc.mode === 'assault') {
+    hooks.toast('Attack/defend maps are one-sided: no mirroring (switch the mode on the Stages tab first)', true);
+    st.emit('doc');
+    return;
+  }
   if (on) {
     const trial = structuredClone(st.doc);
     const dropped = setMirror(trial, axis, true);
@@ -362,4 +507,205 @@ export function toggleMirror(st: EditorState, axis: 'x' | 'z', on: boolean, hook
   st.selection.clear();
   st.emit('select');
   hooks.toast(on ? `Mirror ${axis} on: editing the + half` : `Mirror ${axis} off: the mirrored half is now editable`);
+}
+
+/** Inspector form for one stage (also used by the Stages tab's selection). */
+function renderStageForm(root: HTMLElement, st: EditorState, sg: EStage, hooks: PanelHooks): void {
+  const d = st.doc;
+  const key = entKey('stage', sg.uid);
+  const i = d.stages.findIndex((x) => x.uid === sg.uid);
+  const b = stageBox(d, sg);
+  const kv = el('div', 'kv');
+  const text = (label: string, value: string, set: (x: EStage, v: string) => void) => {
+    const inp = document.createElement('input');
+    inp.value = value;
+    inp.addEventListener('change', () => {
+      const v = inp.value.trim();
+      if (v) st.change((x) => set(findEnt(x, key) as EStage, v.slice(0, 40)));
+    });
+    kv.append(el('span', '', label), inp);
+  };
+  kv.append(el('span', '', 'Stage'), el('span', '', `${i + 1} of ${d.stages.length}`));
+  text('Name', sg.name, (x, v) => (x.name = v));
+  kv.append(el('span', '', 'Time (s)'), numInput(st, key, (e) => (e as EStage).time, (e, v) => ((e as EStage).time = Math.max(10, Math.min(3600, Math.round(v)))), 10));
+  // Objective box: any generator / console box (this stage's own one listed even if its kind changed).
+  const boxes = d.boxes.filter((x) => isObjectiveKind(x.kind) || x.uid === sg.box);
+  const used = (uid: number) => d.stages.find((x) => x.uid !== sg.uid && x.box === uid);
+  kv.append(
+    el('span', '', 'Objective'),
+    selectInput<number>(
+      [
+        [0, '(none)'],
+        ...boxes.map((x) => {
+          const other = used(x.uid);
+          return [x.uid, `${x.kind} at ${fmt((x.min.x + x.max.x) / 2, 1)}, ${fmt((x.min.z + x.max.z) / 2, 1)}${other ? ` (also stage ${d.stages.indexOf(other) + 1})` : ''}`] as [number, string];
+        }),
+      ],
+      sg.box,
+      (v) =>
+        st.change((x) => {
+          const s = findEnt(x, key) as EStage;
+          s.box = v;
+          const nb = x.boxes.find((bx) => bx.uid === v);
+          // Move the work spot next to the new box when it was left far away.
+          if (nb && Math.hypot(s.pos.x - (nb.min.x + nb.max.x) / 2, s.pos.z - (nb.min.z + nb.max.z) / 2) > 8) s.pos = defaultWorkSpot(nb);
+        }),
+    ),
+  );
+  text('Objective name', sg.objName, (x, v) => (x.objName = v));
+  root.append(kv);
+  root.append(vecGrid(st, key, [{ label: 'work spot', get: (e) => (e as EStage).pos }]));
+  const na = stageSpawns(d, sg, 0).length;
+  const nd = stageSpawns(d, sg, 1).length;
+  root.append(
+    el(
+      'div',
+      na && nd ? 'note' : 'note warn',
+      `Spawns: ${na} attackers · ${nd} defenders. Select spawns and tick this stage in the Inspector, or show this stage on the Stages tab and place new ones.`,
+    ),
+  );
+  root.append(
+    el(
+      'div',
+      b ? 'note' : 'note warn',
+      !b
+        ? 'Pick the objective: a <b>generator</b> or <b>console</b> box (draw one with the Box tool).'
+        : b.kind === 'generator'
+          ? `Generator: attackers shoot it down (${OBJECTIVES.genHealth} integrity; explosives ×${OBJECTIVES.blastMult}, EMP ×${OBJECTIVES.empMult}). Defenders within ${OBJECTIVES.repairRange} m repair it. The diamond is where bots stand to work it.`
+          : `Console: attackers hack it by holding the zone (${OBJECTIVES.hackRadius} m around the diamond) for ${OBJECTIVES.hackTime} s; any defender in it freezes the hack.`,
+    ),
+  );
+  const row = el('div', 'row');
+  for (const [label, fn] of [
+    ['↑ Earlier', () => st.change((x) => moveStage(x, sg.uid, -1))],
+    ['↓ Later', () => st.change((x) => moveStage(x, sg.uid, 1))],
+    ['Stages tab', () => hooks.showTab('stages')],
+  ] as const) {
+    const btn = document.createElement('button');
+    btn.textContent = label;
+    btn.addEventListener('click', fn);
+    row.append(btn);
+  }
+  root.append(row);
+}
+
+/** The Stages tab: game mode, the stage list (order, objective, spawns, time) and gates. */
+export function renderStagesTab(root: HTMLElement, st: EditorState, hooks: PanelHooks): void {
+  const d = st.doc;
+  root.innerHTML = '';
+  root.append(el('h3', '', 'Game mode'));
+  const kv = el('div', 'kv');
+  kv.append(
+    el('span', '', 'Mode'),
+    selectInput<string>(
+      [
+        ['tdm', 'Team deathmatch'],
+        ['assault', 'Attack / Defend'],
+      ],
+      d.mode,
+      (v) => {
+        if (v === 'assault' && (d.mirrorX || d.mirrorZ) && !confirm('Attack/defend maps are one-sided: the mirrored half becomes real, editable boxes. Continue?')) return st.emit('doc');
+        st.change((x) => setMode(x, v as 'tdm' | 'assault'));
+        hooks.toast(v === 'assault' ? `Attack/Defend: ${st.doc.stages.length} stage${st.doc.stages.length === 1 ? '' : 's'}` : 'Team deathmatch (the stages are kept, unused)');
+      },
+    ),
+  );
+  root.append(kv);
+  if (d.mode !== 'assault') {
+    root.append(
+      el(
+        'div',
+        'note',
+        'Attack / Defend: two rounds with a side swap. Team 0 attacks a chain of stages (destroy a <b>generator</b> box, hack a <b>console</b> box), team 1 defends; then they swap and the second attackers try to beat that. Shield gates hold the defenders\' ground until a stage opens them. Switching on makes a stage for every generator / console box (west to east) using every spawn.',
+      ),
+    );
+    return;
+  }
+
+  root.append(el('h3', '', 'Stages'));
+  const view = el('div', 'kv');
+  view.append(
+    el('span', '', 'Show'),
+    selectInput<number>(
+      [[0, 'all stages'], ...d.stages.map((sg, i) => [sg.uid, `stage ${i + 1} · ${sg.name}`] as [number, string])],
+      st.stageView,
+      (v) => {
+        st.stageView = v;
+        st.emit('view');
+        st.emit('doc');
+      },
+    ),
+  );
+  root.append(view);
+  root.append(el('div', 'hint', 'Spawns of other stages fade on the plan; new spawns (S) join the stage shown (all stages when "all").'));
+  const list = el('div', 'stage-list');
+  if (!d.stages.length) list.append(el('div', 'note warn', 'No stages: the map plays as team deathmatch until it has one. Draw a generator or console box, then add a stage.'));
+  let total = 0;
+  d.stages.forEach((sg, i) => {
+    total += sg.time;
+    const b = stageBox(d, sg);
+    const na = stageSpawns(d, sg, 0).length;
+    const nd = stageSpawns(d, sg, 1).length;
+    const row = el('div', `stage-row${st.selection.has(entKey('stage', sg.uid)) ? ' on' : ''}${st.stageView === sg.uid ? ' viewing' : ''}`);
+    row.append(
+      el(
+        'div',
+        'stage-main',
+        `<b>${i + 1}</b> ${esc(sg.name)} <span class="hint">${sg.time} s</span><br>
+         <span class="${b ? '' : 'bad'}">${b ? `${esc(sg.objName)} (${b.kind})` : 'no objective box'}</span> ·
+         <span class="${na && nd ? '' : 'bad'}">${na} att · ${nd} def spawns</span>`,
+      ),
+    );
+    const btns = el('div', 'stage-btns');
+    for (const [label, title, fn] of [
+      ['↑', 'Earlier', () => st.change((x) => moveStage(x, sg.uid, -1))],
+      ['↓', 'Later', () => st.change((x) => moveStage(x, sg.uid, 1))],
+      ['Spawns', 'Select this stage\'s spawns', () => st.select(d.spawns.filter((p) => p.stages?.includes(sg.uid)).map((p) => entKey('spawn', p.uid)))],
+      ['✕', 'Delete stage', () => {
+        st.change((x) => {
+          x.stages = x.stages.filter((s) => s.uid !== sg.uid);
+          for (const p of x.spawns) if (p.stages) p.stages = p.stages.filter((u) => u !== sg.uid);
+          for (const g of x.gates) if (g.opens === sg.uid) g.opens = 0;
+        });
+        st.select([]);
+      }],
+    ] as const) {
+      const btn = document.createElement('button');
+      btn.textContent = label;
+      btn.title = title;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        fn();
+      });
+      btns.append(btn);
+    }
+    row.append(btns);
+    row.addEventListener('click', () => {
+      st.select([entKey('stage', sg.uid)]);
+      hooks.frame();
+    });
+    list.append(row);
+  });
+  root.append(list);
+  const add = el('div', 'row');
+  const free = d.boxes.filter((b) => isObjectiveKind(b.kind) && !d.stages.some((sg) => sg.box === b.uid));
+  const btn = document.createElement('button');
+  btn.className = 'accent';
+  btn.textContent = free.length ? `Add stage (${free[0].kind} at ${fmt((free[0].min.x + free[0].max.x) / 2, 1)}, ${fmt((free[0].min.z + free[0].max.z) / 2, 1)})` : 'Add stage';
+  btn.addEventListener('click', () => {
+    let uid = 0;
+    st.change((x) => (uid = addStage(x, free[0]?.uid ?? 0)));
+    st.select([entKey('stage', uid)]);
+    hooks.showTab('inspect');
+  });
+  add.append(btn);
+  root.append(add);
+  if (d.stages.length) root.append(el('div', 'note', `Attackers' clock: ${d.stages.map((s) => s.time).join(' + ')} = ${total} s if they take every objective. Round 2 has to beat round 1's result.`));
+
+  root.append(el('h3', '', 'Shield gates'));
+  const byStage = new Map<number, number>();
+  for (const g of d.gates) byStage.set(g.opens, (byStage.get(g.opens) ?? 0) + 1);
+  const parts = [...byStage.entries()].map(([u, n]) => `${n} open at ${u && d.stages.some((s) => s.uid === u) ? `stage ${stageLabel(d, u)}` : 'never'}`);
+  root.append(el('div', 'note', d.gates.length ? `${d.gates.length} gate${d.gates.length > 1 ? 's' : ''}: ${parts.join(', ')}. Click one on the plan to edit it.` : 'No gates.'));
+  root.append(el('div', 'hint', 'Draw gates with the Gate tool (E) across doorways: defenders pass, attackers and shots don\'t until the gate\'s stage begins (purple on the plan; "→2" = opens at stage 2, "⊘" = never).'));
 }

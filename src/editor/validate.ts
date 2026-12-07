@@ -1,9 +1,11 @@
 // Map validation for the designer (pure sim code: runs in a Worker or Node).
 // The nav checks are the same ones tests/map.test.ts runs on the built-in maps.
 
+import { boxDistXZ } from '../sim/assault.ts';
 import type { GameMap } from '../sim/map.ts';
 import { distXZ, type V3 } from '../sim/math.ts';
-import { buildNav, findPath, nearestNode, type NavGraph } from '../sim/nav.ts';
+import { buildNav, findPath, markGates, nearestNode, type NavGraph } from '../sim/nav.ts';
+import { isObjectiveKind, stageBox, stageSpawns, type Built, type EditorDoc } from './doc.ts';
 import { bodyBox, Collider, HEIGHT } from '../sim/physics.ts';
 import { padFlight } from './geom.ts';
 import { checkSymmetry, type Flip } from './symmetry.ts';
@@ -17,7 +19,7 @@ export interface Issue {
   msg: string;
   pos?: V3;
   /** Generated-map entity (spawns: index into map.spawns.flat()). */
-  ref?: { type: 'box' | 'spawn' | 'pickup' | 'pad' | 'lamp'; index: number };
+  ref?: { type: 'box' | 'spawn' | 'pickup' | 'pad' | 'lamp' | 'gate' | 'stage'; index: number };
 }
 
 const at = (p: V3) => `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})`;
@@ -168,8 +170,108 @@ export function navChecks(map: GameMap, nav: NavGraph): Issue[] {
     else if (!on.some((n) => n.links.some((l) => nav.nodes[l.to].pos.y > n.pos.y + 1))) out.push({ sev: 'info', code: 'pad-noup', msg: `Jump pad ${at(c)}: bots find no route up from it`, pos: c, ref: { type: 'pad', index: i } });
   });
 
+  if (map.assault) out.push(...assaultNavChecks(map, nav));
+
   // The contested middle bots roam to.
   if (!nav.nodes.some((n) => !n.dead && Math.abs(n.pos.x) < map.roamX)) out.push({ sev: 'warn', code: 'roam', msg: `No reachable nav node with |x| < roamX (${map.roamX})` });
+  return out;
+}
+
+/**
+ * Attack/defend on the nav graph, with the gates as they are in each stage:
+ * the attackers must reach the objective's work spot from every spawn of the
+ * stage, the defenders too (they pass every gate), and every gate should stand
+ * across some path.
+ */
+export function assaultNavChecks(map: GameMap, nav: NavGraph): Issue[] {
+  const a = map.assault!;
+  const out: Issue[] = [];
+  markGates(nav, a.gates);
+  a.stages.forEach((sg, si) => {
+    const ref = { type: 'stage' as const, index: si };
+    const name = `Stage ${si + 1} (${sg.name})`;
+    const goal = nearestNode(nav, sg.objective.pos);
+    const gp = nav.nodes[goal].pos;
+    // Work spots aren't nav nodes themselves: the nearest one is up to a grid diagonal (2 m grid) away.
+    if (distXZ(gp, sg.objective.pos) > 1.5 || Math.abs(gp.y - sg.objective.pos.y) > 1) {
+      out.push({ sev: 'error', code: 'obj-offnav', msg: `${name}: nobody can stand on the work spot ${at(sg.objective.pos)} (not on the nav graph)`, pos: sg.objective.pos, ref });
+      return;
+    }
+    const closed = (l: { gate?: number }) => a.gates[l.gate!].opensAt > si;
+    for (const [side, list, block] of [
+      ['attackers', sg.attackSpawns, closed],
+      ['defenders', sg.defendSpawns, undefined],
+    ] as const) {
+      const stuck = list.filter((sp) => findPath(nav, nearestNode(nav, sp.pos), goal, undefined, block) === null);
+      if (stuck.length)
+        out.push({
+          sev: 'error',
+          code: 'obj-unreachable',
+          msg: `${name}: the ${side} can't reach the objective from ${stuck.length} of ${list.length} spawns${side === 'attackers' ? ' with the gates closed at this stage' : ''} (e.g. ${at(stuck[0].pos)})`,
+          pos: stuck[0].pos,
+          ref,
+        });
+    }
+  });
+  a.gates.forEach((g, gi) => {
+    if (g.opensAt === 0) return;
+    if (!nav.nodes.some((n) => n.links.some((l) => l.gate === gi))) {
+      const c = { x: (g.box.min.x + g.box.max.x) / 2, y: g.box.min.y, z: (g.box.min.z + g.box.max.z) / 2 };
+      out.push({ sev: 'info', code: 'gate-idle', msg: `Gate ${at(c)} stands across no path frames use (it blocks nothing)`, pos: c, ref: { type: 'gate', index: gi } });
+    }
+  });
+  return out;
+}
+
+/**
+ * Attack/defend checks on the designer's doc (instant; no nav graph): stages
+ * need an objective box and spawns for both sides, every spawn should serve a
+ * stage, work spots should be clear and next to their objective.
+ */
+export function stageChecks(d: EditorDoc, built: Built): Issue[] {
+  if (d.mode !== 'assault') return [];
+  const out: Issue[] = [];
+  if (!d.stages.length) return [{ sev: 'error', code: 'no-stages', msg: 'Attack/Defend with no stages: the map plays as team deathmatch until it has one (Stages tab)' }];
+  const col = new Collider(built.map);
+  const seen = new Map<number, number>();
+  d.stages.forEach((sg, si) => {
+    const ref = { type: 'stage' as const, index: si };
+    const name = `Stage ${si + 1} (${sg.name})`;
+    const b = stageBox(d, sg);
+    if (!b) out.push({ sev: 'error', code: 'obj-none', msg: `${name} has no objective box: pick a generator or console box`, pos: sg.pos, ref });
+    else {
+      if (!isObjectiveKind(b.kind)) out.push({ sev: 'error', code: 'obj-kind', msg: `${name}: its objective is a ${b.kind} box (needs generator or console)`, pos: sg.pos, ref });
+      const prev = seen.get(b.uid);
+      if (prev !== undefined) out.push({ sev: 'warn', code: 'obj-shared', msg: `${name} uses the same objective box as stage ${prev + 1}`, pos: sg.pos, ref });
+      seen.set(b.uid, si);
+      const far = boxDistXZ(sg.pos, b);
+      if (far > 6) out.push({ sev: 'warn', code: 'obj-far', msg: `${name}: the work spot is ${far.toFixed(1)} m from its ${b.kind} (bots work it from there)`, pos: sg.pos, ref });
+    }
+    const hit = col.overlaps(bodyBox({ x: sg.pos.x, y: sg.pos.y + 0.02, z: sg.pos.z }, HEIGHT - 0.05));
+    if (hit) out.push({ sev: 'error', code: 'obj-buried', msg: `${name}: the work spot ${at(sg.pos)} is inside a ${hit.kind} box`, pos: sg.pos, ref });
+    for (const [team, side] of [
+      [0, 'attacker'],
+      [1, 'defender'],
+    ] as const) {
+      const n = stageSpawns(d, sg, team).length;
+      if (!n) out.push({ sev: 'error', code: 'stage-spawns', msg: `${name} has no ${side} spawns (tick the stage on some team ${team} spawns)`, pos: sg.pos, ref });
+      else if (n < Math.min(4, d.teamSize)) out.push({ sev: 'info', code: 'stage-spawns', msg: `${name}: only ${n} ${side} spawn${n > 1 ? 's' : ''} for ${d.teamSize} frames`, pos: sg.pos, ref });
+    }
+    if (sg.time < 30) out.push({ sev: 'warn', code: 'stage-time', msg: `${name} adds only ${sg.time} s to the clock`, pos: sg.pos, ref });
+  });
+  // Spawns no stage uses: nobody ever appears there.
+  const flat = built.spawns.flat();
+  for (const sp of d.spawns) {
+    if (sp.stages?.length) continue;
+    const index = flat.findIndex((r) => r.uid === sp.uid);
+    out.push({ sev: 'warn', code: 'spawn-nostage', msg: `${sp.team === 0 ? 'Attacker' : 'Defender'} spawn ${at(sp.pos)} isn't used by any stage`, pos: sp.pos, ref: index >= 0 ? { type: 'spawn', index } : undefined });
+  }
+  d.gates.forEach((g, gi) => {
+    const i = d.stages.findIndex((s) => s.uid === g.opens);
+    const c = { x: (g.min.x + g.max.x) / 2, y: g.min.y, z: (g.min.z + g.max.z) / 2 };
+    if (i === 0) out.push({ sev: 'info', code: 'gate-open', msg: `Gate ${at(c)} opens at stage 1: it's open from the start`, pos: c, ref: { type: 'gate', index: gi } });
+    if (g.max.y - g.min.y < HEIGHT) out.push({ sev: 'warn', code: 'gate-low', msg: `Gate ${at(c)} is ${(g.max.y - g.min.y).toFixed(1)} m tall: shorter than a frame, so frames may get over it`, pos: c, ref: { type: 'gate', index: gi } });
+  });
   return out;
 }
 

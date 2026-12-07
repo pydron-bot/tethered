@@ -8,6 +8,7 @@ import type { V3 } from '../sim/math.ts';
 import { TICK } from '../sim/world.ts';
 
 export interface PlaytestOptions {
+  /** Match length; 0 = play it out (attack/defend: both rounds; capped at 25 min). */
   seconds: number;
   seed: number;
   difficulty: Difficulty;
@@ -28,6 +29,18 @@ export interface PlaytestResult {
   maxIdle: number;
   maxIdleAt: V3 | null;
   ms: number;
+  /** Attack/defend: finished rounds, and where the current one stands. */
+  assault?: {
+    rounds: { attackers: number; stages: number; progress: number; time: number; done: boolean }[];
+    round: number;
+    attackers: number;
+    stage: number;
+    progress: number;
+    over: boolean;
+    winner: number;
+    /** Objectives taken: [round, stage index, match time]. */
+    taken: [number, number, number][];
+  };
 }
 
 const ID = 'custom:__playtest';
@@ -42,7 +55,7 @@ export function runPlaytest(map: GameMap, opts: PlaytestOptions, onProgress?: (t
     humanTeam: -1,
     seed: opts.seed,
     scoreLimit: 9999,
-    timeLimit: opts.seconds + 30,
+    timeLimit: (opts.seconds || 1500) + 30,
     teamSize: opts.teamSize ?? map.teamSize,
   });
   const w = m.world;
@@ -61,10 +74,12 @@ export function runPlaytest(map: GameMap, opts: PlaytestOptions, onProgress?: (t
     ms: 0,
   };
   const idle = new Map<number, number>();
-  const ticks = Math.round(opts.seconds / TICK);
+  const ticks = Math.round((opts.seconds || 1500) / TICK);
+  const taken: [number, number, number][] = [];
   for (let i = 0; i < ticks; i++) {
     m.step();
     for (const e of w.events) {
+      if (e.type === 'assault' && e.what === 'objectiveDown') taken.push([w.assault!.round, e.stage, w.time]);
       if (e.type === 'kill') {
         const v = w.players[e.victim];
         const k = e.killer >= 0 && e.killer !== e.victim ? w.players[e.killer] : null;
@@ -85,8 +100,12 @@ export function runPlaytest(map: GameMap, opts: PlaytestOptions, onProgress?: (t
       }
     }
     if (onProgress && i % 600 === 0) onProgress(i * TICK);
+    if (w.over) break;
   }
+  res.seconds = Math.round(w.time);
   res.score = [w.score[0], w.score[1]];
+  const a = w.assault;
+  if (a) res.assault = { rounds: a.results.map((r) => ({ ...r })), round: a.round, attackers: a.attackers, stage: a.stage, progress: a.progress(), over: w.over, winner: w.winner, taken };
   res.ms = performance.now() - t0;
   forgetMap(ID);
   return res;

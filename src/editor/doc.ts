@@ -2,23 +2,30 @@
 // uid) plus mirror settings. With mirror x on, only one half is stored and the
 // other half is generated on build (team colours / team spawns swapped, like
 // mx() in src/sim/map.ts); mirror z does the same across z = 0.
+// Attack/defend maps (mode 'assault') also hold stages (objective box + work
+// spot + time; spawns say which stages they serve) and shield gates; they are
+// never mirrored.
 // Pure data + functions (no DOM), so it's unit-tested in Node.
 
-import type { BoxKind, GameMap, JumpPad, MapBox, PickupDef, PickupKind } from '../sim/map.ts';
-import type { AssaultDef } from '../sim/assault.ts';
+import type { BoxKind, GameMap, JumpPad, MapBox, PickupDef, PickupKind, SpawnPoint } from '../sim/map.ts';
+import type { AssaultDef, ObjectiveKind } from '../sim/assault.ts';
 import type { Box, V3 } from '../sim/math.ts';
 import { boxKey, flipMapBox, flipPad, flipPickup, flipPoint, flipTeam, flipYaw, pairUp, padKey, pickupKey, pointKey, spawnKey, type Flip } from './symmetry.ts';
 
-export type EntType = 'box' | 'spawn' | 'pickup' | 'pad' | 'lamp';
+export type EntType = 'box' | 'spawn' | 'pickup' | 'pad' | 'lamp' | 'gate' | 'stage';
+export const ENT_TYPES: EntType[] = ['box', 'spawn', 'pickup', 'pad', 'lamp', 'gate', 'stage'];
 
 export interface EBox extends MapBox {
   uid: number;
 }
 export interface ESpawn {
   uid: number;
+  /** Attack/defend: 0 = attackers, 1 = defenders. */
   team: number;
   pos: V3;
   yaw: number;
+  /** Attack/defend: uids of the stages this spawn is used in. */
+  stages?: number[];
 }
 export interface EPickup extends PickupDef {
   uid: number;
@@ -30,6 +37,28 @@ export interface ELamp {
   uid: number;
   pos: V3;
 }
+/** Attack/defend stage. Its order in `EditorDoc.stages` is the play order. */
+export interface EStage {
+  uid: number;
+  /** HUD name ("Courtyard"). */
+  name: string;
+  /** Seconds it adds to the attackers' clock. */
+  time: number;
+  /** uid of the objective's box (kind generator or console); 0 = none yet. */
+  box: number;
+  /** The objective's name ("Shield generator"). */
+  objName: string;
+  /** Work spot: where frames stand to repair / hack (the console's hack zone centre). */
+  pos: V3;
+}
+/** Shield gate: defenders pass, attackers (and shots) don't until it opens. */
+export interface EGate extends Box {
+  uid: number;
+  /** uid of the stage it opens at (for the attackers); 0 = never. */
+  opens: number;
+}
+
+export type GameMode = 'tdm' | 'assault';
 
 export interface EditorDoc {
   id: string;
@@ -48,11 +77,11 @@ export interface EditorDoc {
   pads: EPad[];
   lamps: ELamp[];
   nextUid: number;
-  /**
-   * Attack/defend definition (stages, objectives, gates), carried through as-is:
-   * the designer doesn't edit it yet, but keeps it when the boxes are edited.
-   */
-  assault?: AssaultDef;
+  /** Team deathmatch, or attack/defend (stages + gates; then team 0 = attackers). */
+  mode: GameMode;
+  /** Attack/defend stages, in play order (kept while the mode is tdm, but unused). */
+  stages: EStage[];
+  gates: EGate[];
 }
 
 /** Selection / reference key: `${type}:${uid}`. */
@@ -80,6 +109,9 @@ export interface Built {
   pickups: GenRef[];
   pads: GenRef[];
   lamps: GenRef[];
+  /** Parallel to map.assault.gates / .stages (empty when the map isn't attack/defend). */
+  gates: GenRef[];
+  stages: GenRef[];
 }
 
 // ------------------------------------------------------------------ build
@@ -154,8 +186,63 @@ export function buildMap(d: EditorDoc): Built {
   }
   const teamSize = d.teamSize;
   const map: GameMap = { id: d.id, name: d.name, boxes, spawns, pads, pickups, killY: d.killY, roamX: d.roamX, lamps, teamSize, scoreLimit: d.scoreLimit };
-  if (d.assault) map.assault = structuredClone(d.assault);
-  return { map, boxes: boxRefs, spawns: spawnRefs, pickups: pickupRefs, pads: padRefs, lamps: lampRefs };
+  const gateRefs: GenRef[] = [];
+  const stageRefs: GenRef[] = [];
+  const a = buildAssault(d);
+  if (a) {
+    map.assault = a;
+    for (const s of d.stages) stageRefs.push({ type: 'stage', uid: s.uid, flip: NO_FLIP });
+    for (const g of d.gates) gateRefs.push({ type: 'gate', uid: g.uid, flip: NO_FLIP });
+  }
+  return { map, boxes: boxRefs, spawns: spawnRefs, pickups: pickupRefs, pads: padRefs, lamps: lampRefs, gates: gateRefs, stages: stageRefs };
+}
+
+const NO_FLIP: Flip = { x: false, z: false };
+
+/** Stage index a gate opens at (never: past the last stage). */
+export const NEVER = 99;
+
+/** The objective box of a stage (undefined if it has none or it's gone). */
+export function stageBox(d: EditorDoc, s: EStage): EBox | undefined {
+  return s.box ? d.boxes.find((b) => b.uid === s.box) : undefined;
+}
+
+export const isObjectiveKind = (k: BoxKind): k is ObjectiveKind => k === 'generator' || k === 'console';
+
+/** Spawns of a stage for one side (0 attackers, 1 defenders), in doc order. */
+export function stageSpawns(d: EditorDoc, s: EStage, team: number): ESpawn[] {
+  return d.spawns.filter((p) => p.team === team && p.stages?.includes(s.uid));
+}
+
+/**
+ * The sim's AssaultDef for an attack/defend doc (null: not attack/defend, or no
+ * stages yet). A stage without a proper objective box still builds (a small
+ * generator at its work spot) so previews and test matches work; validation
+ * reports it.
+ */
+export function buildAssault(d: EditorDoc): AssaultDef | null {
+  if (d.mode !== 'assault' || !d.stages.length) return null;
+  const sp = (p: ESpawn): SpawnPoint => ({ pos: { ...p.pos }, yaw: p.yaw });
+  return {
+    stages: d.stages.map((s) => {
+      const b = stageBox(d, s);
+      const kind: ObjectiveKind = b?.kind === 'console' ? 'console' : 'generator';
+      const box: Box = b
+        ? { min: { ...b.min }, max: { ...b.max } }
+        : { min: { x: s.pos.x - 0.5, y: s.pos.y, z: s.pos.z - 0.5 }, max: { x: s.pos.x + 0.5, y: s.pos.y + 1, z: s.pos.z + 0.5 } };
+      return {
+        name: s.name,
+        time: s.time,
+        objective: { kind, name: s.objName, box, pos: { ...s.pos } },
+        attackSpawns: stageSpawns(d, s, 0).map(sp),
+        defendSpawns: stageSpawns(d, s, 1).map(sp),
+      };
+    }),
+    gates: d.gates.map((g) => {
+      const i = d.stages.findIndex((s) => s.uid === g.opens);
+      return { box: { min: { ...g.min }, max: { ...g.max } }, opensAt: i < 0 ? NEVER : i };
+    }),
+  };
 }
 
 // ------------------------------------------------------------------ fold
@@ -235,7 +322,7 @@ export function docFromMap(map: GameMap, detect = true): EditorDoc {
     }
   }
   let uid = 1;
-  return {
+  const doc: EditorDoc = {
     id: map.id,
     name: map.name,
     teamSize: map.teamSize,
@@ -250,8 +337,107 @@ export function docFromMap(map: GameMap, detect = true): EditorDoc {
     pads: raw.pads.map((p) => ({ ...p, uid: uid++ })),
     lamps: raw.lamps.map((pos) => ({ pos, uid: uid++ })),
     nextUid: uid,
-    ...(map.assault ? { assault: structuredClone(map.assault) } : {}),
+    mode: map.assault ? 'assault' : 'tdm',
+    stages: [],
+    gates: [],
   };
+  if (map.assault) assaultIntoDoc(doc, map.assault);
+  return doc;
+}
+
+const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
+const sameBox = (a: Box, b: Box) => (['x', 'y', 'z'] as const).every((k) => near(a.min[k], b.min[k]) && near(a.max[k], b.max[k]));
+
+/** Turn a map's AssaultDef into doc stages / gates, linking objective boxes and spawns by position. */
+function assaultIntoDoc(d: EditorDoc, a: AssaultDef): void {
+  for (const st of a.stages) {
+    const o = st.objective;
+    // The objective is (meant to be) one of the map's boxes too; add it if it isn't.
+    let b = d.boxes.find((x) => x.kind === o.kind && sameBox(x, o.box)) ?? d.boxes.find((x) => sameBox(x, o.box));
+    if (!b) {
+      b = { uid: d.nextUid++, kind: o.kind, team: -1, min: { ...o.box.min }, max: { ...o.box.max } };
+      d.boxes.push(b);
+    }
+    const stage: EStage = { uid: d.nextUid++, name: st.name, time: st.time, box: b.uid, objName: o.name, pos: { ...o.pos } };
+    d.stages.push(stage);
+    ([st.attackSpawns, st.defendSpawns] as SpawnPoint[][]).forEach((list, team) => {
+      for (const p of list) {
+        const match = (x: ESpawn) => x.team === team && near(x.pos.x, p.pos.x) && near(x.pos.y, p.pos.y) && near(x.pos.z, p.pos.z) && near(x.yaw, p.yaw);
+        let e = d.spawns.find((x) => match(x) && !x.stages?.includes(stage.uid));
+        if (!e) {
+          e = { uid: d.nextUid++, team, pos: { ...p.pos }, yaw: p.yaw };
+          d.spawns.push(e);
+        }
+        (e.stages ??= []).push(stage.uid);
+      }
+    });
+  }
+  for (const g of a.gates) d.gates.push({ uid: d.nextUid++, min: { ...g.box.min }, max: { ...g.box.max }, opens: d.stages[g.opensAt]?.uid ?? 0 });
+}
+
+/**
+ * Bring an older autosaved doc up to date: before stage editing, docs carried
+ * the map's AssaultDef as-is in `assault`.
+ */
+export function upgradeDoc(raw: EditorDoc & { assault?: AssaultDef }): EditorDoc {
+  if ((raw.mode === 'tdm' || raw.mode === 'assault') && Array.isArray(raw.stages) && Array.isArray(raw.gates)) return raw;
+  const legacy = raw.assault;
+  delete raw.assault;
+  raw.mode = 'tdm';
+  raw.stages = [];
+  raw.gates = [];
+  if (!legacy) return raw;
+  const map = buildMap(raw).map;
+  map.assault = legacy;
+  return docFromMap(map, false);
+}
+
+/** Where frames stand to work an objective box by default: 1.5 m off its −x (attackers') side. */
+export function defaultWorkSpot(b: Box): V3 {
+  return { x: b.min.x - 1.5, y: b.min.y, z: (b.min.z + b.max.z) / 2 };
+}
+
+/**
+ * Switch the game mode. Attack/defend maps aren't mirrored (the copies are
+ * baked first) and, the first time, get a stage per generator / console box
+ * (ordered along +x, the attackers' direction) using every spawn.
+ */
+export function setMode(d: EditorDoc, mode: GameMode): void {
+  if (d.mode === mode) return;
+  d.mode = mode;
+  if (mode !== 'assault') return;
+  // Baking rebuilds the doc from its built map (which has no assault part without stages).
+  if (d.mirrorX) setMirror(d, 'x', false);
+  if (d.mirrorZ) setMirror(d, 'z', false);
+  d.mode = 'assault';
+  if (d.stages.length) return;
+  const objs = d.boxes.filter((b) => isObjectiveKind(b.kind)).sort((a, b) => a.min.x + a.max.x - (b.min.x + b.max.x));
+  for (const b of objs) addStage(d, b.uid);
+  for (const s of d.spawns) s.stages = d.stages.map((x) => x.uid);
+}
+
+/** Append a stage for an objective box (0: none yet; work spot at the map centre). Returns its uid. */
+export function addStage(d: EditorDoc, box = 0): number {
+  const b = box ? d.boxes.find((x) => x.uid === box) : undefined;
+  const n = d.stages.length + 1;
+  const uid = d.nextUid++;
+  d.stages.push({
+    uid,
+    name: `Stage ${n}`,
+    time: n === 1 ? 300 : 240,
+    box: b ? b.uid : 0,
+    objName: b?.kind === 'console' ? 'Control console' : 'Shield generator',
+    pos: b ? defaultWorkSpot(b) : { x: 0, y: 0, z: 0 },
+  });
+  return uid;
+}
+
+/** Move a stage one place earlier (-1) or later (+1). */
+export function moveStage(d: EditorDoc, uid: number, dir: -1 | 1): void {
+  const i = d.stages.findIndex((s) => s.uid === uid);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= d.stages.length) return;
+  [d.stages[i], d.stages[j]] = [d.stages[j], d.stages[i]];
 }
 
 /**
@@ -262,6 +448,8 @@ export function docFromMap(map: GameMap, detect = true): EditorDoc {
 export function setMirror(d: EditorDoc, axis: 'x' | 'z', on: boolean): number {
   const cur = axis === 'x' ? d.mirrorX : d.mirrorZ;
   if (cur === on) return 0;
+  // Attack/defend maps are lopsided on purpose: no mirroring.
+  if (on && d.mode === 'assault') return 0;
   if (!on) {
     // Bake: rebuild the docs from the built map with only the other axis folded.
     const other = axis === 'x' ? d.mirrorZ : d.mirrorX;
@@ -309,16 +497,32 @@ function replaceRaw(d: EditorDoc, r: Raw): void {
 }
 function renumber(d: EditorDoc): void {
   let uid = 1;
-  for (const list of [d.boxes, d.spawns, d.pickups, d.pads, d.lamps] as { uid: number }[][]) for (const e of list) e.uid = uid++;
+  const boxUid = new Map<number, number>();
+  const stageUid = new Map<number, number>();
+  for (const b of d.boxes) {
+    boxUid.set(b.uid, uid);
+    b.uid = uid++;
+  }
+  for (const list of [d.spawns, d.pickups, d.pads, d.lamps] as { uid: number }[][]) for (const e of list) e.uid = uid++;
+  for (const s of d.stages) {
+    stageUid.set(s.uid, uid);
+    s.uid = uid++;
+    s.box = boxUid.get(s.box) ?? 0;
+  }
+  for (const g of d.gates) {
+    g.uid = uid++;
+    g.opens = stageUid.get(g.opens) ?? 0;
+  }
+  for (const sp of d.spawns) if (sp.stages) sp.stages = sp.stages.map((u) => stageUid.get(u)).filter((u): u is number => u !== undefined);
   d.nextUid = uid;
 }
 function count(d: EditorDoc): number {
-  return d.boxes.length + d.spawns.length + d.pickups.length + d.pads.length + d.lamps.length;
+  return d.boxes.length + d.spawns.length + d.pickups.length + d.pads.length + d.lamps.length + d.gates.length + d.stages.length;
 }
 
 // ------------------------------------------------------------------ entities
 
-export type AnyEnt = EBox | ESpawn | EPickup | EPad | ELamp;
+export type AnyEnt = EBox | ESpawn | EPickup | EPad | ELamp | EGate | EStage;
 
 export function listOf(d: EditorDoc, type: EntType): AnyEnt[] {
   switch (type) {
@@ -332,6 +536,10 @@ export function listOf(d: EditorDoc, type: EntType): AnyEnt[] {
       return d.pads;
     case 'lamp':
       return d.lamps;
+    case 'gate':
+      return d.gates;
+    case 'stage':
+      return d.stages;
   }
 }
 
@@ -345,6 +553,8 @@ export function entBounds(type: EntType, e: AnyEnt): Box {
   switch (type) {
     case 'box':
       return e as EBox;
+    case 'gate':
+      return e as EGate;
     case 'pad':
       return (e as EPad).zone;
     default: {
@@ -361,7 +571,7 @@ export function translate(type: EntType, e: AnyEnt, dx: number, dy: number, dz: 
     p.y += dy;
     p.z += dz;
   };
-  if (type === 'box') {
+  if (type === 'box' || type === 'gate') {
     mv((e as EBox).min);
     mv((e as EBox).max);
   } else if (type === 'pad') {
@@ -389,6 +599,14 @@ export function removeEnts(d: EditorDoc, keys: Iterable<EntKey>): void {
   d.pickups = d.pickups.filter((e) => !del.has(entKey('pickup', e.uid)));
   d.pads = d.pads.filter((e) => !del.has(entKey('pad', e.uid)));
   d.lamps = d.lamps.filter((e) => !del.has(entKey('lamp', e.uid)));
+  d.gates = d.gates.filter((e) => !del.has(entKey('gate', e.uid)));
+  d.stages = d.stages.filter((e) => !del.has(entKey('stage', e.uid)));
+  // Drop references to what's gone (undo brings them back with the rest).
+  const stages = new Set(d.stages.map((s) => s.uid));
+  const boxes = new Set(d.boxes.map((b) => b.uid));
+  for (const sp of d.spawns) if (sp.stages) sp.stages = sp.stages.filter((u) => stages.has(u));
+  for (const g of d.gates) if (g.opens && !stages.has(g.opens)) g.opens = 0;
+  for (const s of d.stages) if (s.box && !boxes.has(s.box)) s.box = 0;
 }
 
 /** Default heights for new boxes, by kind: [base, top] (base null = sit on whatever is below). */

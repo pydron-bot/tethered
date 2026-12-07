@@ -42,6 +42,7 @@
             <button data-tool="pickup" title="Place a pickup (P)">Pickup <kbd>P</kbd></button>
             <button data-tool="pad" title="Draw a jump pad (J)">Pad <kbd>J</kbd></button>
             <button data-tool="lamp" title="Place a work light (L)">Lamp <kbd>L</kbd></button>
+            <button data-tool="gate" title="Draw a shield gate (attack/defend maps) (E)">Gate <kbd>E</kbd></button>
           </div>
         </div>
         <div class="group">
@@ -77,6 +78,8 @@
           <label class="check"><input type="checkbox" data-show="pickup" checked /> Pickups</label>
           <label class="check"><input type="checkbox" data-show="pad" checked /> Pads</label>
           <label class="check"><input type="checkbox" data-show="lamp" checked /> Lamps</label>
+          <label class="check"><input type="checkbox" data-show="gate" checked /> Gates</label>
+          <label class="check"><input type="checkbox" data-show="stage" checked /> Objectives</label>
           <label class="check"><input type="checkbox" id="show-arcs" checked /> Pad flights</label>
           <label class="check"><input type="checkbox" id="show-labels" checked /> Height labels</label>
           <label class="check"><input type="checkbox" id="show-nav" /> Nav graph <kbd>N</kbd></label>
@@ -97,11 +100,13 @@
         <nav class="tabs">
           <button data-tab="inspect" class="on">Inspector</button>
           <button data-tab="map">Map</button>
+          <button data-tab="stages">Stages</button>
           <button data-tab="check">Validate</button>
           <button data-tab="test">Test</button>
         </nav>
         <div class="tab" id="tab-inspect"></div>
         <div class="tab hidden" id="tab-map"></div>
+        <div class="tab hidden" id="tab-stages"></div>
         <div class="tab hidden" id="tab-check">
           <div class="row">
             <button id="btn-validate" class="accent" title="Build the nav graph and check the map (Shift+V)">Validate</button>
@@ -112,7 +117,7 @@
         </div>
         <div class="tab hidden" id="tab-test">
           <div class="row">
-            <label>Length <select id="test-secs"><option value="30">30 s</option><option value="60" selected>60 s</option><option value="120">2 min</option><option value="300">5 min</option></select></label>
+            <label>Length <select id="test-secs"><option value="30">30 s</option><option value="60" selected>60 s</option><option value="120">2 min</option><option value="300">5 min</option><option value="0">full match</option></select></label>
             <label>Bots <select id="test-diff"><option value="easy">easy</option><option value="normal" selected>normal</option><option value="hard">hard</option></select></label>
             <label>Per team <input id="test-size" type="number" min="1" max="16" step="1" /></label>
             <label>Seed <input id="test-seed" type="number" value="1" /></label>
@@ -132,11 +137,12 @@
         <div class="cols">
           <table>
             <tr><th colspan="2">Tools</th></tr>
-            <tr><td>V B S P J L</td><td>Select · Box · Spawn · Pickup · Jump pad · Lamp</td></tr>
+            <tr><td>V B S P J L E</td><td>Select · Box · Spawn · Pickup · Jump pad · Lamp · shield Gate</td></tr>
             <tr><td>Drag (Select)</td><td>Move; Shift = one axis; Alt = no snap</td></tr>
             <tr><td>Shift/Ctrl+click</td><td>Add to / remove from selection</td></tr>
             <tr><td>Drag on empty</td><td>Box-select (Shift adds)</td></tr>
-            <tr><td>Handles</td><td>Resize boxes/pads · white dot: spawn facing (15° steps, Shift free) · cyan dot: pad launch</td></tr>
+            <tr><td>Handles</td><td>Resize boxes/pads/gates · white dot: spawn facing (15° steps, Shift free) · cyan dot: pad launch</td></tr>
+            <tr><td>Diamond (1, 2…)</td><td>A stage's work spot: drag it; the ring is the hack zone / repair range</td></tr>
             <tr><td>Right/middle drag, Space+drag</td><td>Pan · wheel zoom</td></tr>
             <tr><td>Double-click</td><td>Look there in the 3D preview</td></tr>
             <tr><th colspan="2">Edit</th></tr>
@@ -166,6 +172,7 @@
         <p class="hint">
           Plan colours: fill = height of the top surface (labels in m; "2.6–3" = floating slab), outline = team (blue Union, red Company), dashed = raised off the ground.
           With mirror x on you edit freely; the other half (shaded) is generated with team colours and team spawns swapped. Faded = generated or outside the layer.
+          Attack/Defend (Stages tab): each stage has an objective box (generator or console, ringed and numbered), a work spot and the spawns ticked for it; spawn labels show their stages (red – = none). Purple = shield gate ("→2" opens at stage 2, "⊘" never).
           Custom maps live in this browser (localStorage "tethered.maps"); Play opens the game with ?map=custom:&lt;name&gt;.
         </p>
       </div>

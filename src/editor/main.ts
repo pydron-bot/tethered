@@ -9,16 +9,16 @@ import type { BoxKind, PickupKind } from '../sim/map.ts';
 import type { Difficulty } from '../sim/bot.ts';
 import { TEAM_NAMES } from '../sim/world.ts';
 import { mapToTS } from './codegen.ts';
-import { blankMap, buildMap, cloneEnt, docFromMap, entBounds, entKey, findEnt, parseKey, removeEnts, translate, type AnyEnt, type EditorDoc, type EntKey, type EntType, type EPad, type ESpawn, type GenRef } from './doc.ts';
+import { blankMap, buildMap, cloneEnt, docFromMap, entBounds, entKey, findEnt, parseKey, removeEnts, translate, upgradeDoc, type AnyEnt, type EditorDoc, type EntKey, type EntType, type EPad, type ESpawn, type GenRef } from './doc.ts';
 import { fmt, heightColor, snap } from './geom.ts';
-import { renderInspector, renderMapTab, toggleMirror, type PanelHooks } from './panels.ts';
+import { renderInspector, renderMapTab, renderStagesTab, toggleMirror, type PanelHooks } from './panels.ts';
 import { PlanView } from './plan.ts';
 import type { PlaytestOptions, PlaytestResult } from './playtest.ts';
 import { Preview } from './preview.ts';
 import { EditorState, type Tool } from './state.ts';
 import { CUSTOM_PREFIX, deleteStoredMap, loadStoredMaps, storeMap } from './storage.ts';
 import { checkSymmetry, wrapAngle } from './symmetry.ts';
-import type { Issue, ValidationResult } from './validate.ts';
+import { stageChecks, type Issue, type ValidationResult } from './validate.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const AUTOSAVE = 'tethered.editor.autosave';
@@ -35,9 +35,10 @@ function initialDoc(): { doc: EditorDoc; savedId: string | null; note: string; d
     const raw = localStorage.getItem(AUTOSAVE);
     if (raw) {
       const a = JSON.parse(raw) as { doc: EditorDoc; savedId: string | null; dirty: boolean };
+      const doc = upgradeDoc(a.doc);
       // Validate it by round-tripping the built map through the loader.
-      parseMap(buildMap(a.doc).map);
-      return { doc: a.doc, savedId: a.savedId, dirty: a.dirty, note: 'Restored your last session' };
+      parseMap(buildMap(doc).map);
+      return { doc, savedId: a.savedId, dirty: a.dirty, note: 'Restored your last session' };
     }
   } catch {
     // fall through
@@ -333,6 +334,11 @@ $<HTMLSelectElement>('new-pickup').addEventListener('change', (e) => {
 });
 
 function setTool(t: Tool): void {
+  if (t === 'gate' && st.doc.mode !== 'assault') {
+    toast('Shield gates are for Attack/Defend maps: switch the mode on the Stages tab', true);
+    showTab('stages');
+    return;
+  }
   st.tool = t;
   document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
   plan.invalidate();
@@ -401,6 +407,12 @@ function syncMirror(): void {
   $('legend').innerHTML = `<div class="label">Height of top</div><div class="ramp" style="background:linear-gradient(90deg,${stops.map((y) => heightColor(y)).join(',')})"></div><div class="ticks">${stops.map((y) => `<span>${y}</span>`).join('')}</div>`;
 }
 
+/** A text-like field has focus (checkboxes don't count: shortcuts still work after ticking one). */
+function isTyping(el: Element | null): boolean {
+  if (el instanceof HTMLTextAreaElement) return true;
+  return el instanceof HTMLInputElement && !['checkbox', 'radio', 'button', 'range'].includes(el.type);
+}
+
 // ---------------------------------------------------------------- tabs
 
 let tab = 'inspect';
@@ -408,7 +420,7 @@ document.querySelectorAll<HTMLButtonElement>('.tabs button').forEach((b) =>
   b.addEventListener('click', () => {
     tab = b.dataset.tab!;
     document.querySelectorAll<HTMLButtonElement>('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
-    for (const t of ['inspect', 'map', 'check', 'test']) $(`tab-${t}`).classList.toggle('hidden', t !== tab);
+    for (const t of ['inspect', 'map', 'stages', 'check', 'test']) $(`tab-${t}`).classList.toggle('hidden', t !== tab);
     renderTabs(true);
   }),
 );
@@ -418,9 +430,10 @@ function renderTabs(force = false): void {
   // Don't rebuild a form while the user is typing in it.
   const active = document.activeElement;
   const root = $(`tab-${tab}`);
-  if (!force && active && root.contains(active) && active instanceof HTMLInputElement) return;
+  if (!force && active && root.contains(active) && isTyping(active)) return;
   if (tab === 'inspect') renderInspector($('tab-inspect'), st, hooks);
   else if (tab === 'map') renderMapTab($('tab-map'), st, hooks);
+  else if (tab === 'stages') renderStagesTab($('tab-stages'), st, hooks);
 }
 
 // ---------------------------------------------------------------- editing commands
@@ -453,8 +466,8 @@ function insert(items: { type: EntType; ent: AnyEnt }[], dx: number, dz: number)
   st.select(keys);
 }
 
-function listName(t: EntType): 'boxes' | 'spawns' | 'pickups' | 'pads' | 'lamps' {
-  return t === 'box' ? 'boxes' : (`${t}s` as 'spawns' | 'pickups' | 'pads' | 'lamps');
+function listName(t: EntType): 'boxes' | 'spawns' | 'pickups' | 'pads' | 'lamps' | 'gates' | 'stages' {
+  return t === 'box' ? 'boxes' : (`${t}s` as 'spawns' | 'pickups' | 'pads' | 'lamps' | 'gates' | 'stages');
 }
 
 function duplicate(): void {
@@ -512,7 +525,7 @@ function rotate(): void {
   const t = (n: number) => Math.round(n * 1e6) / 1e6;
   st.change(() => {
     for (const s of sel) {
-      if (s.type === 'box' || s.type === 'pad') {
+      if (s.type === 'box' || s.type === 'pad' || s.type === 'gate') {
         const bx = entBounds(s.type, s.ent);
         const a = r(bx.min.x, bx.min.z);
         const c = r(bx.max.x, bx.max.z);
@@ -549,7 +562,7 @@ function frame(): void {
   preview.lookAt({ x: (b.x0 + b.x1) / 2, y, z: (b.z0 + b.z1) / 2 }, Math.max(14, Math.hypot(b.x1 - b.x0, b.z1 - b.z0) * 1.6));
 }
 
-const hooks: PanelHooks = { duplicate, remove, frame, toast };
+const hooks: PanelHooks = { duplicate, remove, frame, toast, showTab: (t) => showTab(t) };
 
 // ---------------------------------------------------------------- validation
 
@@ -558,7 +571,7 @@ function refOf(r: Issue['ref']): GenRef | undefined {
   if (!r) return undefined;
   const b = st.built;
   if (r.type === 'spawn') return b.spawns.flat()[r.index];
-  return { box: b.boxes, pickup: b.pickups, pad: b.pads, lamp: b.lamps }[r.type][r.index];
+  return { box: b.boxes, pickup: b.pickups, pad: b.pads, lamp: b.lamps, gate: b.gates, stage: b.stages }[r.type][r.index];
 }
 
 async function validate(): Promise<void> {
@@ -567,6 +580,7 @@ async function validate(): Promise<void> {
   showTab('check');
   const gen = st.gen;
   const map = buildMap(st.doc).map;
+  const docIssues = stageChecks(st.doc, st.built);
   $('validate-status').innerHTML = '<span class="spinner"></span> building the nav graph…';
   ($('btn-validate') as HTMLButtonElement).disabled = true;
   const t0 = performance.now();
@@ -579,7 +593,8 @@ async function validate(): Promise<void> {
     toast(`Validation failed: ${r.type === 'error' ? r.error.split('\n')[0] : '?'}`, true);
     return;
   }
-  st.issues = r.result.issues;
+  const rank = { error: 0, warn: 1, info: 2 };
+  st.issues = [...docIssues, ...r.result.issues].sort((a, b) => rank[a.sev] - rank[b.sev]);
   st.nav = r.result.nav;
   st.resultsGen = gen;
   $('validate-status').textContent = `${r.result.nodes} nav nodes · ${((performance.now() - t0) / 1000).toFixed(1)} s`;
@@ -659,9 +674,11 @@ async function runTest(): Promise<void> {
   bar.style.width = '0';
   $('test-status').innerHTML = '<span class="spinner"></span> building nav + simulating…';
   ($('btn-test') as HTMLButtonElement).disabled = true;
+  // "Full match": until it ends (attack/defend: both rounds, about twice the stage clock at most).
+  const expect = opts.seconds || (map.assault ? map.assault.stages.reduce((n, s) => n + s.time, 0) * 2 + 10 : 1500);
   const r = await ask({ type: 'playtest', map, opts }, (t) => {
-    bar.style.width = `${Math.round((t / opts.seconds) * 100)}%`;
-    $('test-status').innerHTML = `<span class="spinner"></span> ${t.toFixed(0)} / ${opts.seconds} s`;
+    bar.style.width = `${Math.min(100, Math.round((t / expect) * 100))}%`;
+    $('test-status').innerHTML = `<span class="spinner"></span> ${t.toFixed(0)} / ${opts.seconds ? `${opts.seconds} s` : `≤${Math.round(expect)} s`}`;
   });
   testing = false;
   ($('btn-test') as HTMLButtonElement).disabled = false;
@@ -693,6 +710,21 @@ function renderTest(): void {
   const kd = Object.entries(t.byWeapon).sort((a, b) => b[1] - a[1]);
   const kpm = ((t.deaths.length / t.seconds) * 60).toFixed(1);
   let html = `<div class="score"><span class="t0">${TEAM_NAMES[0]} ${t.score[0]}</span> – <span class="t1">${t.score[1]} ${TEAM_NAMES[1]}</span></div>`;
+  const a = t.assault;
+  const sa = m.assault;
+  if (a && sa) {
+    // Attack/defend: how far each round's attackers got (score = objectives taken).
+    const n = sa.stages.length;
+    const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+    const stageName = (i: number) => sa.stages[Math.min(i, n - 1)]?.name ?? '?';
+    const line = (r: { attackers: number; stages: number; progress: number; time: number; done: boolean }, i: number) =>
+      `<div>Round ${i + 1}: <span class="t${r.attackers}">${TEAM_NAMES[r.attackers]}</span> ${r.done ? `took all ${n} in ${clock(r.time)}` : `took ${r.stages}/${n}, held at ${stageName(r.stages)} (${Math.round(r.progress * 100)}%) after ${clock(r.time)}`}</div>`;
+    let rows = a.rounds.map(line).join('');
+    if (!a.over) rows += `<div>Round ${a.round + 1} (running): <span class="t${a.attackers}">${TEAM_NAMES[a.attackers]}</span> on stage ${a.stage + 1}/${n} ${stageName(a.stage)}, ${Math.round(a.progress * 100)}% · <span class="hint">pick "full match" to play both rounds out</span></div>`;
+    else rows += `<div><b>${a.winner < 0 ? 'Draw' : `${TEAM_NAMES[a.winner]} win`}</b> (stopwatch)</div>`;
+    const takes = a.taken.map(([r, s, tm]) => `R${r + 1} ${stageName(s)} at ${clock(tm)}`).join(' · ');
+    html += `<div class="note assault-test">${rows}${takes ? `<div class="hint">Objectives down: ${takes}</div>` : ''}</div>`;
+  }
   html += `<div class="note">${t.deaths.length} deaths in ${t.seconds} s (${kpm}/min) · ${total ? `Union share ${Math.round((t.score[0] / total) * 100)}%` : 'no kills'} · jump pads used ${t.padUses}× · longest idle ${t.maxIdle.toFixed(1)} s</div>`;
   if (st.resultsStale) html += `<div class="stale">Map changed since this run.</div>`;
   html += `<table class="stats"><tr><th>Kills by weapon</th><th class="n"></th></tr>${kd.map(([w, n]) => `<tr><td>${w}</td><td class="n">${n}</td></tr>`).join('')}</table>`;
@@ -725,7 +757,7 @@ $('btn-test').addEventListener('click', () => void runTest());
 
 window.addEventListener('keydown', (e) => {
   const tgt = e.target as HTMLElement;
-  if (tgt instanceof HTMLInputElement || tgt instanceof HTMLSelectElement || tgt instanceof HTMLTextAreaElement) {
+  if (isTyping(tgt) || tgt instanceof HTMLSelectElement) {
     if (e.key === 'Escape') tgt.blur();
     return;
   }
@@ -760,6 +792,7 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'p') setTool('pickup');
   else if (k === 'j') setTool('pad');
   else if (k === 'l') setTool('lamp');
+  else if (k === 'e') setTool('gate');
   else if (k === 'g') setSnap(st.snapStep === 0.5 ? 1 : st.snapStep === 1 ? 2 : 0.5);
   else if (k === 'n') toggleFlag('show-nav');
   else if (k === 'h') toggleFlag('show-heat');
