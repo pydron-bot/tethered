@@ -125,6 +125,26 @@ export interface Player {
   jumpBufT: number;
   airT: number;
   slideQueued: boolean;
+  /** Dev-panel cheats (src/dev/cheats.ts). Undefined for every normal frame. */
+  cheat?: Cheats;
+}
+
+/** Per-frame dev cheats. Only the dev panel sets these, and only on the human's frame. */
+export interface Cheats {
+  /** Takes no damage (falling out of the map still kills). */
+  god: boolean;
+  /** Ammo topped up every tick (also keeps the pistol magazine full). */
+  infiniteAmmo: boolean;
+  /** Flies through walls: move along the view, Space up, C down; no gravity or collision. */
+  noclip: boolean;
+  /** Bots don't perceive this frame (it can still catch stray fire). */
+  ignored: boolean;
+}
+
+/** World-wide dev switches (the dev panel). All off in normal play. */
+export interface DevFlags {
+  /** Bots stop thinking (they stand idle; Match.step skips their brains). */
+  freezeBots: boolean;
 }
 
 export interface Projectile {
@@ -194,6 +214,8 @@ export class World {
   winner = -1;
   /** Streaks, multi-kills and debrief numbers (feats.ts). */
   readonly stats = new MatchStats();
+  /** Dev-panel switches (see DevFlags); per-frame cheats live on Player.cheat. */
+  readonly dev: DevFlags = { freezeBots: false };
   private nextProj = 1;
 
   constructor(map: GameMap, settings: Partial<MatchSettings> = {}) {
@@ -353,6 +375,13 @@ export class World {
     }
     p.yaw = inp.yaw;
     p.pitch = clamp(inp.pitch, -1.5, 1.5);
+    if (p.cheat) {
+      this.applyCheats(p);
+      if (p.cheat.noclip) {
+        this.stepNoclip(p, inp, dt);
+        return;
+      }
+    }
     p.dodgeCd -= dt;
     p.recoverT -= dt;
     p.scrambleT -= dt;
@@ -465,6 +494,37 @@ export class World {
       return;
     }
 
+    this.stepWeapon(p, inp, dt);
+    p.prevAlt = inp.alt;
+  }
+
+  /** Dev cheats that act every tick (god mode is checked in damage()). */
+  private applyCheats(p: Player): void {
+    if (p.cheat!.infiniteAmmo) {
+      for (let i = 0; i < WEAPONS.length; i++) if (p.has[i]) p.ammo[i] = Math.max(p.ammo[i], WEAPONS[i].maxAmmo);
+      p.reloadT = 0;
+    }
+  }
+
+  /** Dev noclip: fly along the view through everything; weapons still work. */
+  private stepNoclip(p: Player, inp: Input, dt: number): void {
+    const d = dirFromAngles(p.yaw, p.pitch);
+    const sy = Math.sin(p.yaw);
+    const cy = Math.cos(p.yaw);
+    const speed = MOVE.run * (inp.dodge ? 4 : 2);
+    const up = (inp.jump ? 1 : 0) - (inp.crouch ? 1 : 0);
+    p.vel = {
+      x: (d.x * inp.mz + cy * inp.mx) * speed,
+      y: (d.y * inp.mz + up) * speed,
+      z: (d.z * inp.mz - sy * inp.mx) * speed,
+    };
+    p.pos = add(p.pos, scale(p.vel, dt));
+    p.onGround = false;
+    p.height = HEIGHT;
+    p.slideT = 0;
+    p.lungeT = 0;
+    p.prevJump = inp.jump;
+    p.prevCrouch = inp.crouch;
     this.stepWeapon(p, inp, dt);
     p.prevAlt = inp.alt;
   }
@@ -762,6 +822,7 @@ export class World {
   damage(victim: Player, amount: number, attacker: Player | null, kind: KillWeapon, head: boolean, pierce = false): void {
     if (!victim.alive || amount <= 0) return;
     if (attacker && attacker !== victim && attacker.team === victim.team) return;
+    if (victim.cheat?.god) return;
     let a = amount;
     if (pierce) {
       // skip the layers
@@ -785,7 +846,12 @@ export class World {
     if (victim.health <= 0) this.kill(victim, attacker, kind, head);
   }
 
-  private kill(victim: Player, killer: Player | null, weapon: KillWeapon, head: boolean): void {
+  /** Dev panel: kill a frame outright without touching the score (it respawns as usual). */
+  devKill(victim: Player): void {
+    if (victim.alive) this.kill(victim, null, 'fall', false, false);
+  }
+
+  private kill(victim: Player, killer: Player | null, weapon: KillWeapon, head: boolean, scored = true): void {
     victim.alive = false;
     victim.health = 0;
     victim.deaths++;
@@ -793,7 +859,9 @@ export class World {
     victim.load = 0;
     victim.lungeT = 0;
     victim.fanning = false;
-    if (killer && killer !== victim) {
+    if (!scored) {
+      // dev kill: no score change
+    } else if (killer && killer !== victim) {
       killer.kills++;
       this.score[killer.team]++;
     } else {

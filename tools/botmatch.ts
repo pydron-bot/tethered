@@ -1,17 +1,33 @@
-// Headless all-bot match: `npm run botmatch -- [seconds] [difficulty] [seed] [map]`.
+// Headless all-bot match: `npm run botmatch -- [seconds] [difficulty] [seed] [map] [--tuning file.json]`.
 // Prints the score, per-bot stats and how kills were made: a quick balance and
-// bot-behaviour check without a browser.
+// bot-behaviour check without a browser. `--tuning` applies a dev-panel tune
+// (Export / Copy JSON: `{ "move.run": 10, ... }`) before the match is built.
 
+import { readFileSync } from 'node:fs';
+import { parseTuning, serialise } from '../src/dev/presets.ts';
 import type { Difficulty } from '../src/sim/bot.ts';
 import { accuracy, computeAwards, favouriteWeapon } from '../src/sim/feats.ts';
 import { Match } from '../src/sim/match.ts';
 import { WEAPONS } from '../src/sim/weapons.ts';
+import { applyTuning, diffTuning } from '../src/sim/tuning.ts';
 import { TEAM_NAMES, TICK } from '../src/sim/world.ts';
 
-const secs = Number(process.argv[2] ?? 180);
-const diff = (process.argv[3] ?? 'normal') as Difficulty;
-const seed = Number(process.argv[4] ?? 1);
-const map = process.argv[5]; // e.g. yard (default: the default map)
+const args = process.argv.slice(2);
+const ti = args.indexOf('--tuning');
+if (ti >= 0) {
+  const file = args[ti + 1];
+  args.splice(ti, 2);
+  if (!file) throw new Error('--tuning needs a JSON file');
+  const parsed = parseTuning(readFileSync(file, 'utf8'));
+  if (!parsed.overrides) throw new Error(`${file} holds named presets: export a single tune (Copy JSON / Export)`);
+  if (parsed.unknown.length) console.warn(`unknown tuning paths ignored: ${parsed.unknown.join(', ')}`);
+  applyTuning(parsed.overrides);
+  console.log(`tuning from ${file}: ${serialise(diffTuning()).replace(/\s+/g, ' ')}`);
+}
+const secs = Number(args[0] ?? 180);
+const diff = (args[1] ?? 'normal') as Difficulty;
+const seed = Number(args[2] ?? 1);
+const map = args[3]; // e.g. yard (default: the default map)
 
 const t0 = performance.now();
 const m = new Match({ difficulty: diff, humanTeam: -1, seed, timeLimit: secs + 10, scoreLimit: 999, map });
