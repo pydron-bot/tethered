@@ -177,7 +177,24 @@ cosmetics, implant slots). Separate command rank unlocks squad leader, then comm
   infrastructure: refineries, ore haulers, docking cranes, pressure doors.
   Faction colour lives on plating and lights so teams read at a glance.
 
+## Factions: Union vs. Company (decided 2026-12-06)
+
+Names are placeholders.
+
+- **Cassius Ore (the Company).** Owns the colony, the frames and the contracts.
+  Clean-ish corporate frames in white and red, logos and asset tags on every
+  panel, kept in good repair. Voice and bot chatter: managers, safety
+  briefings, productivity targets ("Incident logged.").
+- **Local 9 (the Union).** The workers seized the frames and kept the colony
+  running. Same industrial base frames, blue-collar blue, hand-painted numbers,
+  crew nicknames and slogans on the armour, field repairs and welded patches.
+  Chatter: crew banter, shift slang, gallows humour.
+- Both sides use the same frame chassis and arsenal (fair 8v8). The difference
+  is livery, voice, map ownership styling and bot personality pools.
+- **Campaign framing:** the Union takes sectors back, the Company retakes them.
+  Bases change dressing with ownership: Company signage and floodlights versus
+  Union banners, graffiti and rigged work lights.
+
 ## Open questions
 
-- Faction names and identities.
 - Where friends' matches are hosted and how they join.
