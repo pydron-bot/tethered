@@ -28,7 +28,7 @@ Layout: `blender/lib/kit.py` holds the hard-surface kit: bevelled boxes, cylinde
 
 | File | Tris | Nodes the game uses | Materials of note |
 |---|---|---|---|
-| `frame_union.glb`, `frame_company.glb` | ~4.5k | `frame` > `body` > `hipL` `hipR` `armL` `armR` `head` `spineLight`, plus `muzzleR` under `armR` | `plate`, `trim` (flash on hit), `visor`, `light` (team glow), `worklight` |
+| `frame_union.glb`, `frame_company.glb` | ~4.5k | `frame` > `body` > `hipL`>`kneeL`, `hipR`>`kneeR`, `chest` > (`armL`>`elbowL`, `armR`>`elbowR`>`muzzleR`, `head`, `spineLight`) | `plate`, `trim` (flash on hit), `visor`, `light` (team glow), `worklight` |
 | `vm_pulse_carbine.glb`, `vm_scatter_cannon.glb`, `vm_hydra_launcher.glb` | 1.0-1.5k | root, `muzzle`, plus `load0..2` on the Hydra | `glow_cyan`, `glow_orange`, `load0..2` (one material each) |
 | `vm_arc_blade.glb` | 0.45k | root, `tip` (lunge/trail origin) | `glow_arc` (blade edge, emitters) |
 | `vm_coil_pistol.glb` | 0.8k | root, `muzzle` | `glow_teal` (sights, coil ring), `copper` coils |
@@ -45,8 +45,10 @@ Layout: `blender/lib/kit.py` holds the hard-surface kit: bevelled boxes, cylinde
 
 ### Frame pivots (same as `FrameModel` in `src/client/models.ts`)
 
-- `hipL` / `hipR` at (±0.2, 0.88, 0): rotate `.x` to swing a leg.
-- `armL` / `armR` at (±0.48, 1.5, 0): the arms hang straight down at rest, so the existing `rotation.x = 1.5 + pitch` aims them. `armR` carries an arm cannon and `armL` a mining claw.
+Positions in frame space; every pivot rests at zero rotation and `src/client/frameanim.ts` poses them all.
+- `hipL` / `hipR` at (±0.2, 0.88, 0): rotate `.x` to swing a leg. `kneeL` / `kneeR` 0.47 below: shin and foot (bend = negative `.x`).
+- `chest` at (0, 1.05, 0), the waist: torso, arms, head and `spineLight` ride on it (lean, twist, flinch). The pelvis stays on `body`.
+- `armL` / `armR` at (±0.48, 1.5, 0): the arms hang straight down at rest, so `rotation.x ≈ 1.5 + pitch` aims them. `elbowL` / `elbowR` 0.39 below: forearm, cannon / claw, `muzzleR`. `armR` carries an arm cannon and `armL` a mining claw.
 - `head` at (0, 1.64, 0).
 - `spineLight` is a mesh with its own `light` material: pulse its `emissiveIntensity`.
 - No shield bubble is included: keep the code's additive sphere.
@@ -56,7 +58,7 @@ Layout: `blender/lib/kit.py` holds the hard-surface kit: bevelled boxes, cylinde
 
 - `loadArt()` fetches every file in `ART_FILES` once (about 3 MB). The Renderer builds with the grey-box stand-ins from `models.ts` straight away, then swaps the art in when it lands (`refreshArt`: level, frames, viewmodels). A file that fails to load keeps its stand-in. `?art=box` keeps all the stand-ins (comparisons, slow devices).
 - `art(name, ownMaterials)` clones a loaded scene. Geometry and textures are shared; pass `ownMaterials` to get materials you can flash, tint or pulse for that copy (frames, viewmodels, jump pads). `materialsNamed(root, name)` finds them.
-- **Frames:** the pivots drive the walk cycle and aim as before. `plate` + `trim` flash on a hit, `spineLight` pulses, `muzzleR` is where third-person tracers start. Only `plate`, `dark` and `metal` cast shadows (the rest is ~20 extra shadow draws per frame for nothing visible). The Arc Blade and the overshield bubble are still code-built.
+- **Frames:** `frameanim.ts` drives every pivot (gait, lean, stances, recoil/flinch springs); tune it in the animation lab (`anim.html`). A GLB missing any joint falls back to the box stand-in. `plate` + `trim` flash on a hit, `spineLight` pulses, `muzzleR` is where third-person tracers start. Only `plate`, `dark` and `metal` cast shadows (the rest is ~20 extra shadow draws per frame for nothing visible). The Arc Blade and the overshield bubble are still code-built.
 - **Viewmodels:** carbine, scatter, Hydra (`load0..2` light per loaded missile), Coil Pistol (`glow_teal` dims with the magazine, dark while reloading), Arc Blade (`glow_arc` hums and flares on a lunge). The pistol and blade use the stand-ins' placement (`VM_ART` in models.ts).
 - **Pickups:** `pickup_<kind>`, `glow` tinted to `PICKUP_GLOW`; the renderer keeps the glowing floor ring under each one.
 - **Dressing** (`Renderer.buildDressing`, no collision): `prop_jump_pad` on every pad (its `glow` pulses), a tether pod on every spawn point (frames re-tether inside them), two banners or company signs and two floodlights against each base's back wall (only on open, flat ground with headroom, found with collision rays), and ore carts fitted exactly over every `hauler` box (which then isn't drawn as a box). Static props are merged into one mesh per material.

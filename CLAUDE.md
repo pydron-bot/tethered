@@ -16,6 +16,7 @@ Browser FPS (UT99 speed + Planetside bases/squads later). Design: `docs/DESIGN.m
   - `match.ts` World + bots.
   - `assault.ts` attack/defend (stopwatch, two rounds, sides swap): stages (shield generator → console hack), shield gates (`Collider.gates`: defenders pass, attackers and shots blocked until the stage opens; nav links through them carry `gate`), forward spawns, `OBJECTIVES` tuning (dev panel group `assault`). A map opts in with `GameMap.assault`; `spawns[0]`/`spawns[1]` then hold all attacker/defender spawns. Kills don't score there: team score = objectives taken. Map: Deepcut Station (`deepcut`).
 - `src/client/` — three.js renderer, DOM HUD, Web Audio synth sfx, keyboard/mouse input. Reads sim state; never mutates it.
+  - `frameanim.ts`: procedural third-person frame animation (gait with knees + planted feet, lean, turn lag, crouch/slide/air poses, landing/recoil/hit springs). Tunables in `ANIM`; render.ts feeds it player state + `fire`/`hit`/`spawn` events.
   - Art: Blender GLBs in `public/assets/` (built by `blender/`, see `docs/ASSETS.md`), loaded by `assets.ts` and swapped in over the grey-box stand-ins in `models.ts` once loaded. `?art=box` keeps the stand-ins.
 - `src/editor/` — the map designer (`editor.html`, a second Vite page). `src/sim/mapio.ts` — map JSON (de)serializer.
 - Imports use explicit `.ts` extensions (Node type-stripping runs the sim directly).
@@ -34,6 +35,9 @@ Map picker (stored as `map` in `tethered.settings`; `?map=` overrides it) lists 
 
 ## Watch mode
 Phones/tablets (no fine pointer) get `body.touch`: no deploy buttons, only "Watch the bots". Watch mode spectates an all-bot match (chase cam or eyes, ◀ ▶ cycle, Auto = director follows whoever is fighting), auto-restarts 10 s after a match ends. `?autoplay` starts it in first person (screenshots).
+
+## Animation lab
+`/anim.html` (also built for the site): a scripted puppet runs presets (run, stop/start, strafe, backpedal, circle-strafe, turn in place, jump, slide, crouch, shoot, duel, take hits, Arc Blade; Tour cycles them) while `frameanim.ts` poses the frame. Compare with the old animation, slow motion (Space pauses, `.` steps), live `ANIM` sliders + Copy changed values. Contact sheets: `npx -y -p playwright@1.63.0 node tools/anim-shot.mjs shots/run.png run 2,2.08,2.16 -0.7 [1=compare]`.
 
 ## Dev panel
 `src/dev/`: **F1** or **`** toggles it in play, pause and watch mode; `?dev` opens it at start. Opening it during play frees the mouse (the match keeps running, your frame idles); closing re-locks. A **DEV** marker (top left) shows whenever tuning differs from the defaults or any cheat / time control is on.

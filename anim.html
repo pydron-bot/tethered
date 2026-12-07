@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0b0c10" />
+    <title>TETHER · Animation lab</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b0c10'/%3E%3Cpath d='M6 8h20v4h-8v14h-4V12H6z' fill='%23ffb347'/%3E%3C/svg%3E" />
+    <style>
+      html, body { margin: 0; height: 100%; background: #14161a; color: #cfd6e0; font: 13px system-ui, sans-serif; overflow: hidden; }
+      canvas { display: block; }
+      #ui { position: fixed; left: 8px; top: 8px; width: 260px; max-height: calc(100% - 16px); overflow: auto; background: #0b0c10e0; border: 1px solid #2a2f38; border-radius: 6px; padding: 8px 10px; box-sizing: border-box; }
+      #ui.hidden { display: none; }
+      h1 { font-size: 13px; margin: 0 0 6px; color: #ffb347; letter-spacing: 0.08em; }
+      h1 a { color: #8a93a3; font-weight: normal; letter-spacing: 0; text-decoration: none; float: right; }
+      .presets { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+      button { background: #1d222b; color: #cfd6e0; border: 1px solid #343b47; border-radius: 4px; padding: 5px 8px; font: inherit; cursor: pointer; }
+      button.on { background: #ffb347; color: #111; border-color: #ffb347; }
+      label { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
+      label input[type='range'] { flex: 1; min-width: 0; }
+      label .v { width: 38px; text-align: right; font-variant-numeric: tabular-nums; color: #8a93a3; }
+      details { margin-top: 6px; }
+      summary { cursor: pointer; color: #8a93a3; }
+      .note { color: #8a93a3; font-size: 12px; margin: 6px 0; }
+      .tag { position: fixed; font-size: 12px; color: #8a93a3; transform: translate(-50%, 0); pointer-events: none; white-space: nowrap; }
+      #toggle { position: fixed; right: 8px; top: 8px; }
+    </style>
+  </head>
+  <body>
+    <div id="ui">
+      <h1>ANIMATION LAB <a href="./">← game</a></h1>
+      <div class="presets" id="presets"></div>
+      <label><input type="checkbox" id="compare" /> Compare with the old animation (left)</label>
+      <label><input type="checkbox" id="company" /> Cassius Ore livery</label>
+      <label>Speed <input type="range" id="speed" min="0.05" max="1.5" step="0.05" value="1" /><span class="v" id="speedv">1×</span></label>
+      <label><input type="checkbox" id="follow" checked /> Camera follows</label>
+      <div class="note">Drag to orbit, wheel to zoom. Space pauses, . steps while paused.</div>
+      <details id="tune">
+        <summary>Tuning</summary>
+        <div id="sliders"></div>
+        <button id="copy">Copy changed values</button> <button id="reset">Reset</button>
+      </details>
+    </div>
+    <button id="toggle">☰</button>
+    <script type="module" src="/src/dev/animlab.ts"></script>
+  </body>
+</html>

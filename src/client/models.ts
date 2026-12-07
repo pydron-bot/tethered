@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import type { PickupKind } from '../sim/map.ts';
 import { art, materialsNamed, type ArtName } from './assets.ts';
+import { newAnim, type AnimState } from './frameanim.ts';
 
 export const TEAM_COLORS = [
   // Local 9 (Union): blue-collar blue plates, amber work-light visor.
@@ -27,13 +28,26 @@ function part(geo: THREE.BoxGeometry, mat: THREE.Material, x: number, y: number,
 
 const B = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
 
+/** Joint offsets (see blender/lib/frame.py): waist above the feet, knee below the hip, elbow below the shoulder. */
+export const WAIST = 1.05;
+export const KNEE = 0.47;
+export const ELBOW = 0.39;
+
+/** A frame's pivots (all rest at zero rotation; src/client/frameanim.ts poses them). */
 export interface FrameModel {
   root: THREE.Group;
+  /** Pelvis and everything above it. */
   body: THREE.Object3D;
   hipL: THREE.Object3D;
   hipR: THREE.Object3D;
+  kneeL: THREE.Object3D;
+  kneeR: THREE.Object3D;
+  /** Waist pivot: torso, arms and head. */
+  chest: THREE.Object3D;
   armL: THREE.Object3D;
   armR: THREE.Object3D;
+  elbowL: THREE.Object3D;
+  elbowR: THREE.Object3D;
   head: THREE.Object3D;
   shield: THREE.Mesh;
   spineLight: THREE.Mesh;
@@ -43,8 +57,18 @@ export interface FrameModel {
   muzzle?: THREE.Object3D;
   /** Flashed white on a hit. */
   mats: THREE.MeshStandardMaterial[];
-  phase: number;
+  anim: AnimState;
   flash: number;
+}
+
+const JOINTS = ['body', 'hipL', 'hipR', 'kneeL', 'kneeR', 'chest', 'armL', 'armR', 'elbowL', 'elbowR', 'head'] as const;
+type Joints = Record<(typeof JOINTS)[number], THREE.Object3D>;
+
+function finishFrame(root: THREE.Group, j: Joints, rest: Omit<FrameModel, keyof Joints | 'root' | 'anim' | 'flash'>): FrameModel {
+  // Yaw first, then pitch/swing, then roll: legs swing in the plane they're turned to.
+  for (const k of ['body', 'hipL', 'hipR', 'chest', 'head'] as const) j[k].rotation.order = 'YXZ';
+  const f: FrameModel = { root, ...j, ...rest, anim: newAnim(), flash: 0 };
+  return f;
 }
 
 const darkMetal = std(0x2c2e31, 0.55, 0.75);
@@ -64,14 +88,14 @@ function frameFromArt(team: number): FrameModel | null {
   const model = art(team === 0 ? 'frame_union' : 'frame_company', true);
   if (!model) return null;
   const get = (n: string) => model.getObjectByName(n);
-  const body = get('body');
-  const hipL = get('hipL');
-  const hipR = get('hipR');
-  const armL = get('armL');
-  const armR = get('armR');
-  const head = get('head');
+  const j = {} as Joints;
+  for (const n of JOINTS) {
+    const o = get(n);
+    if (!o) return null; // an older GLB without the joint: use the stand-in
+    j[n] = o;
+  }
   const spineLight = get('spineLight') as THREE.Mesh | undefined;
-  if (!body || !hipL || !hipR || !armL || !armR || !head || !spineLight) return null;
+  if (!spineLight) return null;
   // Shadows from the bulky shell only: the trim, lights and stripes add ~20 shadow draws per frame for nothing visible.
   model.traverse((o) => {
     const m = o as THREE.Mesh;
@@ -80,21 +104,18 @@ function frameFromArt(team: number): FrameModel | null {
   const root = new THREE.Group();
   root.add(model);
   const blade = bladeGroup();
-  armR.add(blade);
-  armL.rotation.x = 1.3;
-  armR.rotation.x = 1.5;
-  armL.rotation.z = 0.5;
+  j.elbowR.add(blade);
   const shield = shieldBubble();
   root.add(shield);
   const mats = [...materialsNamed(model, 'plate'), ...materialsNamed(model, 'trim')];
-  return { root, body, hipL, hipR, armL, armR, head, shield, spineLight, blade, muzzle: get('muzzleR'), mats, phase: 0, flash: 0 };
+  return finishFrame(root, j, { shield, spineLight, blade, muzzle: get('muzzleR'), mats });
 }
 
-/** The Arc Blade along the right arm (built along -y; the arm swings forward to aim). */
+/** The Arc Blade along the right forearm (built along -y; the arm swings forward to aim). */
 function bladeGroup(): THREE.Group {
   const blade = new THREE.Group();
-  part(B(0.05, 0.12, 0.08), darkMetal, -0.05, -0.68, -0.05, blade);
-  part(B(0.025, 0.7, 0.1), std(0x111111, 0.3, 0.2, 0x7fe8ff), -0.05, -1.08, -0.07, blade);
+  part(B(0.05, 0.12, 0.08), darkMetal, -0.05, -0.68 + ELBOW, -0.05, blade);
+  part(B(0.025, 0.7, 0.1), std(0x111111, 0.3, 0.2, 0x7fe8ff), -0.05, -1.08 + ELBOW, -0.07, blade);
   blade.visible = false;
   return blade;
 }
@@ -120,67 +141,70 @@ function boxFrame(team: number): FrameModel {
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
-
-  // Legs: hip pivots at 0.88 m.
-  const mkLeg = (x: number) => {
-    const hip = new THREE.Group();
-    hip.position.set(x, 0.88, 0);
-    body.add(hip);
-    part(B(0.26, 0.48, 0.3), darkMetal, 0, -0.24, 0, hip); // thigh
-    part(B(0.3, 0.44, 0.34), plate, 0, -0.62, 0.02, hip); // shin plate
-    part(B(0.1, 0.36, 0.1), midMetal, 0, -0.5, 0.2, hip); // piston
-    part(B(0.34, 0.12, 0.46), trim, 0, -0.82, -0.05, hip); // boot
-    return hip;
+  const pivot = (parent: THREE.Object3D, x: number, y: number, z = 0) => {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    parent.add(g);
+    return g;
   };
-  const hipL = mkLeg(-0.2);
-  const hipR = mkLeg(0.2);
+
+  // Legs: hip pivots at 0.88 m, knees 0.47 below.
+  const mkLeg = (x: number) => {
+    const hip = pivot(body, x, 0.88);
+    part(B(0.26, 0.48, 0.3), darkMetal, 0, -0.24, 0, hip); // thigh
+    const knee = pivot(hip, 0, -KNEE);
+    part(B(0.3, 0.44, 0.34), plate, 0, -0.62 + KNEE, 0.02, knee); // shin plate
+    part(B(0.1, 0.36, 0.1), midMetal, 0, -0.5 + KNEE, 0.2, knee); // piston
+    part(B(0.34, 0.12, 0.46), trim, 0, -0.82 + KNEE, -0.05, knee); // boot
+    return [hip, knee];
+  };
+  const [hipL, kneeL] = mkLeg(-0.2);
+  const [hipR, kneeR] = mkLeg(0.2);
 
   part(B(0.6, 0.22, 0.4), darkMetal, 0, 0.95, 0, body); // pelvis
-  part(B(0.82, 0.58, 0.52), plate, 0, 1.32, 0, body); // torso
-  part(B(0.6, 0.18, 0.06), hazardMat, 0, 1.12, -0.27, body); // hazard band on the chest
-  part(B(0.5, 0.2, 0.08), trim, 0, 1.42, -0.27, body); // chest plate
-  const shoulderL = part(B(0.34, 0.24, 0.5), trim, -0.55, 1.55, 0, body);
-  const shoulderR = part(B(0.34, 0.24, 0.5), trim, 0.55, 1.55, 0, body);
+  // Everything above the waist: frame-space heights minus WAIST.
+  const chest = pivot(body, 0, WAIST);
+  const W0 = -WAIST;
+  part(B(0.82, 0.58, 0.52), plate, 0, 1.32 + W0, 0, chest); // torso
+  part(B(0.6, 0.18, 0.06), hazardMat, 0, 1.12 + W0, -0.27, chest); // hazard band on the chest
+  part(B(0.5, 0.2, 0.08), trim, 0, 1.42 + W0, -0.27, chest); // chest plate
+  const shoulderL = part(B(0.34, 0.24, 0.5), trim, -0.55, 1.55 + W0, 0, chest);
+  const shoulderR = part(B(0.34, 0.24, 0.5), trim, 0.55, 1.55 + W0, 0, chest);
   shoulderL.rotation.z = 0.15;
   shoulderR.rotation.z = -0.15;
 
   // Uplink spine on the back (the backstab weak point, later).
-  part(B(0.12, 0.62, 0.1), midMetal, 0, 1.45, 0.3, body);
-  part(B(0.04, 0.4, 0.04), darkMetal, 0, 1.92, 0.3, body);
-  const spineLight = part(B(0.08, 0.08, 0.08), spineGlow, 0, 2.13, 0.3, body);
+  part(B(0.12, 0.62, 0.1), midMetal, 0, 1.45 + W0, 0.3, chest);
+  part(B(0.04, 0.4, 0.04), darkMetal, 0, 1.92 + W0, 0.3, chest);
+  const spineLight = part(B(0.08, 0.08, 0.08), spineGlow, 0, 2.13 + W0, 0.3, chest);
 
   // Head: a sensor block with a visor slit.
-  const head = new THREE.Group();
-  head.position.set(0, 1.64, 0);
-  body.add(head);
+  const head = pivot(chest, 0, 1.64 + W0);
   part(B(0.36, 0.28, 0.38), darkMetal, 0, 0.06, 0, head);
   part(B(0.3, 0.07, 0.04), visor, 0, 0.08, -0.2, head);
   part(B(0.06, 0.12, 0.06), plate, 0.15, 0.24, 0.05, head); // sensor stub
 
   const mkArm = (x: number, gun: boolean) => {
-    const sh = new THREE.Group();
-    sh.position.set(x, 1.5, 0);
-    body.add(sh);
+    const sh = pivot(chest, x, 1.5 + W0);
     part(B(0.2, 0.5, 0.22), darkMetal, 0, -0.22, 0, sh);
-    part(B(0.24, 0.3, 0.26), plate, 0, -0.5, -0.05, sh);
+    const el = pivot(sh, 0, -ELBOW);
+    part(B(0.24, 0.3, 0.26), plate, 0, -0.5 + ELBOW, -0.05, el);
     if (gun) {
       // Built along the arm (-y); the arm swings forward to aim.
-      part(B(0.14, 0.75, 0.16), midMetal, -0.05, -0.72, 0.1, sh);
-      part(B(0.06, 0.3, 0.06), darkMetal, -0.05, -1.2, 0.08, sh);
+      part(B(0.14, 0.75, 0.16), midMetal, -0.05, -0.72 + ELBOW, 0.1, el);
+      part(B(0.06, 0.3, 0.06), darkMetal, -0.05, -1.2 + ELBOW, 0.08, el);
     }
-    return sh;
+    return [sh, el];
   };
-  const armL = mkArm(-0.48, false);
-  const armR = mkArm(0.48, true);
+  const [armL, elbowL] = mkArm(-0.48, false);
+  const [armR, elbowR] = mkArm(0.48, true);
   const blade = bladeGroup();
-  armR.add(blade);
-  armL.rotation.x = 1.3;
-  armR.rotation.x = 1.5;
-  armL.rotation.z = 0.5;
+  elbowR.add(blade);
   const shield = shieldBubble();
   root.add(shield);
 
-  return { root, body, hipL, hipR, armL, armR, head, shield, spineLight, blade, mats: [plate, trim], phase: 0, flash: 0 };
+  const j: Joints = { body, hipL, hipR, kneeL, kneeR, chest, armL, armR, elbowL, elbowR, head };
+  return finishFrame(root, j, { shield, spineLight, blade, mats: [plate, trim] });
 }
 
 // --------------------------------------------------------------- viewmodels
