@@ -23,7 +23,10 @@
       const ALL = [
         'frame_union', 'frame_company',
         'vm_pulse_carbine', 'vm_scatter_cannon', 'vm_hydra_launcher',
+        'vm_arc_blade', 'vm_coil_pistol', 'vm_flechette_smg', 'vm_rail_rifle', 'vm_arc_mortar',
+        'grenade_shard', 'grenade_overload', 'grenade_haze', 'tripmine',
         'pickup_health', 'pickup_armour', 'pickup_plating', 'pickup_shield', 'pickup_hydra', 'pickup_ammo',
+        'pickup_rail', 'pickup_mortar',
         'prop_jump_pad', 'prop_barrel', 'prop_barrel_rusty', 'prop_floodlight', 'prop_pipe_run', 'prop_ore_cart',
         'prop_tether_pod_union', 'prop_tether_pod_company', 'prop_banner_union', 'prop_sign_company',
       ];
@@ -78,7 +81,7 @@
         pivot.add(root);
         const box = new THREE.Box3().setFromObject(root);
         const size = box.getSize(new THREE.Vector3());
-        const scale = name.startsWith('vm_') || name.startsWith('pickup_') ? 2 : 1;
+        const scale = name.startsWith('grenade_') || name === 'tripmine' ? 4 : name.startsWith('vm_') || name.startsWith('pickup_') ? 2 : 1;
         pivot.scale.setScalar(scale);
         const w = Math.max(size.x, size.z) * scale;
         const lift = name.startsWith('pickup_') ? 0.6 - box.min.y * scale : -box.min.y * scale;

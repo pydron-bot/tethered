@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from lib import frame, pickups, props, weapons  # noqa: E402
+from lib import frame, pickups, props, throwables, weapons  # noqa: E402
 from lib.kit import export_glb, reset  # noqa: E402
 
 
@@ -33,6 +33,9 @@ def build_weapons(out):
     for name, fn in weapons.BUILDERS.items():
         reset()
         export_glb(out / f"vm_{name}.glb", [fn(weapons.mats())])
+    for name, fn in throwables.BUILDERS.items():
+        reset()
+        export_glb(out / f"{name}.glb", [fn(throwables.mats())])
 
 
 def build_pickups(out):

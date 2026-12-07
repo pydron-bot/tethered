@@ -7,7 +7,10 @@ import math
 from . import weapons
 from .kit import Build, empty, hazard_texture, material, save_image, srgb, wear_texture
 
-GLOW = {"health": 0x3dff7a, "armour": 0x5fb8ff, "plating": 0x5fb8ff, "shield": 0xb070ff, "hydra": 0xff7a2a, "ammo": 0xffd84a}
+GLOW = {"health": 0x3dff7a, "armour": 0x5fb8ff, "plating": 0x5fb8ff, "shield": 0xb070ff, "hydra": 0xff7a2a, "ammo": 0xffd84a,
+        "rail": 0xb48cff, "mortar": 0x5aa8ff}
+# Weapon pickups reuse the viewmodel, scaled up so they read at distance.
+WEAPON_PICKUPS = {"hydra": "hydra_launcher", "rail": "rail_rifle", "mortar": "arc_mortar"}
 
 
 def _mats(kind):
@@ -84,11 +87,12 @@ def ammo(M):
 def build(kind):
     M = _mats(kind)
     root = empty(f"pickup_{kind}")
-    if kind == "hydra":
-        w = weapons.hydra(weapons.mats())
+    if kind in WEAPON_PICKUPS:
+        w = weapons.BUILDERS[WEAPON_PICKUPS[kind]](weapons.mats())
         w.parent = root
-        w.scale = (1.35, 1.35, 1.35)
-        w.location = (0, -0.1, 0)
+        k = 1.35 if kind == "hydra" else 1.1
+        w.scale = (k, k, k)
+        w.location = (0, {"hydra": -0.1, "rail": -0.25, "mortar": -0.1}[kind], 0)
         return root
     b = {"health": health, "armour": armour, "plating": plating, "shield": shield, "ammo": ammo}[kind](M)
     b.object(f"pickup_{kind}_mesh", parent=root, uv_scale=3.0)

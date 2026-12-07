@@ -30,7 +30,14 @@ Layout: `blender/lib/kit.py` holds the hard-surface kit: bevelled boxes, cylinde
 |---|---|---|---|
 | `frame_union.glb`, `frame_company.glb` | ~4.5k | `frame` > `body` > `hipL` `hipR` `armL` `armR` `head` `spineLight`, plus `muzzleR` under `armR` | `plate`, `trim` (flash on hit), `visor`, `light` (team glow), `worklight` |
 | `vm_pulse_carbine.glb`, `vm_scatter_cannon.glb`, `vm_hydra_launcher.glb` | 1.0-1.5k | root, `muzzle`, plus `load0..2` on the Hydra | `glow_cyan`, `glow_orange`, `load0..2` (one material each) |
-| `pickup_<health\|armour\|plating\|shield\|hydra\|ammo>.glb` | 0.2-1.5k | `pickup_<kind>` | `glow` (tinted to PICKUP_GLOW); `core` on the shield |
+| `vm_arc_blade.glb` | 0.45k | root, `tip` (lunge/trail origin) | `glow_arc` (blade edge, emitters) |
+| `vm_coil_pistol.glb` | 0.8k | root, `muzzle` | `glow_teal` (sights, coil ring), `copper` coils |
+| `vm_flechette_smg.glb` | 0.6k | root, `muzzle` | `glow_lime` (dart count window, side strip) |
+| `vm_rail_rifle.glb` | 1.0k | root, `muzzle` (0.88 m forward), `charge0..3` lights | `glow_violet` (rails, scope lens), `charge0..3` (one material each: light them as it charges) |
+| `vm_arc_mortar.glb` | 1.0k | root, `muzzle`, `sticky` light | `glow_blue` (drum windows), `sticky` (on in sticky mode) |
+| `grenade_<shard\|overload\|haze>.glb` | 0.35-0.6k | `grenade_<kind>`, `light` (blink while the fuse runs), `pin` (hide once thrown) | world scale (~0.14 m), centred: scale it up to use as a viewmodel |
+| `tripmine.glb` | 0.3k | `tripmine`, `light`, `laser` (beam origin) | origin on the mounting face; align local +Y with the surface normal, the laser fires along +Y |
+| `pickup_<health\|armour\|plating\|shield\|hydra\|ammo\|rail\|mortar>.glb` | 0.2-1.5k | `pickup_<kind>` | `glow` (tinted to PICKUP_GLOW); `core` on the shield. `hydra`, `rail` and `mortar` are the viewmodel scaled up |
 | `prop_jump_pad.glb` | 1.2k | | `glow` (matches the game's 1.1-1.2 m pad) |
 | `prop_barrel(_rusty)`, `prop_floodlight`, `prop_pipe_run` (4 m along X), `prop_ore_cart` | 0.5-1k | | `worklight` on the floodlight |
 | `prop_tether_pod_union/company.glb` | 0.6k | | `light`, `teamplate` (a spawn pylon, 3.3 m) |
@@ -59,7 +66,7 @@ const mats = []; root.traverse((o) => { const m = (o as THREE.Mesh).material as 
 
 ## Next up (art backlog)
 
-- Weapons not built yet: Arc Blade, Coil Pistol, Flechette SMG, Rail Rifle, Arc Mortar, grenades and Tripmine. Each needs a viewmodel and a third-person version.
+- Third-person weapons: the frame's built-in arm cannon stands in for every gun for now. If players should be able to see what an enemy is holding, add a per-weapon arm attachment at `muzzleR`.
 - Modular map kit (wall panels, catwalk grating, stairs, pressure doors, tower shells) sized to the sim's boxes, so the grey-box can be skinned without touching collision.
 - Base-ownership variants: Company floodlights and signage versus Union banners, graffiti and rigged work lights.
 - Frame damage states and LINK SEVERED wreck pieces.
