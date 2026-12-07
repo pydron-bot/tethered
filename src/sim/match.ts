@@ -26,6 +26,11 @@ export function setDefaultMap(id: string | null | undefined): void {
   if (id && MAPS[id]) defaultMap = id;
 }
 
+/** Drop a map's cached map + nav graph (after editing or re-registering it). */
+export function forgetMap(id: string): void {
+  cache.delete(id);
+}
+
 function mapAndNav(id: string): { map: GameMap; nav: NavGraph } {
   let c = cache.get(id);
   if (!c) {

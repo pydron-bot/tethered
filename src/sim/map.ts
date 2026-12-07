@@ -437,6 +437,15 @@ export const MAPS: Record<string, () => GameMap> = {
 };
 export const DEFAULT_MAP = 'terminal';
 
+/**
+ * Add (or replace) a map at runtime, e.g. a custom map from the map designer
+ * (ids "custom:<name>"). Call `forgetMap(id)` in match.ts after replacing one
+ * so its cached nav graph is rebuilt.
+ */
+export function registerMap(id: string, make: () => GameMap): void {
+  MAPS[id] = make;
+}
+
 /** Build a map by id; unknown or missing ids give the default. */
 export function makeMap(id?: string | null): GameMap {
   return (MAPS[id ?? DEFAULT_MAP] ?? MAPS[DEFAULT_MAP])();
