@@ -496,6 +496,7 @@ function frame(now: number): void {
   } else view = { mode: 'orbit', id: -1, yaw: 0, pitch: 0 };
   overlays.draw(match, clock.acc / TICK, viewId, dt);
   renderer.render(clock.acc / TICK, view, gdt);
+  input.aimScale = renderer.aimScale;
   overlays.end(renderer.camera, match, dt);
   const cam = renderer.camera;
   audio.listener = { x: cam.position.x, y: cam.position.y, z: cam.position.z, yaw: cam.rotation.y };

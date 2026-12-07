@@ -33,7 +33,7 @@ import {
 } from './physics.ts';
 import { MatchStats, type AnnounceKind, type FeatKind } from './feats.ts';
 import { Rng } from './rng.ts';
-import { BLADE, CARBINE, HYDRA, PISTOL, SCATTER, W, WEAPONS, RULES } from './weapons.ts';
+import { ADS, BLADE, CARBINE, HYDRA, PISTOL, SCATTER, W, WEAPONS, RULES } from './weapons.ts';
 
 export const TICK = 1 / 60;
 export const TEAM_NAMES = ['Local 9', 'Cassius Ore'] as const;
@@ -69,12 +69,17 @@ export interface Input {
   crouch: boolean;
   fire: boolean;
   alt: boolean;
+  /** Aim down sights (held). */
+  ads: boolean;
   dodge: number;
   /** Weapon slot to switch to, or -1. */
   weapon: number;
   /** Reload the Coil Pistol's magazine. */
   reload: boolean;
 }
+
+/** Spread/bloom factor for a player's current ADS blend: 1 at the hip, `full` fully aimed. */
+const adsMult = (p: { ads: number }, full: number): number => 1 - (1 - full) * p.ads;
 
 export const idleInput = (yaw = 0, pitch = 0): Input => ({
   mx: 0,
@@ -85,6 +90,7 @@ export const idleInput = (yaw = 0, pitch = 0): Input => ({
   crouch: false,
   fire: false,
   alt: false,
+  ads: false,
   dodge: 0,
   weapon: -1,
   reload: false,
@@ -139,6 +145,8 @@ export interface Player {
   fanning: boolean;
   /** Pulse Carbine spread bloom from sustained fire, 0..1 (CARBINE.bloom). */
   bloom: number;
+  /** Aim down sights, 0 (hip) .. 1 (fully aimed): see ADS. */
+  ads: number;
   /** Arc Blade: time left in a lunge, and its cooldown. */
   lungeT: number;
   lungeCd: number;
@@ -304,6 +312,7 @@ export class World {
       reloadT: 0,
       fanning: false,
       bloom: 0,
+      ads: 0,
       lungeT: 0,
       lungeCd: 0,
       jumpBufT: 0,
@@ -386,6 +395,7 @@ export class World {
     p.reloadT = 0;
     p.fanning = false;
     p.bloom = 0;
+    p.ads = 0;
     p.lungeT = 0;
     p.lungeCd = 0;
     p.jumpBufT = 0;
@@ -456,7 +466,7 @@ export class World {
     }
     const sy = Math.sin(p.yaw);
     const cy = Math.cos(p.yaw);
-    const speed = crouched && p.slideT <= 0 ? MOVE.crouchSpeed : MOVE.run;
+    const speed = (crouched && p.slideT <= 0 ? MOVE.crouchSpeed : MOVE.run) * (1 - (1 - ADS.moveMult) * p.ads);
     const wishX = (-sy * mz + cy * mx) * speed;
     const wishZ = (-cy * mz - sy * mx) * speed;
 
@@ -600,6 +610,9 @@ export class World {
       p.refireT = Math.max(p.refireT, 0);
       p.fanning = false;
     }
+    // Aim down sights: not with the blade, mid-switch, sliding or lunging.
+    const aiming = inp.ads && p.weapon !== W.Blade && p.switchT <= 0 && p.slideT <= 0 && p.lungeT <= 0;
+    p.ads = aiming ? Math.min(1, p.ads + dt / ADS.inTime) : Math.max(0, p.ads - dt / ADS.outTime);
     if (p.switchT > 0) return;
 
     if (p.weapon === W.Carbine) {
@@ -608,8 +621,9 @@ export class World {
         p.refireT += CARBINE.refire;
         this.fired(p, W.Carbine, false);
         const b = CARBINE.bloom;
-        this.hitscan(p, CARBINE.damage, CARBINE.spread + p.bloom * b.spread, CARBINE.headMult, CARBINE.range, 'carbine', 0, W.Carbine, false, CARBINE.falloff);
-        p.bloom = Math.min(1, p.bloom + b.add);
+        const a = ADS.carbine;
+        this.hitscan(p, CARBINE.damage, (CARBINE.spread + p.bloom * b.spread) * adsMult(p, a.spread), CARBINE.headMult, CARBINE.range, 'carbine', 0, W.Carbine, false, CARBINE.falloff);
+        p.bloom = Math.min(1, p.bloom + b.add * adsMult(p, a.bloom));
       }
       const e = CARBINE.emp;
       if (inp.alt && p.empT <= 0 && p.ammo[W.Carbine] >= e.cost) {
@@ -626,7 +640,7 @@ export class World {
         p.refireT += SCATTER.refire;
         this.fired(p, W.Scatter, false);
         for (let i = 0; i < SCATTER.pellets; i++) {
-          this.hitscan(p, SCATTER.damage, SCATTER.spread, SCATTER.headMult, SCATTER.range, 'scatter', 0, W.Scatter, false);
+          this.hitscan(p, SCATTER.damage, SCATTER.spread * adsMult(p, ADS.scatter.spread), SCATTER.headMult, SCATTER.range, 'scatter', 0, W.Scatter, false);
         }
       } else if (p.refireT <= 0 && inp.alt && p.ammo[W.Scatter] >= SCATTER.slug.cost) {
         const s = SCATTER.slug;
@@ -736,7 +750,7 @@ export class World {
       p.ammo[W.Pistol]--;
       p.refireT += PISTOL.refire;
       this.fired(p, W.Pistol, false);
-      this.hitscan(p, PISTOL.damage, PISTOL.spread, PISTOL.headMult, PISTOL.range, 'pistol', 0, W.Pistol, false);
+      this.hitscan(p, PISTOL.damage, PISTOL.spread * adsMult(p, ADS.pistol.spread), PISTOL.headMult, PISTOL.range, 'pistol', 0, W.Pistol, false);
     }
   }
 

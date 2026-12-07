@@ -5,7 +5,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { GameMap, MapBox } from '../sim/map.ts';
 import { OBJECTIVES } from '../sim/assault.ts';
 import { lerp } from '../sim/math.ts';
-import { PISTOL, W } from '../sim/weapons.ts';
+import { ADS, PISTOL, W, WEAPONS } from '../sim/weapons.ts';
 import { CROUCH_HEIGHT, HEIGHT } from '../sim/physics.ts';
 import type { GameEvent, Player, World } from '../sim/world.ts';
 import { dressMap } from '../kit/dress.ts';
@@ -52,6 +52,15 @@ interface Debris {
 }
 
 const tmpV = new THREE.Vector3();
+
+/** Smoothstep on the sim's linear ADS blend. */
+const easeAds = (t: number): number => t * t * (3 - 2 * t);
+
+/** Current view magnification from aiming down sights (1 = hip). */
+function adsZoom(p: Player): number {
+  const z = (ADS as Record<string, unknown>)[WEAPONS[p.weapon].id] as { zoom?: number } | undefined;
+  return lerp(1, z?.zoom ?? 1, easeAds(p.ads));
+}
 
 /**
  * View kick per shot: viewmodel recoil, camera pitch punch (rad) and random yaw
@@ -131,6 +140,8 @@ export class Renderer {
   /** Killcam: zoom towards the killer while the link is severed (0..1). */
   private killZoom = 0;
   fov = 75;
+  /** Look-speed scale for the current ADS zoom (1 at the hip; main.ts hands it to the input). */
+  aimScale = 1;
 
   constructor(canvas: HTMLCanvasElement, world: World) {
     this.world = world;
@@ -1254,7 +1265,12 @@ export class Renderer {
       this.shake = Math.max(0, this.shake - dt * 2.5);
     }
     if (!me || me.alive) this.killZoom = 0;
-    const fov = this.fov * (1 - 0.4 * this.killZoom * this.killZoom);
+    // Aim down sights: narrow the view by the weapon's zoom (on the tangent, so the
+    // centre magnifies by exactly `zoom`), and slow the look speed to match.
+    const zoom = me && me.alive ? adsZoom(me) : 1;
+    this.aimScale = 1 / zoom;
+    const baseFov = this.fov * (1 - 0.4 * this.killZoom * this.killZoom);
+    const fov = zoom === 1 ? baseFov : (2 * Math.atan(Math.tan((baseFov * Math.PI) / 360) / zoom) * 180) / Math.PI;
     if (cam.fov !== fov) {
       cam.fov = fov;
       cam.updateProjectionMatrix();
@@ -1278,7 +1294,9 @@ export class Renderer {
     const vw = this.viewWeapons[me.weapon];
     const sp = Math.hypot(me.vel.x, me.vel.z);
     if (me.onGround) this.bobPhase += dt * sp * 1.1;
-    const bob = me.onGround ? Math.min(1, sp / 9) : 0;
+    // Aiming pulls the gun in to the centre line and steadies the bob.
+    const ads = easeAds(me.ads);
+    const bob = (me.onGround ? Math.min(1, sp / 9) : 0) * (1 - 0.85 * ads);
     this.recoil = Math.max(0, this.recoil - dt * 6);
     const switching = Math.max(0, me.switchT) / 0.22;
     const scramble = me.scrambleT > 0 ? (Math.random() - 0.5) * 0.02 : 0;
@@ -1306,9 +1324,9 @@ export class Renderer {
       }
     }
     this.vmRoot.position.set(
-      0.17 + Math.sin(this.bobPhase) * 0.012 * bob + scramble + sx,
-      -0.17 + Math.abs(Math.cos(this.bobPhase)) * 0.012 * bob - switching * 0.3 - (me.onGround ? 0 : 0.02) + this.landDip * 0.2 - reload * 0.12 + sy,
-      -0.36 + this.recoil * 0.06 + sz,
+      lerp(0.17, 0.0, ads) + Math.sin(this.bobPhase) * 0.012 * bob + scramble + sx,
+      lerp(-0.17, -0.115, ads) + Math.abs(Math.cos(this.bobPhase)) * 0.012 * bob - switching * 0.3 - (me.onGround ? 0 : 0.02) + this.landDip * 0.2 - reload * 0.12 + sy,
+      lerp(-0.36, -0.3, ads) + this.recoil * 0.06 * (1 - 0.5 * ads) + sz,
     );
     this.vmRoot.rotation.set(this.recoil * 0.12 + reload * 0.6 + rx, 0, rz);
     if (vw.glow && me.weapon === W.Pistol) {

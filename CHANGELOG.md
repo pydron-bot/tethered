@@ -7,12 +7,18 @@ that the top entry matches `package.json`.
 
 Entry format: `## x.y.z — YYYY-MM-DD — Title`, then `- ` bullet lines (plain text, `**bold**` allowed).
 
-## 0.10.0 — 2026-12-07 — Install TETHER as an app
+## 0.11.0 — 2026-12-07 — Install TETHER as an app
 
 - TETHER can now be **installed as an app**, with its own icon: use **Install app** on the main menu (Chrome, Edge, Android) or, on iPhone and iPad, Share → Add to Home Screen. It opens fullscreen in its own window.
 - Once you've loaded the game, it **works offline**: matches, watch mode and the map designer all run without a connection.
 - New releases download in the background and are ready the next time you open the game.
 - A new icon in your browser tab, too.
+## 0.10.0 — 2026-12-07 — Aim down sights
+
+- **Hold right mouse to aim down sights.** The view zooms in, the gun comes up to the centre, and the crosshair tightens. Mouse look slows down to match the zoom.
+- While aiming, shots are much more accurate: the Pulse Carbine's spread is less than half and it blooms more slowly when you hold the trigger. The Coil Pistol is pinpoint and the Scatter Cannon groups tighter. The Hydra just zooms.
+- You move slower while aimed, and sliding cancels it. The Arc Blade can't aim.
+- **Alt-fire moved to the middle mouse button.** E still works too.
 
 ## 0.9.0 — 2026-12-07 — Keep screen on
 
