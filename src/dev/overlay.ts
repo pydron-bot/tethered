@@ -12,7 +12,7 @@
 
 import * as THREE from 'three';
 import type { Renderer } from '../client/render.ts';
-import { BOT_FOV_DEG, BOT_HEARING, type Bot, type BotDebug } from '../sim/bot.ts';
+import { BOT_FOV_DEG, BOT_HEARING, PERCEPTION, type Bot, type BotDebug } from '../sim/bot.ts';
 import type { Match } from '../sim/match.ts';
 import type { NavGraph } from '../sim/nav.ts';
 import { RADIUS } from '../sim/physics.ts';
@@ -595,15 +595,20 @@ export class DebugOverlays {
     L.seg(x, ey, z, x + Math.cos(a - half) * r, ey, z + Math.sin(a - half) * r);
     L.seg(x, ey, z, x + Math.cos(a + half) * r, ey, z + Math.sin(a + half) * r);
     L.circle(x, ey, z, r, 'y', 40, a - half, a + half);
-    // Always-noticed bubble (5 m) and hearing range.
-    L.color(C.fov, 0.4).circle(x, ey, z, 5, 'y', 24);
+    // Felt-at-touch bubble, footstep range and gunfire hearing range.
+    L.color(C.fov, 0.4).circle(x, ey, z, PERCEPTION.touch, 'y', 16);
+    L.color(C.hears, 0.25).circle(x, ey - 1.4, z, PERCEPTION.steps, 'y', 40);
     L.color(C.hears, 0.35).circle(x, ey - 1.2, z, BOT_HEARING, 'y', 64);
     for (const q of w.players) {
       if (!q.alive || q.team === w.players[b.id].team) continue;
       const qy = q.pos.y + q.height * 0.6;
+      const noticing = d.aware.get(q.id) ?? 0;
       if (d.visible.has(q.id)) L.color(C.sees).seg(x, ey, z, q.pos.x, qy, q.pos.z);
+      else if (noticing > 0) L.color(C.sees, 0.15 + noticing * 0.5).segFade(q.pos.x, qy, q.pos.z, x, ey, z, noticing);
       else if (w.time - q.lastFireT < 0.4 && Math.hypot(q.pos.x - x, q.pos.z - z) < BOT_HEARING) L.color(C.hears, 0.8).segFade(q.pos.x, qy, q.pos.z, x, ey, z, 0.3);
     }
+    // Where it's glancing (or the half-seen thing it's checking).
+    if (d.glance) L.color(C.fov, 0.6).segFade(x, ey, z, d.glance.x, d.glance.y, d.glance.z, 0.6);
     if (d.lastKnown && w.time - d.lastKnownT < 6) {
       const k = d.lastKnown;
       L.color(C.known).cross(k.x, k.y + 1, k.z, 0.5);
@@ -636,7 +641,15 @@ export class DebugOverlays {
       line3 = `\ntgt ${tgt.name} ${seen ? 'SEEN' : 'lost'} · ${react}`;
     }
     const sees = d.visible.size ? ` · sees ${d.visible.size}` : '';
-    return `${p.name} · ${goal}\n${wep}${want} H${Math.ceil(p.health)} A${Math.ceil(p.armour)}${p.shield > 0 ? ` S${Math.ceil(p.shield)}` : ''}${sees}${line3}`;
+    // The enemy it's closest to noticing (not yet seen).
+    let most = 0.05;
+    let noticing = '';
+    for (const [id, a] of d.aware) {
+      if (a >= 1 || a <= most) continue;
+      most = a;
+      noticing = `\nnoticing ${w.players[id].name} ${Math.round(a * 100)}%`;
+    }
+    return `${p.name} · ${goal}\n${wep}${want} H${Math.ceil(p.health)} A${Math.ceil(p.armour)}${p.shield > 0 ? ` S${Math.ceil(p.shield)}` : ''}${sees}${line3}${noticing}`;
   }
 
   private drawHitboxes(w: World, alpha: number): void {
@@ -709,7 +722,7 @@ export class DebugOverlays {
     if (on.bots) {
       const sel = this.selected >= 0 ? match.world.players[this.selected]?.name : '';
       rows.push(`<div class="h">BOTS · selected: ${sel || '— (aim at a bot)'}</div>`);
-      rows.push(key(C.target, 'target') + key(C.goal, 'move goal') + key(C.sees, 'sees') + key(C.hears, 'hears') + key(C.known, 'last known') + key(C.fov, `view ±${BOT_FOV_DEG}°`));
+      rows.push(key(C.target, 'target') + key(C.goal, 'move goal') + key(C.sees, 'sees / noticing') + key(C.hears, 'hears') + key(C.known, 'last known') + key(C.fov, `view ±${BOT_FOV_DEG}°`));
     }
     if (on.hitboxes) rows.push('<div class="h">HITBOXES</div>' + key(C.head, 'head') + key(TEAM[0], 'body/shots (team)') + key(C.blast, 'Hydra radius') + key(C.emp, 'EMP radius'));
     const html = rows.join('');

@@ -404,6 +404,40 @@ only pays off with vehicles, so it waits for Milestone 3; until then the
   imported map's `assault` block untouched), roles, radio lines for
   objectives, turrets, squads.
 
+### Bot senses (2026-12-07, v0.13.0)
+
+Bots perceive like a player at a screen, not like a radar (`src/sim/bot.ts`,
+tuning in `PERCEPTION`, dev panel group **perception**, plus `bots.*.notice`).
+- **Spotting takes time.** An enemy in view with line of sight builds
+  awareness at `spotRate()`: full speed inside ±12° of the view centre, down to
+  20% at the edge of the ±100° field of view; halved 40 m beyond 8 m; ×1.6 if
+  it's shooting; standing still ×0.55 (crouched ×0.35), but only far off or off
+  to the side, not right in front of someone; ×2.5 where the bot was already looking
+  for someone (its last known spot, a teammate's callout). A normal bot
+  (notice 4) sees someone running 10 m ahead in ~0.25 s; a still, crouched
+  enemy 30 m off to the side can go unseen for many seconds. An enemy seen in
+  the last 2.5 s is picked up again at once. Half-noticed (30%), it turns to
+  look properly.
+- **Hearing gives a direction, not a position.** Gunfire (40 m, rail shots
+  further), running footsteps (14 m; crouching, sliding, jumping and walking
+  slowly are silent) and hits give a guess off by up to 15% of the distance.
+  The old 5 m all-round bubble is gone (2 m touch only), so a crouch-walk to a
+  back is possible.
+- **Aim:** no turn at all in the first half of the reaction time, then a flick
+  that overshoots by up to a quarter of its angle (less for smarter bots) and
+  settles. A lost target is pre-aimed where it was heading, and automatic
+  weapons keep firing 0.1–0.4 s after it ducks out. Smarter bots aim down sights
+  with the carbine/pistol/SMG at range.
+- **Looking around:** idle bots glance down the longest open sightlines to
+  either side, at teammates' callouts, and now and then behind them (smarter
+  bots more often).
+- **Stuck:** if jumping and repathing twice don't free a bot, it sidesteps
+  along what it's pressed against (fixed a bot stuck 26 s on a pillar face).
+- **Balance** (`npm run batch -- 16 300 terminal --first-seed 100`, before →
+  after): 36.2 → 36.3 kills/min, TTK 3.25 → 3.23 s, scores even; hard vs
+  normal 124–70 → 125–69; Deepcut stage 1 taken in 41% → 47% of 32 rounds,
+  stage 2 in 9% → 9%. Weapon shares moved slightly: carbine +2 points, scatter −2 (ADS at range).
+
 ## Open questions
 
 - Where friends' matches are hosted and how they join.

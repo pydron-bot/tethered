@@ -7,6 +7,16 @@ that the top entry matches `package.json`.
 
 Entry format: `## x.y.z — YYYY-MM-DD — Title`, then `- ` bullet lines (plain text, `**bold**` allowed).
 
+## 0.13.0 — 2026-12-07 — Bots with human senses
+
+- **Bots have to notice you now.** They used to see anyone in their field of view the instant you had line of sight. Now spotting takes a moment. They're quick if you're right in front of them, close, moving or shooting, and slow if you're at the edge of their vision, far off, or keeping still. If you're crouched and still, a bot can look right past you.
+- **No more eyes in the back of their heads.** The 5 m all-round sense is gone. Bots hear running footsteps nearby and turn round to look. Crouch-walking is silent, so you can sneak up for a spine cut.
+- **Sounds give a rough direction, not your exact position.** Gunfire, footsteps and getting hit tell a bot roughly where you are, and the guess gets worse the further off you are. A bot that half-notices you turns to look properly before it reacts.
+- **More human aim.** A bot that spots you takes a beat before it moves. Its first flick onto you overshoots, more on a big turn than a small one, and the best bots settle fastest. If you duck out of sight, it pre-aims where you were heading and keeps firing for a moment.
+- **Bots check their angles.** When nobody's about they glance down long sightlines and towards teammates' callouts, and every so often over their shoulder. Smarter bots check their back more often.
+- Better bots aim down sights with the carbine, pistol and SMG at range.
+- Fixed bots sometimes getting stuck against a pillar for a long time. They now step sideways round it.
+
 ## 0.12.0 — 2026-12-07 — The full arsenal
 
 - **Flechette SMG (6):** everyone now carries it. A fast dart hose that shreds up close and falls off quickly at range. **Alt:** ricochet darts. For a few seconds your darts bounce once off walls, so you can hit someone round a corner.

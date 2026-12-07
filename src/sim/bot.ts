@@ -1,8 +1,12 @@
 // Bot brains. A bot only ever produces an Input, exactly like a human, and only
 // "sees" what a frame could: enemies in its field of view with line of sight,
-// gunfire it can hear, and where damage came from. It gets better by deciding
-// better (when to grab armour, which weapon, when to dodge), not by aiming like
-// a machine: aim has reaction lag, turn-rate limits and wandering error.
+// gunfire and running footsteps it can hear, and roughly where damage came
+// from. Seeing isn't instant: an enemy has to be noticed (quick dead ahead, up
+// close, moving or shooting; slow at the edge of vision, far off, or crouched
+// and still), and sounds only give a rough direction. It gets better by
+// deciding better (when to grab armour, which weapon, when to dodge, where to
+// look), not by aiming like a machine: aim has reaction lag, turn-rate limits,
+// overshoot on big flicks and wandering error.
 
 import { OBJECTIVES } from './assault.ts';
 import type { PickupKind } from './map.ts';
@@ -22,7 +26,7 @@ import {
   type V3,
 } from './math.ts';
 import { findPath, nearestNode, type NavGraph, type NavLink } from './nav.ts';
-import { MOVE } from './physics.ts';
+import { HEIGHT, MOVE } from './physics.ts';
 import { Rng } from './rng.ts';
 import { BLADE, HYDRA, MORTAR, PISTOL, RAIL, T, THROW, W, WEAPONS } from './weapons.ts';
 import { Dodge, idleInput, type Input, type Mine, type Player, type World } from './world.ts';
@@ -87,14 +91,99 @@ export interface BotProfile {
   tactics: number;
   /** 0..1: how well it leads projectiles against moving targets. */
   lead: number;
+  /**
+   * Spotting speed (awareness per second) for an enemy dead ahead, close and
+   * moving: 4 = noticed in a quarter of a second. Scaled down by PERCEPTION
+   * for the edge of vision, range, and a still or crouching target.
+   */
+  notice: number;
 }
 
 /** Per-difficulty bot skill (mutable: the dev tuning panel edits it; read at bot creation). */
 export const BOT_DIFF: Record<Difficulty, Omit<BotProfile, 'name' | 'aggression'>> = {
-  easy: { reaction: 0.5, turnRate: 4.5, aimError: 0.085, evasion: 0.2, headHunter: 0.05, tactics: 0.15, lead: 0.45 },
-  normal: { reaction: 0.32, turnRate: 7.5, aimError: 0.06, evasion: 0.5, headHunter: 0.25, tactics: 0.55, lead: 0.8 },
-  hard: { reaction: 0.2, turnRate: 11, aimError: 0.03, evasion: 0.85, headHunter: 0.5, tactics: 0.9, lead: 1 },
+  easy: { reaction: 0.5, turnRate: 4.5, aimError: 0.085, evasion: 0.2, headHunter: 0.05, tactics: 0.15, lead: 0.45, notice: 2.5 },
+  normal: { reaction: 0.32, turnRate: 7.5, aimError: 0.06, evasion: 0.5, headHunter: 0.25, tactics: 0.55, lead: 0.8, notice: 4 },
+  hard: { reaction: 0.2, turnRate: 11, aimError: 0.03, evasion: 0.85, headHunter: 0.5, tactics: 0.9, lead: 1, notice: 6 },
 };
+
+/**
+ * How bots notice things (mutable: dev panel group `perception`; read live).
+ * Spotting builds awareness of an enemy in view at `notice` × the factors
+ * below per second; at 1 it's seen (a target and a callout). Out of sight it
+ * fades, but an enemy seen in the last `memory` s is picked up again at once.
+ */
+export const PERCEPTION = {
+  /** Within this many m an enemy is noticed even out of view (bumping into it). */
+  touch: 2,
+  /** Running footsteps carry this far (m). Crouching, walking slowly, sliding or flying is silent. */
+  steps: 14,
+  /** Ground speed (m/s) above which footsteps are heard (crouch-walking is 4). */
+  stepSpeed: 5.5,
+  /** Inside this half-angle (deg) of the view centre an enemy is spotted at full speed. */
+  focus: 12,
+  /** Spotting speed at the edge of the field of view, × the full speed. */
+  edge: 0.2,
+  /** Spotting speed halves this many m beyond 8 m. */
+  halfRange: 40,
+  /** Spotting speed × for an enemy standing still / crouched and still (far off or off to the side) / shooting. */
+  still: 0.55,
+  crouched: 0.35,
+  firing: 1.6,
+  /** × where the bot is already looking for someone (the last known spot or a callout). */
+  expected: 2.5,
+  /** × through a zoomed scope near its centre (and ÷ `scopeTunnel` outside it). */
+  scope: 2,
+  scopeTunnel: 3,
+  /** Half-noticed (this much awareness): turns to look ("what was that?"). */
+  suspicious: 0.3,
+  /** Seconds a seen enemy stays known: back in view inside this, it's seen again at once. */
+  memory: 2.5,
+  /** Awareness lost per second while an unnoticed enemy is out of view. */
+  forget: 0.5,
+  /** Where a sound or a hit came from is guessed this far off (× distance). */
+  hearError: 0.15,
+  /** How far the first flick of aim onto a new target overshoots (× the flick angle, worst bots). */
+  overshoot: 0.25,
+};
+
+/** What a bot can tell about an enemy it might spot. */
+export interface SpotCue {
+  /** Angle off the bot's view centre, rad. */
+  angle: number;
+  /** Distance, m. */
+  dist: number;
+  /** Ground speed, m/s. */
+  speed: number;
+  crouched: boolean;
+  firing: boolean;
+  /** Where the bot was already looking for someone. */
+  expected: boolean;
+  /** Zoomed in (scoped Rail Rifle). */
+  scoped: boolean;
+}
+
+/** Awareness per second a bot with spotting speed `notice` builds for an enemy in view (see PERCEPTION). */
+export function spotRate(notice: number, c: SpotCue): number {
+  const P = PERCEPTION;
+  const fov = (BOT_FOV_DEG * Math.PI) / 180;
+  const focus = (P.focus * Math.PI) / 180;
+  const off = clamp((c.angle - focus) / Math.max(0.01, fov - focus), 0, 1);
+  let r = notice * (1 - (1 - P.edge) * off);
+  if (c.scoped) {
+    // Through the scope: far sees near, but it's tunnel vision.
+    if (c.angle < focus) r *= P.scope;
+    else r /= P.scopeTunnel;
+  }
+  r *= P.halfRange / (P.halfRange + Math.max(0, c.dist - 8));
+  if (c.firing) r *= P.firing;
+  else if (c.speed < 1.5) {
+    // Keeping still hides you at range or off to the side, not right in front of someone.
+    const hidden = Math.max(clamp((c.dist - 5) / 15, 0, 1), off);
+    r *= 1 - (1 - (c.crouched ? P.crouched : P.still)) * hidden;
+  }
+  if (c.expected) r *= P.expected;
+  return r;
+}
 
 export const UNION_NAMES = ['Mags', 'Dutch', 'Tiny', 'Sparky', 'Ox', 'Lefty', 'Rivet', 'Hollis'];
 export const COMPANY_NAMES = ['ASSET-114', 'ASSET-302', 'ASSET-077', 'ASSET-519', 'ASSET-246', 'ASSET-680', 'ASSET-431', 'ASSET-905'];
@@ -112,6 +201,7 @@ export function makeProfile(name: string, difficulty: Difficulty, rng: Rng): Bot
     headHunter: clamp(j(d.headHunter, 0.5), 0, 1),
     tactics: clamp(j(d.tactics, 0.2), 0, 1),
     lead: clamp(j(d.lead, 0.15), 0, 1),
+    notice: j(d.notice, 0.2),
   };
 }
 
@@ -175,6 +265,10 @@ export interface BotDebug {
   target: number;
   acquiredAt: number;
   visible: ReadonlySet<number>;
+  /** Enemy id → how far it has been noticed (0..1; 1 = seen). Only enemies being noticed or known. */
+  aware: ReadonlyMap<number, number>;
+  /** Where it's glancing while nobody's about, or the half-noticed thing it's checking (null: looking where it goes). */
+  glance: V3 | null;
   lastKnown: V3 | null;
   lastKnownT: number;
   wantWeapon: number;
@@ -207,6 +301,27 @@ export class Bot {
   private lastKnownT = -99;
   private visible = new Set<number>();
   private perceiveT = 0;
+  /** When perceive() last ran (spotting builds over the time between). */
+  private perceivedAt = -1;
+  /** Enemy id → spotting progress (0..1). */
+  private aware = new Map<number, number>();
+  /** Enemy id → when last seen (known enemies are picked up again at once). */
+  private seenAt = new Map<number, number>();
+  /** Where the target was heading when last seen (for pre-aiming where it went). */
+  private lastKnownVel: V3 = { x: 0, y: 0, z: 0 };
+  /** When the current target was last in sight, and how long to keep firing after it ducks out. */
+  private targetSeenT = -99;
+  private trailFire = 0;
+  private wasFiring = false;
+  /** Sound guesses: per enemy, an error offset that holds for a moment (a guess doesn't jitter). */
+  private earErr = new Map<number, { x: number; z: number; t: number }>();
+  /** Idle look-around: where, until when, and when the next glance comes. */
+  private glance: { at: V3; until: number } | null = null;
+  private glanceT = 0;
+  /** Something half-noticed to look at properly, until when. */
+  private suspect: { at: V3; until: number } | null = null;
+  /** Aims down sights in this fight (picked per target; smarter bots do it more). */
+  private adsFight = false;
 
   private goalKind: GoalKind = 'none';
   private goal: V3 | null = null;
@@ -215,6 +330,10 @@ export class Bot {
   private pathI = 0;
   private repathT = 0;
   private stuckT = 0;
+  /** Unstick attempts in a row, and a sidestep along whatever we're pressed against (time left, side). */
+  private stuckN = 0;
+  private sidestepT = 0;
+  private sidestep = 1;
   private jumpedLink = -1;
 
   private strafe = 1;
@@ -266,6 +385,9 @@ export class Bot {
       target: this.target,
       acquiredAt: this.acquiredAt,
       visible: this.visible,
+      aware: this.aware,
+      glance:
+        this.suspect && this.suspect.until > this.world.time ? this.suspect.at : this.glance && this.glance.until > this.world.time ? this.glance.at : null,
       lastKnown: this.lastKnown,
       lastKnownT: this.lastKnownT,
       wantWeapon: this.wantWeapon,
@@ -314,6 +436,7 @@ export class Bot {
     this.throwables(tgt, seen, inp);
     this.move(dt, tgt, seen, inp);
     this.evade(tgt, seen, inp);
+    this.wasFiring = inp.fire;
     return inp;
   }
 
@@ -332,6 +455,12 @@ export class Bot {
     this.genAim = null;
     this.throwPlan = null;
     this.mineAim = null;
+    this.aware.clear();
+    this.seenAt.clear();
+    this.glance = null;
+    this.suspect = null;
+    this.glanceT = this.world.time + 0.6 + this.rng.next();
+    this.targetSeenT = -99;
   }
 
   // ------------------------------------------------------------- perception
@@ -339,26 +468,75 @@ export class Bot {
   private perceive(): void {
     const w = this.world;
     const me = this.me;
+    const P = PERCEPTION;
     const eye = w.eye(me);
     const view = dirFromAngles(this.yaw, this.pitch);
+    const dt = this.perceivedAt < 0 ? 0.1 : Math.min(0.5, w.time - this.perceivedAt);
+    this.perceivedAt = w.time;
+    const cosFov = Math.cos((BOT_FOV_DEG * Math.PI) / 180);
+    const scoped = me.weapon === W.Rail && me.ads > 0.5;
+    // Where it's already looking for someone: its own last known spot, or a fresh team callout.
+    const call = this.board.sighting;
+    const lookingFor: V3[] = [];
+    if (this.lastKnown && w.time - this.lastKnownT < 4) lookingFor.push(this.lastKnown);
+    if (call && call.by !== this.id && w.time - call.t < 3) lookingFor.push(call.pos);
     this.visible.clear();
     let best = -1;
     let bestScore = Infinity;
+    let suspect: Player | null = null;
+    let suspectA = P.suspicious;
     for (const q of w.players) {
-      if (!q.alive || q.team === me.team || q.cheat?.ignored) continue;
+      if (q.team === me.team) continue;
+      if (!q.alive || q.cheat?.ignored) {
+        this.aware.delete(q.id);
+        this.seenAt.delete(q.id);
+        continue;
+      }
       const d = dist(eye, q.pos);
-      if (d > BOT_SIGHT) continue;
+      if (d > BOT_SIGHT) {
+        this.fade(q.id, dt);
+        continue;
+      }
       const toQ = norm(sub(w.center(q), eye));
-      const inFov = dot(toQ, view) > Math.cos((BOT_FOV_DEG * Math.PI) / 180) || d < 5;
-      // A rail shot's trail gives the shooter away from much further off.
-      const heard = w.time - q.lastFireT < 0.4 && (d < BOT_HEARING || (q.weapon === W.Rail && d < RAIL.revealRange));
+      const cosOff = dot(toQ, view);
+      const touch = d < P.touch;
+      const inFov = cosOff > cosFov || touch;
+      const speed = Math.hypot(q.vel.x, q.vel.z);
+      const crouched = q.height < HEIGHT - 0.05;
+      const firing = w.time - q.lastFireT < 0.4;
+      // Gunfire carries (a rail shot's trail gives the shooter away from much further off);
+      // so do running footsteps, close by.
+      const heard =
+        (firing && (d < BOT_HEARING || (q.weapon === W.Rail && d < RAIL.revealRange))) ||
+        (d < P.steps && q.onGround && !crouched && q.slideT <= 0 && speed > P.stepSpeed);
       const hurtByQ = me.lastAttacker === q.id && w.time - me.lastAttackT < 0.5;
-      if (!inFov && !heard && !hurtByQ) continue;
+      if (!inFov && !heard && !hurtByQ) {
+        this.fade(q.id, dt);
+        continue;
+      }
       // Haze hides frames (a zoomed Rail Rifle's thermal optics see through it); an Overload whites us out.
-      const thermal = me.weapon === W.Rail && me.ads > 0.5;
-      const los = (w.col.clear(eye, w.eye(q)) || w.col.clear(eye, w.center(q))) && (thermal || !w.hazeBlocks(eye, w.center(q)));
+      const los = (w.col.clear(eye, w.eye(q)) || w.col.clear(eye, w.center(q))) && (scoped || !w.hazeBlocks(eye, w.center(q)));
+      let seen = false;
       if (los && inFov && me.blindT < 0.4) {
+        // Noticing takes a moment, except for someone we were just fighting or bumped into.
+        const known = w.time - (this.seenAt.get(q.id) ?? -99) < P.memory;
+        let a = this.aware.get(q.id) ?? 0;
+        if (known || touch) a = 1;
+        else {
+          const expected = lookingFor.some((p) => dot(norm(sub({ x: p.x, y: p.y + 1, z: p.z }, eye)), toQ) > 0.94);
+          const rate = spotRate(this.profile.notice, { angle: Math.acos(clamp(cosOff, -1, 1)), dist: d, speed, crouched, firing, expected, scoped });
+          a = Math.min(1, a + rate * dt + (hurtByQ ? 0.35 : 0));
+        }
+        this.aware.set(q.id, a);
+        seen = a >= 1;
+        if (!seen && a > suspectA) {
+          suspect = q;
+          suspectA = a;
+        }
+      } else this.fade(q.id, dt);
+      if (seen) {
         this.visible.add(q.id);
+        this.seenAt.set(q.id, w.time);
         let score = d;
         if (q.id === this.target) score -= 10;
         if (hurtByQ) score -= 8;
@@ -371,29 +549,41 @@ export class Bot {
           best = q.id;
         }
       } else if (heard || hurtByQ) {
-        // Knows roughly where it is; will turn and look.
-        this.lastKnown = { ...q.pos };
+        // Knows roughly where it is (a guess that's worse further off); will turn and look.
+        this.lastKnown = this.earGuess(q, d);
         this.lastKnownT = w.time;
+        this.lastKnownVel = { x: 0, y: 0, z: 0 };
       }
     }
     if (best >= 0) {
+      const q = w.players[best];
       if (best !== this.target) {
         this.target = best;
         this.acquiredAt = w.time;
         this.trackPos = null;
         this.aimHead = this.rng.chance(this.profile.headHunter);
-        // Fresh target: aim starts well off and settles while tracking.
-        this.errYaw = (this.rng.next() * 2 - 1) * this.profile.aimError * 2.5;
-        this.errPitch = (this.rng.next() * 2 - 1) * this.profile.aimError * 1.5;
+        this.adsFight = this.rng.chance(0.15 + this.profile.tactics * 0.7);
+        this.trailFire = 0.08 + this.rng.next() * 0.22 * (0.5 + this.profile.aggression);
+        // Fresh target: the first flick overshoots (more on a big flick, less for practised bots)
+        // and the aim settles while tracking.
+        const want = anglesFromDir(sub(w.center(q), eye));
+        const flickYaw = wrapAngle(want.yaw - this.yaw);
+        const flickPitch = want.pitch - this.pitch;
+        const over = P.overshoot * (1 - this.profile.tactics * 0.6) * (0.4 + this.rng.next() * 0.8);
+        this.errYaw = clamp(flickYaw * over, -0.35, 0.35) + (this.rng.next() * 2 - 1) * this.profile.aimError * 1.5;
+        this.errPitch = clamp(flickPitch * over, -0.2, 0.2) + (this.rng.next() * 2 - 1) * this.profile.aimError;
       }
-      const q = w.players[best];
       this.lastKnown = { ...q.pos };
       this.lastKnownT = w.time;
+      this.lastKnownVel = { ...q.vel };
+      this.targetSeenT = w.time;
       this.board.spot(q.pos, this.id, w.time);
     } else if (this.target >= 0) {
       const q = w.players[this.target];
       if (!q.alive || w.time - this.lastKnownT > 3) this.target = -1;
     }
+    // Caught something out of the corner of its eye: look at it properly.
+    if (best < 0 && suspect) this.suspect = { at: w.center(suspect), until: w.time + 0.5 };
     // Enemy Tripmines in view (the laser or the blinking light): shoot them off the wall.
     if (this.mineAim && (this.mineAim.dead || dist(eye, this.mineAim.pos) > 30)) this.mineAim = null;
     if (!this.mineAim && me.blindT < 0.4 && w.mines.length > 0) {
@@ -408,6 +598,28 @@ export class Bot {
         break;
       }
     }
+  }
+
+  /** An unnoticed enemy out of view: half-noticed fades. */
+  private fade(id: number, dt: number): void {
+    const a = this.aware.get(id);
+    if (a === undefined) return;
+    const left = a - PERCEPTION.forget * dt;
+    if (left <= 0) this.aware.delete(id);
+    else this.aware.set(id, left);
+  }
+
+  /** Where a heard enemy seems to be: its position, off by a guess that grows with distance (held ~1 s). */
+  private earGuess(q: Player, d: number): V3 {
+    const w = this.world;
+    let e = this.earErr.get(q.id);
+    if (!e || w.time > e.t) {
+      const r = d * PERCEPTION.hearError * Math.sqrt(this.rng.next());
+      const k = this.rng.next() * Math.PI * 2;
+      e = { x: Math.cos(k) * r, z: Math.sin(k) * r, t: w.time + 0.8 + this.rng.next() * 0.5 };
+      this.earErr.set(q.id, e);
+    }
+    return { x: q.pos.x + e.x, y: q.pos.y, z: q.pos.z + e.z };
   }
 
   // ------------------------------------------------------------------ goals
@@ -878,6 +1090,7 @@ export class Bot {
         const primaries = has(W.Carbine) || has(W.Scatter) || has(W.Hydra) || has(W.Smg) || has(W.Rail) || has(W.Mortar);
         score[W.Blade] = d < 2.2 ? 0.85 + this.profile.aggression * 0.4 : !primaries && d < 7 ? 1.0 : -1;
         if (d < 9 && this.backTurned(tgt) && (t > 0.35 || this.profile.aggression > 0.8)) score[W.Blade] = 1.25;
+        if (!me.has[W.Blade]) score[W.Blade] = -1;
         score[me.weapon] += 0.1;
         let best = 0;
         for (let i = 1; i < score.length; i++) if (score[i] > score[best]) best = i;
@@ -955,6 +1168,7 @@ export class Bot {
     const me = this.me;
     const eye = w.eye(me);
     let desired: { yaw: number; pitch: number } | null = null;
+    let idle = false;
 
     if (this.throwPlan) {
       // Winding up a throw: lob it at the plan's spot (or straight down for a mine).
@@ -990,28 +1204,92 @@ export class Bot {
       this.errPitch += (this.errTargetPitch - this.errPitch) * s;
       desired.yaw += this.errYaw;
       desired.pitch += this.errPitch;
+    } else if (tgt && seen) {
+      // Just spotted, not reacted yet: the "who's that?" beat before the flick.
+      this.trackPos = null;
     } else {
       this.trackPos = null;
       if (this.genAim) {
         desired = anglesFromDir(sub(this.genAim, eye));
+      } else if (this.suspect && w.time < this.suspect.until) {
+        desired = anglesFromDir(sub(this.suspect.at, eye));
       } else if (this.lastKnown && w.time - this.lastKnownT < 4) {
-        desired = anglesFromDir(sub({ ...this.lastKnown, y: this.lastKnown.y + 1.3 }, eye));
+        // Pre-aim where they were heading when they went out of sight (a corner, a doorway).
+        const lead = Math.min(w.time - this.lastKnownT, 0.6);
+        const v = this.lastKnownVel;
+        const p = { x: this.lastKnown.x + v.x * lead, y: this.lastKnown.y + 1.3, z: this.lastKnown.z + v.z * lead };
+        desired = anglesFromDir(sub(p, eye));
       } else {
-        // Look where we're going.
-        const next = this.nextWaypoint();
-        if (next && distXZ(next, me.pos) > 0.5) {
-          const a = anglesFromDir(sub({ x: next.x, y: next.y + 1.5, z: next.z }, eye));
-          desired = { yaw: a.yaw, pitch: a.pitch * 0.4 };
+        idle = true;
+        const g = this.lookAround();
+        if (g) {
+          const a = anglesFromDir(sub(g, eye));
+          desired = { yaw: a.yaw, pitch: a.pitch * 0.5 };
+        } else {
+          // Look where we're going.
+          const next = this.nextWaypoint();
+          if (next && distXZ(next, me.pos) > 0.5) {
+            const a = anglesFromDir(sub({ x: next.x, y: next.y + 1.5, z: next.z }, eye));
+            desired = { yaw: a.yaw, pitch: a.pitch * 0.4 };
+          }
         }
       }
     }
+    if (!idle) this.glance = null;
     if (!desired) return;
-    const turn = this.profile.turnRate * dt;
+    // Looking around is unhurried; fights get the full turn speed.
+    const turn = this.profile.turnRate * dt * (idle ? 0.6 : 1);
     const dy = wrapAngle(desired.yaw - this.yaw);
     // Ease in near the target so aim doesn't jitter.
     this.yaw = wrapAngle(this.yaw + clamp(dy * clamp(dt * 12, 0, 1) + Math.sign(dy) * Math.min(Math.abs(dy) * 0.2, turn * 0.5), -turn, turn));
     const dp = desired.pitch - this.pitch;
     this.pitch = clamp(this.pitch + clamp(dp * clamp(dt * 12, 0, 1), -turn, turn), -1.4, 1.4);
+  }
+
+  /**
+   * Nobody about: now and then glance somewhere other than straight down the
+   * path, the way a player checks angles. A fresh teammate callout first; else
+   * a long sightline to either side (that's where people come from), now and
+   * then over the shoulder (smarter bots check their back more).
+   */
+  private lookAround(): V3 | null {
+    const w = this.world;
+    const me = this.me;
+    if (this.glance && w.time < this.glance.until) return this.glance.at;
+    if (w.time < this.glanceT) return null;
+    const t = this.profile.tactics;
+    const hold = 0.45 + this.rng.next() * 0.6;
+    this.glanceT = w.time + hold + 0.8 + this.rng.next() * (2.6 - t * 1.2);
+    const eye = w.eye(me);
+    const call = this.board.sighting;
+    if (call && call.by !== this.id && w.time - call.t < 4 && distXZ(call.pos, me.pos) < 60 && this.rng.chance(0.4 + t * 0.4)) {
+      this.glance = { at: { x: call.pos.x, y: call.pos.y + 1.3, z: call.pos.z }, until: w.time + hold + 0.3 };
+      return this.glance.at;
+    }
+    // Facing: down the path when moving, else the way we're looking.
+    const next = this.nextWaypoint();
+    const moving = next && distXZ(next, me.pos) > 0.5;
+    const base = moving ? Math.atan2(-(next.x - me.pos.x), -(next.z - me.pos.z)) : this.yaw;
+    const spread = moving ? 1.9 : Math.PI;
+    let bestAt: V3 | null = null;
+    let bestScore = 0;
+    for (let i = 0; i < 6; i++) {
+      let off = (this.rng.next() * 2 - 1) * spread;
+      if (i === 0 && moving && this.rng.chance(0.08 + t * 0.15)) off = Math.PI + (this.rng.next() - 0.5) * 0.8; // check six
+      const yaw = base + off;
+      const dir = { x: -Math.sin(yaw), y: 0, z: -Math.cos(yaw) };
+      const hit = w.col.ray(eye, dir, 45);
+      const open = hit ? hit.t : 45;
+      if (open < 4) continue;
+      const score = open * (0.6 + this.rng.next() * 0.4) * (1 - (Math.abs(off) / Math.PI) * 0.35);
+      if (score > bestScore) {
+        bestScore = score;
+        bestAt = add(eye, scale(dir, Math.min(open, 20)));
+      }
+    }
+    if (!bestAt) return null;
+    this.glance = { at: bestAt, until: w.time + hold };
+    return bestAt;
   }
 
   // ------------------------------------------------------------------ shoot
@@ -1041,6 +1319,9 @@ export class Bot {
     if (!tgt || !seen) {
       // Holding a volley with nobody in sight: keep holding briefly (world auto-releases).
       if (me.load > 0) inp.alt = true;
+      // A burst keeps going a moment after they duck out (people don't stop on the exact frame).
+      const auto = me.weapon === W.Carbine || me.weapon === W.Smg;
+      if (tgt && auto && this.wasFiring && w.time - this.targetSeenT < this.trailFire) inp.fire = true;
       // A rail charge is kept for when they show again (briefly: then it lets it go).
       if (me.railCharge > 0 && w.time - this.lastKnownT < 2) inp.fire = true;
       return;
@@ -1053,6 +1334,9 @@ export class Bot {
     const eye = w.eye(me);
     const d = dist(eye, w.center(tgt));
     const view = dirFromAngles(this.yaw, this.pitch);
+    // Aim down sights for a steadier shot at range (not when it has to dance to stay alive).
+    const adsFrom = me.weapon === W.Carbine ? 15 : me.weapon === W.Pistol ? 13 : me.weapon === W.Smg ? 11 : Infinity;
+    if (this.adsFight && d > adsFrom && !this.losing(tgt)) inp.ads = true;
 
     if (me.weapon === W.Hydra) {
       const p = this.aimPoint(tgt);
@@ -1213,6 +1497,15 @@ export class Bot {
       if (me.onGround && this.rng.chance(0.004 + this.profile.aggression * 0.006)) inp.jump = true;
     }
 
+    // Jumping didn't free us: step sideways along the obstacle (a pillar face) for a moment.
+    if (this.sidestepT > 0) {
+      this.sidestepT -= dt;
+      const sx = -wishZ * this.sidestep;
+      const sz = wishX * this.sidestep;
+      wishX = sx + wishX * 0.25;
+      wishZ = sz + wishZ * 0.25;
+    }
+
     // World direction → stick (relative to where the bot is looking).
     const l = Math.hypot(wishX, wishZ);
     if (l > 0.05) {
@@ -1234,9 +1527,15 @@ export class Bot {
         this.stuckT = 0;
         this.repathT = 0;
         if (this.rng.chance(0.3)) this.goal = null;
+        // Second try in a row: sidestep, the other way each time.
+        if (++this.stuckN >= 2) {
+          this.sidestepT = 0.5;
+          this.sidestep = -this.sidestep;
+        }
       }
     } else {
       this.stuckT = 0;
+      if (hs > 3 && this.sidestepT <= 0) this.stuckN = 0;
     }
   }
 

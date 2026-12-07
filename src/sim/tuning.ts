@@ -14,7 +14,7 @@
 // pasted into a bot-match run or posted to a worker.
 
 import { OBJECTIVES } from './assault.ts';
-import { BOT_DIFF } from './bot.ts';
+import { BOT_DIFF, PERCEPTION } from './bot.ts';
 import { MOVE } from './physics.ts';
 import { ADS, BLADE, CARBINE, HYDRA, MORTAR, PISTOL, RAIL, RULES, SCATTER, SMG, THROW, WEAPONS } from './weapons.ts';
 
@@ -49,6 +49,7 @@ const ROOTS: [string, Obj][] = [
   ['throw', THROW],
   ['ads', ADS],
   ['bots', BOT_DIFF as unknown as Obj],
+  ['perception', PERCEPTION],
   ['assault', OBJECTIVES],
   ['weapons', Object.fromEntries(WEAPONS.map((w) => [w.id, w])) as Obj],
 ];

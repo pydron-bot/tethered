@@ -1,7 +1,8 @@
 // Bot fundamentals on a small walled test floor: weapon knowledge for the new
-// loadout, leading the Hydra, breaking line of sight when losing.
+// loadout, leading the Hydra, breaking line of sight when losing, and what a
+// bot can perceive (spotting takes time, footsteps carry, crouching is quiet).
 import { describe, expect, it } from 'vitest';
-import { Bot, TeamBoard, type BotProfile } from '../src/sim/bot.ts';
+import { Bot, spotRate, TeamBoard, type BotProfile, type SpotCue } from '../src/sim/bot.ts';
 import { box } from '../src/sim/math.ts';
 import { buildNav } from '../src/sim/nav.ts';
 import { W } from '../src/sim/weapons.ts';
@@ -18,6 +19,7 @@ const sharp = (o: Partial<BotProfile> = {}): BotProfile => ({
   headHunter: 0,
   tactics: 1,
   lead: 1,
+  notice: 6,
   ...o,
 });
 
@@ -93,6 +95,7 @@ describe('bot aim', () => {
     me.ammo[W.Carbine] = 0;
     me.ammo[W.Scatter] = 0;
     me.ammo[W.Smg] = 0;
+    me.has[W.Blade] = false; // only the Hydra (a spine cut would end the test)
     dummy.health = 1e6;
     run(6, (t) => ({ yaw: Math.PI / 2, mx: Math.floor(t / 1.2) % 2 ? 1 : -1 }));
     return 1e6 - dummy.health;
@@ -125,5 +128,60 @@ describe('bot tactics', () => {
       return false;
     });
     expect(hidden * TICK).toBeGreaterThan(0.8);
+  });
+});
+
+describe('bot perception', () => {
+  const cue = (o: Partial<SpotCue> = {}): SpotCue => ({ angle: 0, dist: 10, speed: 6, crouched: false, firing: false, expected: false, scoped: false, ...o });
+
+  it('spots faster dead ahead, close, moving or shooting; slower off to the side, far off, still or crouched', () => {
+    const base = spotRate(4, cue());
+    expect(spotRate(4, cue({ angle: 1.5 }))).toBeLessThan(base * 0.4);
+    expect(spotRate(4, cue({ dist: 60 }))).toBeLessThan(base * 0.6);
+    expect(spotRate(4, cue({ firing: true }))).toBeGreaterThan(base);
+    expect(spotRate(4, cue({ expected: true }))).toBeGreaterThan(base);
+    const stillFar = spotRate(4, cue({ dist: 30, speed: 0 }));
+    expect(stillFar).toBeLessThan(spotRate(4, cue({ dist: 30 })) * 0.7);
+    expect(spotRate(4, cue({ dist: 30, speed: 0, crouched: true }))).toBeLessThan(stillFar);
+    // Standing still right in front of someone doesn't hide you.
+    expect(spotRate(4, cue({ dist: 4, speed: 0 }))).toBeCloseTo(spotRate(4, cue({ dist: 4 })));
+    // A better bot spots sooner; a normal one takes a beat on someone running 10 m ahead.
+    expect(spotRate(6, cue())).toBeGreaterThan(base);
+    expect(1 / base).toBeGreaterThan(0.15);
+    expect(1 / base).toBeLessThan(0.4);
+  });
+
+  it('has no eyes in the back of its head: a crouched enemy close behind goes unnoticed', () => {
+    for (const seed of [1, 2, 3, 4]) {
+      const { me, dummy, bot, run } = arena([], sharp(), seed);
+      place(me, 0, 0, 0); // looking -z
+      place(dummy, 0, 3.5, 0); // 3.5 m behind
+      let seen = false;
+      run(0.3, () => ({ crouch: true }), () => (seen ||= bot.debugView().visible.has(dummy.id)));
+      expect(seen).toBe(false);
+      expect(bot.debugView().target).toBe(-1);
+    }
+  });
+
+  it('hears running footsteps behind it, turns round and finds the runner', () => {
+    for (const seed of [1, 2, 3, 4]) {
+      const { me, dummy, bot, run } = arena([], sharp(), seed);
+      place(me, 0, 0, 0);
+      place(dummy, -4, 6, 0);
+      let heardAt = -1;
+      let seenAt = -1;
+      let t = 0;
+      run(2, (tt) => ({ mx: Math.floor(tt / 0.8) % 2 ? -1 : 1 }), () => {
+        t += TICK;
+        const d = bot.debugView();
+        if (heardAt < 0 && d.lastKnown) heardAt = t;
+        if (seenAt < 0 && d.visible.has(dummy.id)) seenAt = t;
+        return seenAt > 0;
+      });
+      expect(heardAt).toBeGreaterThan(0);
+      expect(heardAt).toBeLessThan(0.3);
+      expect(seenAt).toBeGreaterThan(0);
+      expect(seenAt).toBeLessThan(1.5);
+    }
   });
 });
