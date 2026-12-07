@@ -141,6 +141,16 @@ describe('arc blade', () => {
     expect(k[0].killer).toBe(a.id);
   });
 
+  it('a whiffed lunge (even jumped) ends at run speed: no long-jump trick', () => {
+    const { a, step } = duel(30);
+    step({ weapon: W.Blade });
+    for (let i = 0; i < 12; i++) step({});
+    step({ alt: true });
+    step({ jump: true, mz: 1 });
+    for (let i = 0; i < 20; i++) step({ mz: 1 });
+    expect(Math.hypot(a.vel.x, a.vel.z)).toBeLessThanOrEqual(9 + 1e-6);
+  });
+
   it('lunge has a cooldown', () => {
     const { a, step, events } = duel(20);
     step({ weapon: W.Blade });

@@ -86,6 +86,11 @@ export class TeamBoard {
     const c = this.claims.get(pickup);
     return !!c && c.bot !== bot && c.until > now;
   }
+  /** Where teammates last saw an enemy (callouts), and when. */
+  sighting: { pos: V3; t: number; by: number } | null = null;
+  spot(pos: V3, by: number, now: number): void {
+    this.sighting = { pos: { ...pos }, t: now, by };
+  }
 }
 
 type GoalKind = 'none' | 'pickup' | 'hunt' | 'roam' | 'engage' | 'cover';
@@ -246,6 +251,7 @@ export class Bot {
       const q = w.players[best];
       this.lastKnown = { ...q.pos };
       this.lastKnownT = w.time;
+      this.board.spot(q.pos, this.id, w.time);
     } else if (this.target >= 0) {
       const q = w.players[this.target];
       if (!q.alive || w.time - this.lastKnownT > 3) this.target = -1;
@@ -274,7 +280,7 @@ export class Bot {
     if (tgt && seen && this.losing(tgt) && this.rng.chance(this.profile.tactics)) {
       const c = this.findCover(tgt);
       if (c) {
-        this.coverUntil = w.time + 1.2 + this.rng.next();
+        this.coverUntil = w.time + 0.8 + this.rng.next() * 0.8;
         return this.setGoal('cover', c);
       }
     }
@@ -305,9 +311,18 @@ export class Bot {
       else this.goal = null; // hold and strafe
       return;
     }
-    // 4. Hunt the last place an enemy was seen or heard.
+    // 4. Hunt the last place an enemy was seen or heard (until we've been there and found nothing).
     if (this.lastKnown && w.time - this.lastKnownT < 6) {
-      this.setGoal('hunt', this.lastKnown);
+      if (distXZ(me.pos, this.lastKnown) > 2.5) {
+        this.setGoal('hunt', this.lastKnown);
+        return;
+      }
+      this.lastKnownT = -99;
+    }
+    // ...or go and help where a teammate is fighting (smarter bots listen to callouts).
+    const call = this.board.sighting;
+    if (call && call.by !== this.id && w.time - call.t < 3 && distXZ(me.pos, call.pos) > 4 && distXZ(me.pos, call.pos) < 35 && this.rng.chance(this.profile.tactics)) {
+      this.setGoal('hunt', call.pos);
       return;
     }
     // 5. Roam towards something useful.
@@ -423,17 +438,17 @@ export class Bot {
       if (tgt && seen) {
         const d = dist(me.pos, tgt.pos);
         const score = [0, 0, 0, 0, 0];
-        score[W.Carbine] = has(W.Carbine) ? (d > 8 && d < 40 ? 0.85 : 0.6) : -1;
+        score[W.Carbine] = has(W.Carbine) ? (d < 8 ? 0.6 : d < 30 ? 0.85 : d < 45 ? 0.65 : 0.45) - (me.ammo[W.Carbine] < 25 ? 0.15 : 0) : -1;
         score[W.Scatter] = has(W.Scatter) ? (d < 9 ? 1.1 : d < 12 ? 0.8 : d < 28 && me.ammo[W.Scatter] >= 2 ? 0.55 : 0.1) : -1;
         const below = tgt.pos.y <= me.pos.y + 1;
         score[W.Hydra] = has(W.Hydra) ? (d < 4.5 ? 0 : d < 25 ? (below ? 1.0 : 0.75) : 0.5) : -1;
         // Coil Pistol: the fallback when dry, and the accurate choice far out.
-        score[W.Pistol] = d > 38 ? 0.7 : 0.35;
+        score[W.Pistol] = d > 30 ? 0.75 : d > 20 ? 0.5 : 0.3;
         if (me.weapon === W.Pistol && me.reloadT > 0 && d < 30) score[W.Pistol] -= 0.3;
         // Arc Blade: in their face, out of everything else, or a back turned to us.
         const primaries = has(W.Carbine) || has(W.Scatter) || has(W.Hydra);
-        score[W.Blade] = d < 2.2 ? 0.75 + this.profile.aggression * 0.4 : !primaries && d < 7 ? 1.0 : -1;
-        if (d < 9 && this.backTurned(tgt) && t + this.profile.aggression > 0.7) score[W.Blade] = 1.25;
+        score[W.Blade] = d < 2.2 ? 0.85 + this.profile.aggression * 0.4 : !primaries && d < 7 ? 1.0 : -1;
+        if (d < 9 && this.backTurned(tgt) && (t > 0.35 || this.profile.aggression > 0.8)) score[W.Blade] = 1.25;
         score[me.weapon] += 0.1;
         let best = 0;
         for (let i = 1; i < score.length; i++) if (score[i] > score[best]) best = i;

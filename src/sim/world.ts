@@ -601,6 +601,14 @@ export class World {
     }
     if (p.lungeT > 0) {
       p.lungeT -= dt;
+      if (p.lungeT <= 0) {
+        // A whiffed lunge ends at run speed: it's a stab, not a long jump.
+        const hs = Math.hypot(p.vel.x, p.vel.z);
+        if (hs > RUN_SPEED) {
+          p.vel.x *= RUN_SPEED / hs;
+          p.vel.z *= RUN_SPEED / hs;
+        }
+      }
       const q = this.meleeTarget(p, BLADE.lunge.range);
       if (q) {
         p.lungeT = 0;

@@ -210,6 +210,28 @@ neither team acts first.
 Watch mode (2026-12-07, v0.2.0): spectate the bots from a phone or desktop — chase cam
 or first person, cycle frames, auto-director follows the fighting.
 
+Fundamentals pass (2026-12-07):
+- **Always-carried loadout done.** Coil Pistol (key 4): 22 per shot (×2 head),
+  8-round magazine that reloads itself in 1.1 s (also holstered, R to reload),
+  never needs ammo, so it's the fallback when you're dry; alt fan fire dumps
+  the magazine at 0.065 s/shot (16 each, wide). Arc Blade (key 5): slash 40 at
+  2.4 m; alt lunge dashes 16 m/s for 0.24 s and stabs for 65, or cuts the
+  uplink spine from the rear arc: instant kill through plating and overshield.
+  A whiffed lunge ends at run speed (no long-jump trick).
+- **Feel:** per-weapon view kick (presentation only), kill-confirm marker
+  (amber; red for a headshot kill), damage arcs that track the attacker and
+  scale with damage, blade/spine/reload sounds.
+- **Movement:** air control keeps dodge/slide speed unless you steer against
+  it, jump buffer 0.12 s + coyote time 0.1 s, crouch held through a landing
+  slides, slides keep more speed (friction 0.6/s), steer a little and ease
+  out, ledge catch onto step-height lips mid-air, wall dodge reach 0.55 m.
+- **Bots:** pistol at long range or when dry, blade point blank or on a turned
+  back (stalking round to the spine), dodge incoming lunges, threat-aware
+  target choice, break line of sight to cover when losing, team callouts
+  (help where a teammate is fighting), pickup timing, Hydra leads scale with
+  skill and predict landings. New per-difficulty `tactics` and `lead`:
+  hard beats normal ~1.8:1 and normal beats easy ~1.4:1 in mixed matches.
+
 Next: Derek plays it; tune feel (movement speeds, damage, bot difficulty);
 then Milestone 2 (one base with an objective chain, roles, squads).
 
