@@ -23,6 +23,8 @@
             <span class="tsub">The Company · safety, output, compliance</span>
           </button>
         </div>
+        <div class="touch-note">Playing needs a mouse and keyboard, so on this device you can watch the bots fight.</div>
+        <button id="btn-watch" class="watch-btn">WATCH THE BOTS <span>spectate a live 4v4 bot match</span></button>
         <div class="settings">
           <label>Bots
             <select id="set-diff">
@@ -58,9 +60,16 @@
         <button id="btn-resume" class="big">Resume</button>
         <button id="btn-quit">Leave match</button>
       </div>
-      <div id="nodesk" class="panel hidden">
-        <div class="logo small">TETHER</div>
-        <p>This prototype needs a mouse and keyboard. Try it on a desktop.</p>
+      <div id="spectate" class="hidden">
+        <div class="spec-name" id="spec-name"></div>
+        <div class="spec-btns">
+          <button id="spec-prev" title="Previous frame (←)">◀</button>
+          <button id="spec-auto" title="Auto-follow the action (A)">Auto</button>
+          <button id="spec-view" title="Chase cam / eyes (V)">Chase cam</button>
+          <button id="spec-board" title="Scores (Tab)">Scores</button>
+          <button id="spec-next" title="Next frame (→)">▶</button>
+          <button id="spec-exit" title="Menu (Esc)">✕</button>
+        </div>
       </div>
     </div>
     <script type="module" src="/src/main.ts"></script>

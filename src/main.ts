@@ -37,7 +37,7 @@ const canvas = document.getElementById('view') as HTMLCanvasElement;
 const ui = document.getElementById('ui')!;
 const $ = (id: string) => document.getElementById(id)!;
 
-type State = 'menu' | 'playing' | 'paused';
+type State = 'menu' | 'playing' | 'paused' | 'watch';
 let state: State = 'menu';
 let match = new Match({ difficulty: settings.difficulty, humanTeam: -1, seed });
 const renderer = new Renderer(canvas, match.world);
@@ -45,6 +45,15 @@ const hud = new Hud(ui);
 const input = new InputState(canvas);
 const audio = new Audio();
 let me = -1;
+// Watch mode (spectating an all-bot match).
+let watchId = 0;
+let watchView: 'chase' | 'first' = 'chase';
+let director = true;
+let directorT = 0;
+let deadT = 0;
+let overT = 0;
+let showBoard = false;
+const TOUCH = !matchMedia('(pointer: fine)').matches;
 let acc = 0;
 let last = performance.now();
 
@@ -97,7 +106,88 @@ function setState(s: State): void {
   state = s;
   $('menu').classList.toggle('hidden', s !== 'menu');
   $('pause').classList.toggle('hidden', s !== 'paused');
+  $('spectate').classList.toggle('hidden', s !== 'watch');
   document.body.classList.toggle('in-game', s === 'playing');
+  document.body.classList.toggle('watching', s === 'watch');
+}
+
+/** Spectate the bots. Picks up the match already running behind the menu. */
+function startWatch(view: 'chase' | 'first' = watchView): void {
+  audio.start();
+  if (match.world.over || match.human >= 0) {
+    match = new Match({ difficulty: settings.difficulty, humanTeam: -1, seed: Math.floor(Math.random() * 1e9) });
+    renderer.setWorld(match.world);
+  }
+  me = -1;
+  watchView = view;
+  director = true;
+  directorT = 0;
+  overT = 0;
+  showBoard = false;
+  watchId = pickAction();
+  hud.reset();
+  hud.show(true);
+  setState('watch');
+  updateSpecBar();
+}
+
+/** Auto-director: the frame most likely to be in a fight right now. */
+function pickAction(): number {
+  const w = match.world;
+  let best = watchId;
+  let bestScore = -Infinity;
+  for (const p of w.players) {
+    if (!p.alive) continue;
+    let sc = Math.random() * 2;
+    if (w.time - p.lastFireT < 1.5) sc += 10;
+    if (w.time - p.hurtT < 1.5) sc += 5;
+    if (p.has[2]) sc += 2;
+    sc += p.kills * 0.2;
+    if (p.id === watchId) sc -= 4; // prefer a change of scene
+    if (sc > bestScore) {
+      bestScore = sc;
+      best = p.id;
+    }
+  }
+  directorT = 7 + Math.random() * 5;
+  deadT = 0;
+  return best;
+}
+
+function cycleWatch(dir: number): void {
+  const n = match.world.players.length;
+  watchId = (watchId + dir + n) % n;
+  director = false;
+  deadT = 0;
+  updateSpecBar();
+}
+
+function updateSpecBar(): void {
+  const p = match.world.players[watchId];
+  if (!p) return;
+  const team = p.team === 0 ? 'LOCAL 9' : 'CASSIUS ORE';
+  $('spec-name').innerHTML = `<span class="t${p.team}">${p.name}</span> · ${team} · K ${p.kills} D ${p.deaths}`;
+  $('spec-auto').classList.toggle('on', director);
+  $('spec-view').textContent = watchView === 'chase' ? 'Chase cam' : 'Eyes';
+  $('spec-board').classList.toggle('on', showBoard);
+}
+
+function stepWatch(dt: number): void {
+  const w = match.world;
+  if (w.over) {
+    overT += dt;
+    if (overT > 10) startWatch();
+    return;
+  }
+  const p = w.players[watchId];
+  if (!p.alive) {
+    // Watch the death for a moment, then move on.
+    deadT += dt;
+    if (deadT > 2.2) watchId = director ? pickAction() : watchId;
+  } else if (director) {
+    directorT -= dt;
+    if (directorT <= 0 && w.time - p.lastFireT > 3) watchId = pickAction();
+  }
 }
 
 // Menu wiring.
@@ -133,6 +223,23 @@ $('btn-resume').addEventListener('click', () => {
   input.lock();
 });
 $('btn-quit').addEventListener('click', toMenu);
+$('btn-watch').addEventListener('click', () => startWatch());
+$('spec-prev').addEventListener('click', () => cycleWatch(-1));
+$('spec-next').addEventListener('click', () => cycleWatch(1));
+$('spec-auto').addEventListener('click', () => {
+  director = !director;
+  if (director) watchId = pickAction();
+  updateSpecBar();
+});
+$('spec-view').addEventListener('click', () => {
+  watchView = watchView === 'chase' ? 'first' : 'chase';
+  updateSpecBar();
+});
+$('spec-board').addEventListener('click', () => {
+  showBoard = !showBoard;
+  updateSpecBar();
+});
+$('spec-exit').addEventListener('click', toMenu);
 $('build').textContent = `v${__VERSION__} · ${__BUILD__}`;
 
 document.addEventListener('pointerlockchange', () => {
@@ -142,6 +249,17 @@ canvas.addEventListener('click', () => {
   if (state === 'playing' && !input.locked && !match.world.over) input.lock();
 });
 window.addEventListener('keydown', (e) => {
+  if (state === 'watch') {
+    if (e.code === 'ArrowLeft') cycleWatch(-1);
+    else if (e.code === 'ArrowRight') cycleWatch(1);
+    else if (e.code === 'KeyV') $('spec-view').click();
+    else if (e.code === 'KeyA') $('spec-auto').click();
+    else if (e.code === 'Tab') {
+      e.preventDefault();
+      $('spec-board').click();
+    } else if (e.code === 'Escape') toMenu();
+    return;
+  }
   if (state === 'playing' && match.world.over) {
     if (e.code === 'Enter') startMatch(settings.team);
     else if (e.code === 'Escape') toMenu();
@@ -151,11 +269,9 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-if (!autoplay && !matchMedia('(pointer: fine)').matches) $('nodesk').classList.remove('hidden');
-if (autoplay) {
-  $('menu').classList.add('hidden');
-  hud.show(true);
-}
+// Phones and tablets can't play yet (no mouse/keyboard), but they can watch.
+document.body.classList.toggle('touch', TOUCH);
+if (autoplay) startWatch('first');
 
 applySettings();
 resize();
@@ -164,8 +280,11 @@ function frame(now: number): void {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   const world = match.world;
-  // Whose eyes: the human's, a bot's in autoplay, or the orbit camera.
-  const viewId = me >= 0 ? me : autoplay ? 0 : -1;
+  if (state === 'watch') stepWatch(dt);
+  // Who we're following: the human, a bot being watched, or nobody (orbit camera).
+  const viewId = me >= 0 ? me : state === 'watch' ? watchId : -1;
+  // Through whose eyes (first person: viewmodel, own frame hidden).
+  const eyesId = me >= 0 ? me : state === 'watch' && watchView === 'first' ? watchId : -1;
 
   if (state !== 'paused') {
     acc += dt;
@@ -181,7 +300,7 @@ function frame(now: number): void {
       match.step(inp);
       const ev = world.events;
       for (const e of ev) if (e.type === 'spawn' && e.p === me) input.reset(world.players[me].yaw);
-      renderer.consume(ev, viewId);
+      renderer.consume(ev, eyesId);
       hud.consume(ev, world, viewId);
       audio.consume(ev, world, viewId);
       if (world.over && me >= 0 && document.pointerLockElement) document.exitPointerLock();
@@ -193,14 +312,16 @@ function frame(now: number): void {
 
   let view: ViewSpec;
   if (me >= 0) view = { mode: 'first', id: me, yaw: input.yaw, pitch: input.pitch };
-  else if (autoplay) {
+  else if (state === 'watch') {
     const p = world.players[viewId];
-    view = { mode: 'first', id: viewId, yaw: p.yaw, pitch: p.pitch };
+    view = { mode: watchView, id: viewId, yaw: p.yaw, pitch: p.pitch };
   } else view = { mode: 'orbit', id: -1, yaw: 0, pitch: 0 };
   renderer.render(acc / TICK, view, dt);
   const cam = renderer.camera;
   audio.listener = { x: cam.position.x, y: cam.position.y, z: cam.position.z, yaw: cam.rotation.y };
-  hud.update(world, viewId >= 0 ? world.players[viewId] : null, dt, input.scoreboard);
+  hud.update(world, viewId >= 0 ? world.players[viewId] : null, dt, input.scoreboard || (state === 'watch' && showBoard));
+  hud.root.classList.toggle('chase', state === 'watch' && watchView === 'chase');
+  if (state === 'watch' && Math.floor(now / 500) !== Math.floor((now - dt * 1000) / 500)) updateSpecBar();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

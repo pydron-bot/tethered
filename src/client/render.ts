@@ -10,8 +10,8 @@ import { buildFrame, buildPickup, buildViewWeapons, PICKUP_GLOW, TEAM_COLORS, ty
 import { concrete, container, gasGiant, grating, hazard, softDot, steelPanels } from './textures.ts';
 
 export interface ViewSpec {
-  /** 'first': through a frame's eyes. 'orbit': slow fly-around (menus). */
-  mode: 'first' | 'orbit';
+  /** 'first': through a frame's eyes. 'chase': behind a frame. 'orbit': slow fly-around (menus). */
+  mode: 'first' | 'chase' | 'orbit';
   id: number;
   yaw: number;
   pitch: number;
@@ -46,6 +46,8 @@ interface Debris {
 }
 
 const tmpV = new THREE.Vector3();
+/** Phones/tablets: go a bit easier on the GPU. */
+const TOUCH = typeof matchMedia !== 'undefined' && !matchMedia('(pointer: fine)').matches;
 
 export class Renderer {
   readonly gl: THREE.WebGLRenderer;
@@ -74,6 +76,10 @@ export class Renderer {
   private eyeH = HEIGHT - 0.2;
   private time = 0;
   private orbitA = 0;
+  private chaseYaw = 0;
+  private chasePitch = 0;
+  private chaseInit = false;
+  private chaseId = -1;
   private lastWeapon = -1;
   private spineBlink = 0;
   fov = 75;
@@ -81,7 +87,7 @@ export class Renderer {
   constructor(canvas: HTMLCanvasElement, world: World) {
     this.world = world;
     this.gl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.gl.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.gl.setPixelRatio(Math.min(window.devicePixelRatio, TOUCH ? 1.5 : 2));
     this.gl.shadowMap.enabled = true;
     this.gl.shadowMap.type = THREE.PCFSoftShadowMap;
     this.gl.toneMapping = THREE.ACESFilmicToneMapping;
@@ -182,7 +188,7 @@ export class Renderer {
     const sun = new THREE.DirectionalLight(0xffdcb4, 2.4);
     sun.position.set(-30, 45, -40);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(TOUCH ? 1024 : 2048, TOUCH ? 1024 : 2048);
     const c = sun.shadow.camera;
     c.left = -50;
     c.right = 50;
@@ -703,6 +709,57 @@ export class Renderer {
           cam.rotation.x += (pitch - cam.rotation.x) * Math.min(1, dt * 3);
         }
         cam.rotation.z = Math.min(0.35, cam.rotation.z + dt * 0.3);
+      }
+    } else if (view.mode === 'chase') {
+      const p = w.players[view.id];
+      if (this.chaseId !== view.id || !p.alive) {
+        this.chaseInit = false;
+        this.chaseYaw = p.yaw;
+      }
+      this.chaseId = p.alive ? view.id : -1;
+      if (p.alive) {
+        const x = lerp(p.prevPos.x, p.pos.x, alpha);
+        const y = lerp(p.prevPos.y, p.pos.y, alpha) + p.height - 0.1;
+        const z = lerp(p.prevPos.z, p.pos.z, alpha);
+        // Smooth the chase angle so the camera doesn't snap with every bot flick.
+        this.chaseYaw += wrapA(p.yaw - this.chaseYaw) * Math.min(1, dt * 5);
+        this.chasePitch += (p.pitch * 0.5 - 0.18 - this.chasePitch) * Math.min(1, dt * 5);
+        const fx = -Math.sin(this.chaseYaw) * Math.cos(this.chasePitch);
+        const fy = Math.sin(this.chasePitch);
+        const fz = -Math.cos(this.chaseYaw) * Math.cos(this.chasePitch);
+        // Over a shoulder, 4.5 m back and a little up, but never through a wall:
+        // try a few angles and take the first with a clear view.
+        const rx = Math.cos(this.chaseYaw);
+        const rz = -Math.sin(this.chaseYaw);
+        const options = [
+          { b: 4.5, r: 1.1, u: 0.7 },
+          { b: 4.5, r: -1.1, u: 0.7 },
+          { b: 3, r: 0.6, u: 2.6 },
+          { b: 1.5, r: 0, u: 4 },
+        ];
+        let best = { x, y: y + 3, z, d: 0 };
+        for (const o of options) {
+          const want = { x: -fx * o.b + rx * o.r, y: -fy * o.b + o.u, z: -fz * o.b + rz * o.r };
+          const wl = Math.hypot(want.x, want.y, want.z);
+          const bd = { x: want.x / wl, y: want.y / wl, z: want.z / wl };
+          const hit = w.col.ray({ x, y, z }, bd, wl);
+          const d = hit ? Math.max(0.3, hit.t - 0.3) : wl;
+          if (d > best.d) best = { x: x + bd.x * d, y: y + bd.y * d, z: z + bd.z * d, d };
+          if (d >= 2.8) break;
+        }
+        // Ease the camera between spots so switching angles isn't a jump cut.
+        const k = this.chaseInit ? Math.min(1, dt * 8) : 1;
+        this.chaseInit = true;
+        cam.position.set(
+          cam.position.x + (best.x - cam.position.x) * k,
+          cam.position.y + (best.y - cam.position.y) * k,
+          cam.position.z + (best.z - cam.position.z) * k,
+        );
+        const f = this.frames[p.id];
+        if (f) f.root.visible = cam.position.distanceTo(tmpV.set(x, y - 0.6, z)) > 1.3;
+        cam.lookAt(x + fx * 8 + rx * 0.8, y + fy * 8 + 0.3, z + fz * 8 + rz * 0.8);
+      } else {
+        cam.position.y += dt * 0.3;
       }
     } else {
       this.orbitA += dt * 0.06;

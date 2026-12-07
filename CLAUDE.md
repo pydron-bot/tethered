@@ -16,7 +16,11 @@ Browser FPS (UT99 speed + Planetside bases/squads later). Design: `docs/DESIGN.m
 - `npm run dev` (port 5178; 5173-5177 are the other games), `npm test`, `npm run typecheck`, `npm run build`
 - `npm run botmatch -- 180 normal 1` — headless bot match: score, kills by weapon, pickups. Use it after any balance/bot change and check several seeds for team fairness.
 - `npx -y -p playwright@1.63.0 node tools/smoke.mjs` — browser smoke test (needs dev server).
+- `npx -y -p playwright@1.63.0 node tools/watch-shot.mjs 25` — phone (touch, landscape) screenshots of the menu and watch mode.
 - `npx -y -p playwright@1.63.0 node tools/shot.mjs shots/x.png "/?autoplay&seed=3" 30` — screenshot a bot's first-person view (SwiftShader, slow).
+
+## Watch mode
+Phones/tablets (no fine pointer) get `body.touch`: no deploy buttons, only "Watch the bots". Watch mode spectates an all-bot match (chase cam or eyes, ◀ ▶ cycle, Auto = director follows whoever is fighting), auto-restarts 10 s after a match ends. `?autoplay` starts it in first person (screenshots).
 
 ## Gotchas
 - Chrome sends a bogus huge mousemove right as pointer lock engages: input.ts skips it. Don't remove.

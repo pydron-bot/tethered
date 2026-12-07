@@ -207,6 +207,9 @@ Tuning so far (from headless bot matches): Pulse Carbine 10 dmg (was 14,
 fights ended too fast), frames spawn with 50 plating, tick order rotates so
 neither team acts first.
 
+Watch mode (2026-12-07, v0.2.0): spectate the bots from a phone or desktop — chase cam
+or first person, cycle frames, auto-director follows the fighting.
+
 Next: Derek plays it; tune feel (movement speeds, damage, bot difficulty);
 then Milestone 2 (one base with an objective chain, roles, squads).
 
