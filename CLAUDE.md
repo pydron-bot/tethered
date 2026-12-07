@@ -33,6 +33,9 @@ Browser FPS (UT99 speed + Planetside bases/squads later). Design: `docs/DESIGN.m
 ## Menu
 Map picker (stored as `map` in `tethered.settings`; `?map=` overrides it) lists every map in `MAPS` including custom ones; the mode note says Team Deathmatch or Attack/Defend.
 
+## Screen wake lock
+`src/client/wakelock.ts` `ScreenAwake`: `setState` asks for the Screen Wake Lock while playing or watching (not on the menu or pause screen) and takes it back when the tab is visible again (browsers drop it on hide). Menu setting **Keep screen on** (`keepAwake` in `tethered.settings`, default on; shown on phones too). Unsupported browsers or refusals are ignored.
+
 ## Watch mode
 Phones/tablets (no fine pointer) get `body.touch`: no deploy buttons, only "Watch the bots". Watch mode spectates an all-bot match (chase cam or eyes, ◀ ▶ cycle, Auto = director follows whoever is fighting), auto-restarts 10 s after a match ends. `?autoplay` starts it in first person (screenshots).
 

@@ -170,7 +170,7 @@ body.touch .dev-links { display: none; }
 .watch-btn { width: 100%; margin-top: 12px; padding: 12px 16px; font-size: 18px; font-weight: 800; letter-spacing: 0.12em; text-align: left; border-left: 5px solid var(--amber); display: flex; flex-direction: column; gap: 2px; }
 .watch-btn span { font-size: 12px; font-weight: normal; color: var(--dim); letter-spacing: 0.04em; }
 .touch-note { display: none; margin-top: 14px; font-size: 13px; color: var(--amber); }
-body.touch .deploy, body.touch .settings label:not(:first-child):not(:nth-child(4)), body.touch .controls, body.touch .settings .check { display: none; }
+body.touch .deploy, body.touch .settings label:not(:first-child):not(:nth-child(4)):not(.awake), body.touch .controls, body.touch .settings .check:not(.awake) { display: none; }
 body.touch .touch-note { display: block; }
 body.touch .watch-btn { font-size: 22px; padding: 16px; }
 #spectate { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); pointer-events: auto; display: flex; flex-direction: column; align-items: center; gap: 8px; }

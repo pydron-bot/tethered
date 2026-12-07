@@ -5,6 +5,7 @@ import { hasUnseenChanges, markChangesSeen, renderChangelog } from './client/cha
 import { Hud } from './client/hud.ts';
 import { InputState } from './client/input.ts';
 import { Renderer, type ViewSpec } from './client/render.ts';
+import { ScreenAwake } from './client/wakelock.ts';
 import { DebugOverlays } from './dev/overlay.ts';
 import { devPanel } from './dev/panel.ts';
 import { applyStoredTuning } from './dev/presets.ts';
@@ -26,12 +27,14 @@ interface Settings {
   fov: number;
   volume: number;
   invertY: boolean;
+  /** Keep the screen on while playing or watching (Screen Wake Lock). */
+  keepAwake: boolean;
   /** Map id picked on the menu (?map= overrides it for that visit). */
   map?: string;
 }
 
 const KEY = 'tethered.settings';
-const settings: Settings = { team: 0, difficulty: 'normal', sens: 1, fov: 90, volume: 0.7, invertY: false };
+const settings: Settings = { team: 0, difficulty: 'normal', sens: 1, fov: 90, volume: 0.7, invertY: false, keepAwake: true };
 try {
   Object.assign(settings, JSON.parse(localStorage.getItem(KEY) ?? '{}'));
 } catch {
@@ -77,6 +80,7 @@ const callouts = new Callouts(hud.root);
 hud.project = (p) => renderer.project(p);
 const input = new InputState(canvas);
 const audio = new Audio();
+const awake = new ScreenAwake();
 // Debug overlays (F2 menu, F3-F8): perf, nav graph, bot brains, hitboxes, pickup timers.
 const overlays = new DebugOverlays(renderer);
 let me = -1;
@@ -97,6 +101,8 @@ function applySettings(): void {
   input.invertY = settings.invertY;
   renderer.fov = vFov(settings.fov);
   audio.setVolume(settings.volume);
+  awake.enabled = settings.keepAwake;
+  awake.sync();
 }
 
 /** Horizontal FOV setting → vertical FOV for the camera (at the current aspect). */
@@ -154,6 +160,8 @@ function setState(s: State): void {
   $('spectate').classList.toggle('hidden', s !== 'watch');
   document.body.classList.toggle('in-game', s === 'playing');
   document.body.classList.toggle('watching', s === 'watch');
+  // Keep the screen on while a match is running, not on the menu or the pause screen.
+  awake.want(s === 'playing' || s === 'watch');
 }
 
 /** Spectate the bots. Picks up the match already running behind the menu. */
@@ -266,11 +274,13 @@ const sens = $('set-sens') as HTMLInputElement;
 const fov = $('set-fov') as HTMLInputElement;
 const vol = $('set-vol') as HTMLInputElement;
 const inv = $('set-invert') as HTMLInputElement;
+const keepAwake = $('set-awake') as HTMLInputElement;
 diff.value = settings.difficulty;
 sens.value = String(settings.sens);
 fov.value = String(settings.fov);
 vol.value = String(settings.volume);
 inv.checked = settings.invertY;
+keepAwake.checked = settings.keepAwake;
 const showVals = () => {
   $('out-sens').textContent = Number(sens.value).toFixed(2);
   $('out-fov').textContent = fov.value;
@@ -282,11 +292,12 @@ const onSet = () => {
   settings.fov = Number(fov.value);
   settings.volume = Number(vol.value);
   settings.invertY = inv.checked;
+  settings.keepAwake = keepAwake.checked;
   showVals();
   applySettings();
   save();
 };
-for (const el of [diff, sens, fov, vol, inv]) el.addEventListener('input', onSet);
+for (const el of [diff, sens, fov, vol, inv, keepAwake]) el.addEventListener('input', onSet);
 $('btn-resume').addEventListener('click', resume);
 $('btn-quit').addEventListener('click', toMenu);
 $('btn-watch').addEventListener('click', () => startWatch());
