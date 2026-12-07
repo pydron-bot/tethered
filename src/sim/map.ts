@@ -90,6 +90,31 @@ export interface GameMap {
    * defender spawn ([1]) of all stages (nav building, tests, dressing).
    */
   assault?: AssaultDef;
+  /** Practice maps only (the Firing Range, practice.ts): drill stations. Not in MAPS, never a match map. */
+  practice?: PracticeDef;
+}
+
+/** A training dummy's stand-point. `sway` = how far it strafes either side (m). */
+export interface PracticePost {
+  pos: V3;
+  label: string;
+  sway: number;
+}
+
+/** Zones are boxes you stand in (feet inside, x/z and y). */
+export interface PracticeDef {
+  /** Target lanes: the firing line distances are measured from, the dummies' posts. */
+  lanes: { start: SpawnPoint; line: V3; posts: PracticePost[] };
+  /** Close quarters (the kill house): rooms with dummies. */
+  cqb: { start: SpawnPoint; posts: PracticePost[] };
+  /** Duel arena: where you start; the bots spawn at `spawns[1]`. */
+  duel: { start: SpawnPoint };
+  /** Movement course: leave the start zone, touch every checkpoint in order, reach the finish. */
+  course: { start: SpawnPoint; startZone: Box; checkpoints: { name: string; zone: Box }[]; finish: Box };
+  /** Free roam: anywhere, no targets. */
+  free: { start: SpawnPoint };
+  /** Distance boards along the lanes (dressing: the client labels them). */
+  markers: { pos: V3; text: string }[];
 }
 
 function mb(kind: BoxKind, team: number, b: Box): MapBox {
@@ -730,6 +755,177 @@ export function deepcutStation(): GameMap {
   };
 }
 
+/**
+ * "Firing Range": the practice map (practice.ts), 104 x 170 m, not a match map
+ * (not in MAPS). +z is behind the firing line, the targets are downrange (-z).
+ *
+ * - Target lanes (middle, x ±22): a firing line with a bench at z 38; dummy
+ *   posts at 10, 20, 35, 50, 75 and 100 m, staggered so none hides another;
+ *   distance boards down both sides.
+ * - Kill house (west, x -52..-28): three open-topped rooms joined by doors,
+ *   with crates and half walls to clear with the blade, Scatter or SMG.
+ * - Movement course (east, x 28..50): slalom, crate climb, a gap jump at 3 m,
+ *   a jump pad up a 7 m tower, then a sprint to the finish.
+ * - Duel arena (north, behind the 8 m backstop at z -72): pillars, crates and a
+ *   central platform; bots spawn at its far end.
+ */
+export function firingRange(): GameMap {
+  const boxes: MapBox[] = [];
+  const add = (...bs: MapBox[]) => boxes.push(...bs);
+  add(mb('floor', -1, box(-52, -1, -118, 52, 0, 52)));
+  add(
+    mb('wall', -1, box(-53, 0, -119, -52, 12, 53)),
+    mb('wall', -1, box(52, 0, -119, 53, 12, 53)),
+    mb('wall', -1, box(-53, 0, -119, 53, 12, -118)),
+    mb('wall', -1, box(-53, 0, 52, 53, 12, 53)),
+  );
+
+  // ---- Target lanes. Firing line at z 40, bench (jumpable) with a gap in the middle.
+  const LINE = 40;
+  add(mb('cover', 0, box(-20, 0, 37.5, -2, 1.1, 38.5)), mb('cover', 0, box(2, 0, 37.5, 20, 1.1, 38.5)));
+  const lanePosts: PracticePost[] = [];
+  const markers: { pos: V3; text: string }[] = [];
+  for (const [d, x] of [
+    [10, -4],
+    [20, 5],
+    [35, -7],
+    [50, 10],
+    [75, -12],
+    [100, 3],
+  ]) {
+    const z = LINE - d;
+    lanePosts.push({ pos: { x, y: 0, z }, label: `${d} m`, sway: 4 });
+    // Distance boards: a post each side of the lanes.
+    for (const sx of [-1, 1]) {
+      add(mb('pillar', -1, box(sx * 22.5 - 0.4, 0, z - 0.4, sx * 22.5 + 0.4, 1.6, z + 0.4)));
+      markers.push({ pos: { x: sx * 22.5, y: 2.2, z }, text: `${d} m` });
+    }
+  }
+
+  // ---- Kill house (west): the outer wall is its west side. Walls 3.5 m, open top.
+  const KH = 3.5;
+  add(mb('wall', -1, box(-52, 0, -26.5, -28, KH, -26)), mb('wall', -1, box(-52, 0, 26, -28, KH, 26.5)));
+  // East wall with a door into each room.
+  for (const [z0, z1] of [
+    [-26.5, -18.2],
+    [-15.8, -1.2],
+    [1.2, 15.8],
+    [18.2, 26.5],
+  ])
+    add(mb('wall', -1, box(-28.5, 0, z0, -28, KH, z1)));
+  // Room dividers, each with a door.
+  for (const z of [-9, 9]) add(mb('wall', -1, box(-52, 0, z - 0.25, -42, KH, z + 0.25)), mb('wall', -1, box(-39.6, 0, z - 0.25, -28.5, KH, z + 0.25)));
+  add(
+    // North room.
+    mb('crate', -1, box(-47, 0, -23, -45, 1.0, -21)),
+    mb('cover', -1, box(-36, 0, -21, -35, 1.6, -15)),
+    mb('pillar', -1, box(-48, 0, -15, -47, KH, -14)),
+    // Middle room.
+    mb('crate', -1, box(-47, 0, -4, -45, 1.2, -2)),
+    mb('crate', -1, box(-35, 0, 2, -33, 2.2, 4)),
+    mb('cover', -1, box(-41, 0, -1, -40, 1.6, 4)),
+    // South room.
+    mb('crate', -1, box(-48, 0, 15, -46, 2.2, 17)),
+    mb('cover', -1, box(-38, 0, 18, -32, 1.6, 19)),
+    mb('crate', -1, box(-34, 0, 11, -32, 1.0, 13)),
+  );
+  const cqbPosts: PracticePost[] = [
+    { pos: { x: -44, y: 0, z: -18 }, label: 'North A', sway: 2 },
+    { pos: { x: -32, y: 0, z: -23 }, label: 'North B', sway: 2 },
+    { pos: { x: -49, y: 0, z: 5 }, label: 'Middle A', sway: 2 },
+    { pos: { x: -37, y: 0, z: -5 }, label: 'Middle B', sway: 2 },
+    { pos: { x: -31, y: 0, z: 7 }, label: 'Middle C', sway: 1.5 },
+    { pos: { x: -43, y: 0, z: 21 }, label: 'South A', sway: 2 },
+    { pos: { x: -35, y: 0, z: 14 }, label: 'South B', sway: 2 },
+    { pos: { x: -49, y: 0, z: 12 }, label: 'South C', sway: 1.5 },
+  ];
+
+  // ---- Movement course (east), run from z 36 north to z -64.
+  // Slalom pillars.
+  for (const [x, z] of [
+    [33, 24],
+    [43, 18],
+    [33, 12],
+    [43, 6],
+  ])
+    add(mb('pillar', -1, box(x - 0.5, 0, z - 0.5, x + 0.5, 4, z + 0.5)));
+  // Crate climb: 1 m, 2 m, then a 3 m deck, a 4 m gap and a second deck.
+  add(
+    mb('crate', -1, box(36, 0, -6, 42, 1.0, -2)),
+    mb('crate', -1, box(36, 0, -10, 42, 2.0, -6)),
+    mb('deck', -1, box(34, 0, -18, 44, 3, -10)),
+    mb('deck', -1, box(34, 0, -26, 44, 3, -22)),
+  );
+  // Jump pad up the 7 m tower.
+  const pads: JumpPad[] = [{ zone: box(37, -0.1, -35, 41, 0.3, -31), launch: { x: 0, y: 18.5, z: -10 } }];
+  add(mb('tower', -1, box(34, 0, -50, 44, 7, -42)));
+  const course = {
+    start: { pos: { x: 39, y: 0, z: 41 }, yaw: 0 },
+    startZone: box(30, -0.5, 38, 48, 3, 44),
+    checkpoints: [
+      { name: 'Slalom', zone: box(28, -0.5, 0, 50, 4, 2) },
+      { name: 'Gap jump', zone: box(34, 2.5, -26, 44, 6, -22) },
+      { name: 'Tower', zone: box(34, 6.5, -50, 44, 10, -42) },
+    ],
+    finish: box(28, -0.5, -66, 50, 4, -60),
+  };
+
+  // ---- Duel arena (north), behind an 8 m backstop with a door at each end.
+  add(mb('wall', -1, box(-52, 0, -74, -48, 8, -72)), mb('wall', -1, box(-44, 0, -74, 44, 8, -72)), mb('wall', -1, box(48, 0, -74, 52, 8, -72)));
+  add(mb('tower', -1, box(-6, 0, -102, 6, 3, -90)));
+  add(...stairs(-1, 'z', -90, 1, -2, 2, 6, 0.5, 0.8), ...stairs(-1, 'z', -102, -1, -2, 2, 6, 0.5, 0.8));
+  for (const sx of [-1, 1]) {
+    add(
+      mb('pillar', -1, box(sx * 18 - 1, 0, -97, sx * 18 + 1, 6, -95)),
+      mb('pillar', -1, box(sx * 30 - 1, 0, -85, sx * 30 + 1, 6, -83)),
+      mb('pillar', -1, box(sx * 30 - 1, 0, -109, sx * 30 + 1, 6, -107)),
+      mb('crate', -1, box(sx * 12 - 1.2, 0, -83.2, sx * 12 + 1.2, 1.2, -80.8)),
+      mb('crate', -1, box(sx * 12 - 1.2, 0, -111.2, sx * 12 + 1.2, 2.2, -108.8)),
+      mb('cover', -1, box(sx * 41 - 0.5, 0, -99, sx * 41 + 0.5, 1.6, -93)),
+    );
+  }
+  add(mb('hauler', -1, box(-27, 0, -89, -17, 2.5, -87)), mb('hauler', -1, box(17, 0, -105, 27, 2.5, -103)));
+  const pickups: PickupDef[] = [
+    { kind: 'armour', pos: { x: 0, y: 3, z: -96 }, respawn: 25 },
+    { kind: 'health', pos: { x: -24, y: 0, z: -90 }, respawn: 15 },
+    { kind: 'health', pos: { x: 24, y: 0, z: -90 }, respawn: 15 },
+    { kind: 'plating', pos: { x: -36, y: 0, z: -112 }, respawn: 20 },
+    { kind: 'plating', pos: { x: 36, y: 0, z: -112 }, respawn: 20 },
+  ];
+
+  const facing = (yaw: number) => (p: V3): SpawnPoint => ({ pos: p, yaw });
+  const spawns: SpawnPoint[][] = [
+    [{ x: 0, y: 0, z: 44 }, { x: -6, y: 0, z: 46 }, { x: 6, y: 0, z: 46 }].map(facing(0)),
+    // Duel bots: the far end of the arena, facing the door (+z).
+    [
+      { x: -30, y: 0, z: -114 },
+      { x: 0, y: 0, z: -114 },
+      { x: 30, y: 0, z: -114 },
+      { x: -44, y: 0, z: -104 },
+      { x: 44, y: 0, z: -104 },
+    ].map(facing(Math.PI)),
+  ];
+  const lamps: V3[] = [
+    { x: 0, y: 9, z: 30 },
+    { x: 0, y: 9, z: -10 },
+    { x: 0, y: 9, z: -50 },
+    { x: -40, y: 9, z: 0 },
+    { x: 39, y: 9, z: 10 },
+    { x: 39, y: 9, z: -40 },
+    { x: -25, y: 9, z: -96 },
+    { x: 25, y: 9, z: -96 },
+  ];
+  const practice: PracticeDef = {
+    lanes: { start: { pos: { x: 0, y: 0, z: 40 }, yaw: 0 }, line: { x: 0, y: 0, z: LINE }, posts: lanePosts },
+    cqb: { start: { pos: { x: -24, y: 0, z: 0 }, yaw: Math.PI / 2 }, posts: cqbPosts },
+    duel: { start: { pos: { x: 0, y: 0, z: -77 }, yaw: 0 } },
+    course,
+    free: { start: { pos: { x: 0, y: 0, z: 46 }, yaw: 0 } },
+    markers,
+  };
+  return { id: 'range', name: 'Firing Range', boxes, spawns, pads, pickups, killY: -20, roamX: 40, lamps, teamSize: 8, scoreLimit: 1e9, practice };
+}
+
 /** Every arena by id (the ?map= query value). The first is the default. */
 export const MAPS: Record<string, () => GameMap> = {
   terminal: oreTerminal,
@@ -737,6 +933,11 @@ export const MAPS: Record<string, () => GameMap> = {
   deepcut: deepcutStation,
 };
 export const DEFAULT_MAP = 'terminal';
+
+/** Practice maps (practice.ts): built like arenas, but never listed with them (map picker, lab, editor). */
+export const PRACTICE_MAPS: Record<string, () => GameMap> = {
+  range: firingRange,
+};
 
 /**
  * Add (or replace) a map at runtime, e.g. a custom map from the map designer

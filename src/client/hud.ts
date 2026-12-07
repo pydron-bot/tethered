@@ -8,7 +8,7 @@ import { renderDebrief } from './debrief.ts';
 import { orders, progressLine, resultLines, roundLine, toBeatLine } from './objective.ts';
 import { TEAM_COLORS } from './models.ts';
 
-const KILL_LABEL: Record<KillWeapon, string> = {
+export const KILL_LABEL: Record<KillWeapon, string> = {
   carbine: 'PULSE',
   emp: 'EMP',
   scatter: 'SCATTER',

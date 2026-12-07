@@ -4,7 +4,7 @@
 // state and the per-tick `events` list.
 
 import { Assault, boxDist, OBJECTIVES, type AssaultEventKind } from './assault.ts';
-import { PICKUP_THROWABLE, PICKUP_WEAPON, type GameMap, type PickupDef, type PickupKind } from './map.ts';
+import { PICKUP_THROWABLE, PICKUP_WEAPON, type GameMap, type PickupDef, type PickupKind, type SpawnPoint } from './map.ts';
 import {
   add,
   clamp,
@@ -371,6 +371,13 @@ export class World {
   /** Dev-panel switches (see DevFlags); per-frame cheats live on Player.cheat. */
   readonly dev: DevFlags = { freezeBots: false };
   /**
+   * Practice mode (practice.ts): where a frame (re)spawns, overriding the map's
+   * spawn points (null = the usual pick), and frames that take no damage
+   * (falling out of the map still kills). Unused in matches.
+   */
+  spawnHook: ((p: Player) => SpawnPoint | null) | null = null;
+  readonly invulnerable = new Set<number>();
+  /**
    * Attack / defend state when the map has an `assault` definition (null: team
    * deathmatch). Then `score` counts objectives taken and the rounds, not the
    * score or time limit, end the match.
@@ -501,9 +508,10 @@ export class World {
   private spawn(p: Player): void {
     const points = this.assault ? this.assault.spawnPoints(p.team) : this.map.spawns[p.team];
     const enemies = this.players.filter((q) => q.alive && q.team !== p.team);
-    let best = points[0];
+    const fixed = this.spawnHook?.(p) ?? null;
+    let best = fixed ?? points[0];
     let bestScore = -Infinity;
-    for (const s of points) {
+    if (!fixed) for (const s of points) {
       const crowded = this.players.some((q) => q.alive && q !== p && distXZ(q.pos, s.pos) < 1.2);
       let near = 60;
       for (const e of enemies) near = Math.min(near, distXZ(e.pos, s.pos));
@@ -1304,7 +1312,7 @@ export class World {
   damage(victim: Player, amount: number, attacker: Player | null, kind: KillWeapon, head: boolean, pierce = false): void {
     if (!victim.alive || amount <= 0) return;
     if (attacker && attacker !== victim && attacker.team === victim.team) return;
-    if (victim.cheat?.god) return;
+    if (victim.cheat?.god || this.invulnerable.has(victim.id)) return;
     let a = amount;
     if (pierce) {
       // skip the layers

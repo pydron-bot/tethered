@@ -745,8 +745,11 @@ export class Renderer {
 
     const sign = (end: number) =>
       this.endTeam(end) === 0 ? this.addSign(0, 'LOCAL 9', 'WE KEEP IT RUNNING', end) : this.addSign(1, 'CASSIUS ORE', 'SAFETY · OUTPUT · COMPLIANCE', end);
-    sign(0);
-    sign(1);
+    // Team signs at each end (not on the Firing Range: nobody's base).
+    if (!this.world.map.practice) {
+      sign(0);
+      sign(1);
+    }
   }
 
   private addSign(team: number, title: string, sub: string, end = team): void {

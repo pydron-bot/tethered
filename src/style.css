@@ -380,3 +380,67 @@ body.watching .weapon { bottom: 110px; }
   .hud.obj-on .banner { top: 100px; }
 }
 @media (max-height: 500px) { #changelog .logo.small { font-size: 26px; margin-bottom: 0; } #changelog .changelog { max-height: calc(94vh - 120px); margin: 6px 0 8px; } }
+
+/* ---------------------------------------------------------------- firing range (practice mode) */
+.range-btn { border-left-color: #52e08a; }
+body.touch .range-btn { display: none; }
+body.practice .topbar { display: none; }
+.practice-hud { position: absolute; inset: 0; pointer-events: none; }
+.pr-card { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); min-width: 460px; max-width: min(860px, 70vw); background: rgba(10, 11, 14, 0.7); border: 1px solid #2a2c31; border-top: 3px solid #52e08a; padding: 6px 14px 7px; font-size: 13px; text-align: center; }
+.pr-top { display: flex; justify-content: space-between; gap: 18px; align-items: baseline; }
+.pr-title { letter-spacing: 0.12em; font-weight: 700; font-size: 13px; }
+.pr-title b { color: var(--amber); font-size: 16px; }
+.pr-key { font-size: 11px; color: var(--dim); letter-spacing: 0.08em; white-space: nowrap; }
+.pr-key b { color: var(--amber); border: 1px solid #4a4d55; padding: 0 5px; margin-right: 3px; }
+.pr-line { margin-top: 3px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.pr-line b { color: var(--amber); }
+.pr-line.dim, .pr-line .dim { color: var(--dim); }
+.pr-line.dim b { color: var(--ink); }
+.pr-clock { font-size: 40px; font-weight: 800; line-height: 1.1; color: var(--amber); font-variant-numeric: tabular-nums; letter-spacing: 0.04em; }
+.pr-clock.done { color: #52e08a; }
+.pr-splits { font-size: 12px; color: var(--dim); letter-spacing: 0.04em; }
+.pr-splits .got { color: #52e08a; }
+.pr-splits .next { color: var(--amber); font-weight: 700; }
+.pr-splits em { font-style: normal; margin-left: 10px; color: var(--ink); }
+.pr-range { position: absolute; left: 50%; top: calc(50% + 26px); transform: translateX(-50%); font-size: 12px; letter-spacing: 0.08em; color: rgba(233, 230, 221, 0.6); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pr-range.on-target { color: #ff8a6a; }
+.pr-toast { position: absolute; left: 50%; top: 24%; transform: translateX(-50%); font-size: 18px; letter-spacing: 0.16em; opacity: 0; transition: opacity 0.25s; white-space: nowrap; }
+.pr-toast.show { opacity: 1; }
+.pr-toast.big { font-size: 30px; font-weight: 800; color: #52e08a; }
+.pr-nums { position: absolute; inset: 0; overflow: hidden; }
+.pr-num { position: absolute; left: 0; top: 0; font-size: 20px; font-weight: 800; color: #fff; text-shadow: 0 0 3px #000, 0 1px 2px #000; font-variant-numeric: tabular-nums; will-change: transform, opacity; }
+.pr-num.head { color: #ffd23a; font-size: 24px; }
+.pr-num.kill { color: #ff5a4a; font-size: 18px; letter-spacing: 0.14em; }
+.hud.dead .pr-range { opacity: 0; }
+
+.practice-menu { width: min(860px, 96vw); text-align: left; }
+.pm-head { display: flex; justify-content: space-between; align-items: baseline; }
+.pm-head .logo { margin-bottom: 8px; }
+.pm-keys { font-size: 12px; color: var(--dim); }
+.pm-keys b { color: var(--amber); }
+.pm-row { display: grid; grid-template-columns: 150px 1fr; align-items: center; gap: 4px 12px; margin: 6px 0; font-size: 14px; }
+.pm-label { color: var(--dim); font-size: 13px; letter-spacing: 0.04em; }
+.pm-note { grid-column: 2; font-size: 12px; color: #a9a497; line-height: 1.4; }
+.pm-sec > .pm-note { margin: 4px 0 0 162px; }
+.pm-seg { display: flex; flex-wrap: wrap; gap: 4px; }
+.pm-seg button { padding: 5px 11px; font-size: 13px; }
+.pm-seg button.on { background: #3a3220; border-color: var(--amber); color: var(--amber); }
+.pm-sec { border-top: 1px solid #2a2c31; margin-top: 10px; padding-top: 6px; }
+.pm-sec h4, .pm-stats h4 { margin: 4px 0 4px; font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink); }
+.pm-slider { display: flex; align-items: center; gap: 10px; }
+.pm-slider input { flex: 1; max-width: 300px; accent-color: var(--amber); }
+.pm-slider output { min-width: 52px; color: var(--ink); }
+.pm-checks { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 8px 0 2px 162px; font-size: 14px; }
+.pm-check { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.pm-big { font-size: 22px; font-weight: 800; color: var(--amber); font-variant-numeric: tabular-nums; }
+.pm-small { padding: 3px 10px; font-size: 12px; justify-self: start; grid-column: 2; }
+.pm-stats { border-top: 1px solid #2a2c31; margin-top: 10px; padding-top: 6px; }
+.pm-stats .dim { color: var(--dim); font-weight: 400; letter-spacing: 0.04em; text-transform: none; }
+.pm-stats table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.pm-stats th { text-align: right; font-weight: 400; color: var(--dim); font-size: 11px; letter-spacing: 0.06em; padding: 2px 6px; }
+.pm-stats td { text-align: right; padding: 2px 6px; border-top: 1px solid #22242a; }
+.pm-stats th:first-child, .pm-stats td:first-child { text-align: left; }
+.pm-attacks { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 12px; color: var(--dim); }
+.pm-attacks b { color: var(--ink); font-weight: 600; letter-spacing: 0.06em; }
+.pm-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.pm-btns button.big { width: auto; flex: 1 1 100%; margin-bottom: 0; }

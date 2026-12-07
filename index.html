@@ -30,6 +30,7 @@
           </button>
         </div>
         <div class="touch-note">Playing needs a mouse and keyboard, so on this device you can watch the bots fight.</div>
+        <button id="btn-range" class="watch-btn range-btn">FIRING RANGE <span>practice weapons, attacks and movement: target lanes, a kill house, duel bots, a timed course</span></button>
         <button id="btn-watch" class="watch-btn">WATCH THE BOTS <span>spectate a live 8v8 bot match</span></button>
         <div class="settings">
           <label>Map <select id="set-map"></select></label>
@@ -58,6 +59,7 @@
             <tr><td>G (hold to cook) / B</td><td>Throw grenade / alt throw (roll, chaff haze, Tripmine wire)</td></tr>
             <tr><td>R</td><td>Reload the Coil Pistol</td></tr>
             <tr><td>Tab</td><td>Scores</td></tr>
+            <tr><td>P</td><td>Practice menu (Firing Range)</td></tr>
             <tr><td>Esc</td><td>Pause</td></tr>
           </table>
           <p>Alt-fires: Carbine EMP charge strips plating and shields · Scatter breach slug · Hydra: hold to load up to 3, release to fire (hold fire too for a tight cluster).</p>
@@ -69,6 +71,7 @@
       <div id="pause" class="panel hidden">
         <div class="logo small">PAUSED</div>
         <button id="btn-resume" class="big">Resume</button>
+        <button id="btn-practice-menu" class="hidden">Practice menu</button>
         <button id="btn-quit">Leave match</button>
       </div>
       <div id="changelog" class="panel hidden">

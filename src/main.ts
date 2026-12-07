@@ -4,6 +4,8 @@ import { Callouts, tension } from './client/callouts.ts';
 import { hasUnseenChanges, markChangesSeen, renderChangelog } from './client/changelog.ts';
 import { Hud } from './client/hud.ts';
 import { InputState } from './client/input.ts';
+import { PracticeHud } from './client/practicehud.ts';
+import { loadPrefs, PracticeMenu, savePrefs } from './client/practicemenu.ts';
 import { Renderer, type ViewSpec } from './client/render.ts';
 import { ScreenAwake } from './client/wakelock.ts';
 import { DebugOverlays } from './dev/overlay.ts';
@@ -12,8 +14,9 @@ import { applyStoredTuning } from './dev/presets.ts';
 import { stepsFor } from './dev/timestep.ts';
 import { registerStoredMaps } from './editor/storage.ts';
 import type { Difficulty } from './sim/bot.ts';
-import { DEFAULT_MAP, MAPS } from './sim/map.ts';
+import { DEFAULT_MAP, MAPS, PRACTICE_MAPS } from './sim/map.ts';
 import { Match, setDefaultMap, type MatchOptions } from './sim/match.ts';
+import { Practice } from './sim/practice.ts';
 import { diffTuning, getValue, setValue } from './sim/tuning.ts';
 import { idleInput, TICK, type Input } from './sim/world.ts';
 
@@ -60,10 +63,19 @@ type State = 'menu' | 'playing' | 'paused' | 'watch';
 let state: State = 'menu';
 /** How the current match was made (the dev panel restarts with these). */
 let matchOpts: MatchOptions;
+// Firing Range (practice mode): drills, dummy and duel settings, best course time (localStorage tethered.practice).
+const practicePrefs = loadPrefs();
 function createMatch(o: MatchOptions): Match {
   matchOpts = o;
+  if (o.map && PRACTICE_MAPS[o.map]) {
+    const pr = new Practice({ seed: o.seed, settings: practicePrefs.settings });
+    if (practicePrefs.courseBest !== null) pr.course.best = practicePrefs.courseBest;
+    return pr;
+  }
   return new Match(o);
 }
+/** The practice controller when on the Firing Range. */
+const practice = (): Practice | null => (match instanceof Practice ? match : null);
 let match = createMatch({ difficulty: settings.difficulty, humanTeam: -1, seed });
 const renderer = new Renderer(canvas, match.world);
 // Menu text follows the map (?map= or the menu's map picker).
@@ -81,6 +93,25 @@ hud.project = (p) => renderer.project(p);
 const input = new InputState(canvas);
 const audio = new Audio();
 const awake = new ScreenAwake();
+const practiceHud = new PracticeHud(hud.root, renderer.scene, renderer.camera);
+practiceHud.damageNumbers = practicePrefs.damageNumbers;
+const practiceMenu = new PracticeMenu(ui, {
+  get practice() {
+    return practice();
+  },
+  changed(moved) {
+    const pr = practice();
+    if (moved && pr) input.reset(pr.me.yaw);
+  },
+  damageNumbers(on) {
+    practiceHud.damageNumbers = on;
+  },
+  close: () => setPracticeMenu(false),
+  leave() {
+    setPracticeMenu(false);
+    toMenu();
+  },
+}, practicePrefs);
 // Debug overlays (F2 menu, F3-F8): perf, nav graph, bot brains, hitboxes, pickup timers.
 const overlays = new DebugOverlays(renderer);
 let me = -1;
@@ -118,8 +149,10 @@ function resize(): void {
 window.addEventListener('resize', resize);
 
 function startMatch(team: number, opts?: MatchOptions): void {
-  settings.team = team;
-  save();
+  if (!opts?.map || !PRACTICE_MAPS[opts.map]) {
+    settings.team = team;
+    save();
+  }
   audio.start();
   match = createMatch(opts ?? { difficulty: settings.difficulty, humanTeam: team, seed: Math.floor(Math.random() * 1e9) });
   me = match.human;
@@ -132,7 +165,43 @@ function startMatch(team: number, opts?: MatchOptions): void {
   input.enabled = !devPanel.isOpen;
   clock.acc = 0;
   setState('playing');
+  syncPractice();
   if (!devPanel.isOpen) input.lock();
+}
+
+/** The Firing Range: you against training dummies and duel bots (src/sim/practice.ts). */
+function startPractice(): void {
+  startMatch(0, { difficulty: settings.difficulty, humanTeam: 0, map: 'range', seed: Math.floor(Math.random() * 1e9) });
+}
+
+/** Practice HUD and menu follow the current match. */
+function syncPractice(): void {
+  const pr = practice();
+  document.body.classList.toggle('practice', !!pr);
+  practiceHud.show(!!pr && me >= 0, pr);
+  if (!pr && practiceMenu.open) practiceMenu.setOpen(false);
+}
+
+/** Open / close the practice menu (P). Open frees the mouse; the range keeps running. */
+function setPracticeMenu(on: boolean): void {
+  if (!practice() || (state !== 'playing' && state !== 'paused')) on = false;
+  if (on === practiceMenu.open) return;
+  practiceMenu.setOpen(on);
+  if (on) {
+    input.enabled = false;
+    if (state === 'paused') setState('playing');
+    if (document.pointerLockElement) document.exitPointerLock();
+    return;
+  }
+  if (state !== 'playing' || devPanel.isOpen) return;
+  const pitch = input.pitch;
+  input.reset(input.yaw);
+  input.pitch = pitch;
+  input.enabled = true;
+  const r = canvas.requestPointerLock?.() as unknown as Promise<void> | undefined;
+  r?.catch?.(() => {
+    if (state === 'playing' && !input.locked) setState('paused');
+  });
 }
 
 /** Back into play from the pause menu (closing the dev panel re-locks the mouse). */
@@ -150,6 +219,7 @@ function toMenu(): void {
   renderer.setWorld(match.world);
   hud.show(false);
   setState('menu');
+  syncPractice();
   modeNote();
 }
 
@@ -157,6 +227,7 @@ function setState(s: State): void {
   state = s;
   $('menu').classList.toggle('hidden', s !== 'menu');
   $('pause').classList.toggle('hidden', s !== 'paused');
+  $('btn-practice-menu').classList.toggle('hidden', !practice());
   $('spectate').classList.toggle('hidden', s !== 'watch');
   document.body.classList.toggle('in-game', s === 'playing');
   document.body.classList.toggle('watching', s === 'watch');
@@ -182,6 +253,7 @@ function startWatch(view: 'chase' | 'first' = watchView, opts?: MatchOptions): v
   callouts.reset();
   hud.show(true);
   setState('watch');
+  syncPractice();
   updateSpecBar();
 }
 
@@ -301,6 +373,8 @@ for (const el of [diff, sens, fov, vol, inv, keepAwake]) el.addEventListener('in
 $('btn-resume').addEventListener('click', resume);
 $('btn-quit').addEventListener('click', toMenu);
 $('btn-watch').addEventListener('click', () => startWatch());
+$('btn-range').addEventListener('click', startPractice);
+$('btn-practice-menu').addEventListener('click', () => setPracticeMenu(true));
 $('spec-prev').addEventListener('click', () => cycleWatch(-1));
 $('spec-next').addEventListener('click', () => cycleWatch(1));
 $('spec-auto').addEventListener('click', () => {
@@ -357,10 +431,10 @@ $('btn-changes-close').addEventListener('click', () => {
 });
 
 document.addEventListener('pointerlockchange', () => {
-  if (state === 'playing' && !input.locked && !match.world.over && !devPanel.isOpen) setState('paused');
+  if (state === 'playing' && !input.locked && !match.world.over && !devPanel.isOpen && !practiceMenu.open) setState('paused');
 });
 canvas.addEventListener('click', () => {
-  if (state === 'playing' && !input.locked && !match.world.over && !devPanel.isOpen) input.lock();
+  if (state === 'playing' && !input.locked && !match.world.over && !devPanel.isOpen && !practiceMenu.open) input.lock();
 });
 window.addEventListener('keydown', (e) => {
   if (state === 'watch') {
@@ -373,6 +447,16 @@ window.addEventListener('keydown', (e) => {
       $('spec-board').click();
     } else if (e.code === 'Escape') toMenu();
     return;
+  }
+  if (practice() && (state === 'playing' || state === 'paused') && !devPanel.isOpen) {
+    if (e.code === 'KeyP' && !e.repeat) {
+      setPracticeMenu(!practiceMenu.open);
+      return;
+    }
+    if (e.code === 'Escape' && practiceMenu.open) {
+      setPracticeMenu(false);
+      return;
+    }
   }
   if (state === 'playing' && match.world.over) {
     if (e.code === 'Enter') startMatch(settings.team);
@@ -401,7 +485,7 @@ devPanel.attach({
     else startWatch(watchView, o);
   },
   panelOpened(open) {
-    if (state !== 'playing' || match.world.over) return;
+    if (state !== 'playing' || match.world.over || practiceMenu.open) return;
     if (open) {
       // Free the mouse for the panel; the match keeps running.
       input.enabled = false;
@@ -478,6 +562,20 @@ function frame(now: number): void {
       overlays.simTick(performance.now() - simT0);
       const ev = world.events;
       for (const e of ev) if (e.type === 'spawn' && e.p === me) input.reset(world.players[me].yaw);
+      const pr = practice();
+      if (pr && me >= 0) {
+        practiceHud.consume(ev, pr.pevents, pr, me);
+        for (const pe of pr.pevents) {
+          if (pe.what === 'checkpoint' || pe.what === 'start') audio.chime(false, 0.12);
+          else if (pe.what === 'finish') {
+            audio.chime(pe.time < pe.best, 0.2);
+            if (practicePrefs.courseBest === null || pe.time < practicePrefs.courseBest) {
+              practicePrefs.courseBest = pe.time;
+              savePrefs(practicePrefs);
+            }
+          }
+        }
+      }
       renderer.consume(ev, eyesId);
       overlays.consume(ev, world);
       hud.consume(ev, world, viewId);
@@ -503,6 +601,11 @@ function frame(now: number): void {
   hud.update(world, viewId >= 0 ? world.players[viewId] : null, gdt, input.scoreboard || (state === 'watch' && showBoard));
   hud.root.classList.toggle('chase', state === 'watch' && watchView === 'chase');
   callouts.update(world, viewId, gdt);
+  const pr = practice();
+  if (pr && me >= 0) {
+    practiceHud.update(pr, input.yaw, input.pitch, gdt);
+    practiceMenu.update(dt);
+  }
   audio.setTension(state === 'playing' || state === 'watch' ? tension(world) : 0);
   if (state === 'watch' && Math.floor(now / 500) !== Math.floor((now - dt * 1000) / 500)) updateSpecBar();
   requestAnimationFrame(frame);
