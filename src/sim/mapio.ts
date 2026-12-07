@@ -175,7 +175,10 @@ export function parseMap(input: unknown): GameMap {
   const teamSize = num(v.teamSize, 'teamSize', Math.min(8, spawns[0].length, spawns[1].length));
   if (!Number.isInteger(teamSize) || teamSize < 1 || teamSize > 16) throw new MapFormatError('teamSize', 'expected a whole number 1..16');
 
-  return { id, name, boxes, spawns, pads, pickups, killY, roamX, lamps, teamSize };
+  const scoreLimit = num(v.scoreLimit, 'scoreLimit', teamSize * 15);
+  if (!Number.isInteger(scoreLimit) || scoreLimit < 1) throw new MapFormatError('scoreLimit', 'expected a whole number ≥ 1');
+
+  return { id, name, boxes, spawns, pads, pickups, killY, roamX, lamps, teamSize, scoreLimit };
 }
 
 /** Round away float noise (47.199999999999996 -> 47.2) and -0. */
@@ -204,6 +207,7 @@ export function mapToJSON(map: GameMap): string {
     `  "id": ${j(map.id)}`,
     `  "name": ${j(map.name)}`,
     `  "teamSize": ${j(map.teamSize)}`,
+    `  "scoreLimit": ${j(map.scoreLimit)}`,
     `  "killY": ${j(map.killY)}`,
     `  "roamX": ${j(map.roamX)}`,
     `  "boxes": ${lines(

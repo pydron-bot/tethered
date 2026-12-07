@@ -130,7 +130,7 @@ describe('cheats (sim side)', () => {
       const me = m.world.players[m.human];
       if (ignored) setCheat(me, 'ignored', true);
       let hitsOnMe = 0;
-      for (let i = 0; i < 60 * 40; i++) {
+      for (let i = 0; i < 60 * 60; i++) {
         m.step(idleInput(me.yaw, me.pitch));
         for (const e of m.world.events) if (e.type === 'hit' && e.victim === me.id && e.attacker !== me.id) hitsOnMe++;
       }
@@ -138,7 +138,7 @@ describe('cheats (sim side)', () => {
     };
     const seen = run(false);
     const ignored = run(true);
-    expect(seen).toBeGreaterThan(20);
+    expect(seen).toBeGreaterThan(10);
     expect(ignored).toBeLessThan(seen * 0.2); // only stray fire
   });
 

@@ -76,6 +76,9 @@ export function makeProfile(name: string, difficulty: Difficulty, rng: Rng): Bot
   };
 }
 
+/** Pickup value as a distance multiplier: a full armour suit is worth walking further for. */
+const PICKUP_PULL: Record<PickupKind, number> = { armour: 0.6, shield: 0.7, hydra: 0.8, plating: 1, health: 1, ammo: 1 };
+
 /** Shared per-team notes so bots don't all chase the same pickup. */
 export class TeamBoard {
   /** pickup index → bot id, and when the claim lapses. */
@@ -343,9 +346,10 @@ export class Bot {
       const pk = this.bestPickup(['ammo'], 40);
       if (pk >= 0) return this.setPickupGoal(pk);
     }
-    // Topping up armour on the way is always nice.
-    if (me.armour < 50 && !seen) {
-      const pk = this.bestPickup(['armour', 'plating'], 18, this.profile.tactics * 4);
+    // Topping up armour on the way is always nice; a full armour suit (+50) is worth a real detour
+    // (up a jump pad to a crane cab), and smarter bots time it.
+    if (me.armour < 75 && !seen) {
+      const pk = this.bestPickup(['armour', 'plating'], me.armour < 50 ? 30 : 22, this.profile.tactics * 4);
       if (pk >= 0) return this.setPickupGoal(pk);
     }
     // 3. Fight.
@@ -373,7 +377,7 @@ export class Bot {
     }
     // 5. Roam towards something useful.
     if (this.goalKind !== 'roam' || !this.goal || distXZ(me.pos, this.goal) < 2.5) {
-      const pk = this.bestPickup(['plating', 'armour', 'health', 'ammo', 'hydra', 'shield'], 80, 0, true);
+      const pk = this.bestPickup(['plating', 'armour', 'health', 'ammo', 'hydra', 'shield'], 80, 0, true, true);
       if (pk >= 0 && this.rng.chance(0.6)) this.setGoal('roam', w.pickups[pk].def.pos);
       else {
         // Middle of the map, where fights happen.
@@ -425,8 +429,12 @@ export class Bot {
     return best;
   }
 
-  /** Best available pickup of these kinds within maxDist (path-ish distance). */
-  private bestPickup(kinds: PickupKind[], maxDist: number, soonSecs = 0, any = false): number {
+  /**
+   * Best available pickup of these kinds within maxDist (path-ish distance: a
+   * climb costs extra, a bigger pickup counts as nearer). `roaming`: skip the
+   * spot we're standing on (else a bot that doesn't need it loiters there).
+   */
+  private bestPickup(kinds: PickupKind[], maxDist: number, soonSecs = 0, any = false, roaming = false): number {
     const w = this.world;
     const me = this.me;
     let best = -1;
@@ -436,7 +444,9 @@ export class Bot {
       if (!pk.available && pk.timer > soonSecs) return;
       if (!any && !w.wants(me, pk.def.kind)) return;
       if (this.board.claimedByOther(i, this.id, w.time)) return;
-      const d = distXZ(me.pos, pk.def.pos) + Math.abs(me.pos.y - pk.def.pos.y) * 3;
+      const flat = distXZ(me.pos, pk.def.pos);
+      if (roaming && flat < 4) return;
+      const d = (flat + Math.abs(me.pos.y - pk.def.pos.y) * 1.5) * PICKUP_PULL[pk.def.kind];
       if (d < maxDist && d < bestD) {
         bestD = d;
         best = i;
@@ -484,8 +494,11 @@ export class Bot {
       if (tgt && seen) {
         const d = dist(me.pos, tgt.pos);
         const score = [0, 0, 0, 0, 0];
-        score[W.Carbine] = has(W.Carbine) ? (d < 8 ? 0.6 : d < 30 ? 0.85 : d < 45 ? 0.65 : 0.45) - (me.ammo[W.Carbine] < 25 ? 0.15 : 0) : -1;
-        score[W.Scatter] = has(W.Scatter) ? (d < 9 ? 1.1 : d < 12 ? 0.8 : d < 28 && me.ammo[W.Scatter] >= 2 ? 0.55 : 0.1) : -1;
+        // Carbine rounds fall off past ~22 m (CARBINE.falloff): it's a close/mid gun.
+        score[W.Carbine] = has(W.Carbine) ? (d < 8 ? 0.6 : d < 24 ? 0.85 : d < 38 ? 0.6 : 0.4) - (me.ammo[W.Carbine] < 25 ? 0.15 : 0) : -1;
+        // Scatter: pellets point blank, breach slug (alt) as a heavy mid-range poke; smarter bots know the slug.
+        const slugs = me.ammo[W.Scatter] >= 4;
+        score[W.Scatter] = has(W.Scatter) ? (d < 9 ? 1.1 : d < 12 ? 0.8 : d < 34 && slugs ? 0.5 + t * 0.25 : 0.1) : -1;
         const below = tgt.pos.y <= me.pos.y + 1;
         score[W.Hydra] = has(W.Hydra) ? (d < 4.5 ? 0 : d < 25 ? (below ? 1.0 : 0.75) : 0.5) : -1;
         // Coil Pistol: the fallback when dry, and the accurate choice far out.

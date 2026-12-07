@@ -1,6 +1,6 @@
 // Coil Pistol and Arc Blade: the always-carried loadout.
 import { describe, expect, it } from 'vitest';
-import { BLADE, PISTOL, W, WEAPONS } from '../src/sim/weapons.ts';
+import { BLADE, CARBINE, PISTOL, W, WEAPONS } from '../src/sim/weapons.ts';
 import { idleInput, World, type GameEvent, type Input, type KillWeapon } from '../src/sim/world.ts';
 
 import { flatMap } from './flatmap.ts';
@@ -162,5 +162,34 @@ describe('arc blade', () => {
     step({ alt: true });
     const lunges = events.filter((e) => e.type === 'fire' && e.p === a.id && e.alt);
     expect(lunges.length).toBe(1);
+  });
+});
+
+describe('pulse carbine', () => {
+  const bodyHits = (d: number) => {
+    const { b, step, events } = duel(d);
+    for (let i = 0; i < 60 * 6; i++) {
+      b.health = 100; // keep the target standing
+      // Single taps (no bloom), so the hit rate far out stays testable.
+      step({ fire: i % 12 === 0, weapon: W.Carbine, pitch: chest(d) });
+    }
+    return events.filter((e): e is Extract<GameEvent, { type: 'hit' }> => e.type === 'hit' && !e.head && e.kind === 'carbine');
+  };
+
+  it('loses damage with range (CARBINE.falloff)', () => {
+    const near = bodyHits(10);
+    const far = bodyHits(CARBINE.falloff.end + 5);
+    expect(near.length).toBeGreaterThan(5);
+    expect(far.length).toBeGreaterThan(2);
+    for (const h of near) expect(h.damage).toBeCloseTo(CARBINE.damage);
+    for (const h of far) expect(h.damage).toBeCloseTo(CARBINE.damage * CARBINE.falloff.min);
+  });
+
+  it('blooms under sustained fire and settles when you let go', () => {
+    const { a, step } = duel(10);
+    for (let i = 0; i < 60; i++) step({ fire: true, weapon: W.Carbine });
+    expect(a.bloom).toBeGreaterThan(0.8);
+    for (let i = 0; i < 60; i++) step({ weapon: W.Carbine });
+    expect(a.bloom).toBe(0);
   });
 });

@@ -136,6 +136,8 @@ export interface Player {
   /** Coil Pistol: reload time left (0 = not reloading), and a fan-fire dump in progress. */
   reloadT: number;
   fanning: boolean;
+  /** Pulse Carbine spread bloom from sustained fire, 0..1 (CARBINE.bloom). */
+  bloom: number;
   /** Arc Blade: time left in a lunge, and its cooldown. */
   lungeT: number;
   lungeCd: number;
@@ -289,6 +291,7 @@ export class World {
       prevAlt: false,
       reloadT: 0,
       fanning: false,
+      bloom: 0,
       lungeT: 0,
       lungeCd: 0,
       jumpBufT: 0,
@@ -363,6 +366,7 @@ export class World {
     p.ammo = WEAPONS.map((w) => w.spawnAmmo);
     p.reloadT = 0;
     p.fanning = false;
+    p.bloom = 0;
     p.lungeT = 0;
     p.lungeCd = 0;
     p.jumpBufT = 0;
@@ -556,6 +560,7 @@ export class World {
   private stepWeapon(p: Player, inp: Input, dt: number): void {
     p.refireT = Math.max(-dt, p.refireT - dt);
     p.empT -= dt;
+    p.bloom = Math.max(0, p.bloom - CARBINE.bloom.decay * dt);
     p.switchT -= dt;
     p.lungeCd -= dt;
     this.stepSidearms(p, inp, dt);
@@ -583,7 +588,9 @@ export class World {
         p.ammo[W.Carbine]--;
         p.refireT += CARBINE.refire;
         this.fired(p, W.Carbine, false);
-        this.hitscan(p, CARBINE.damage, CARBINE.spread, CARBINE.headMult, CARBINE.range, 'carbine', 0, W.Carbine, false);
+        const b = CARBINE.bloom;
+        this.hitscan(p, CARBINE.damage, CARBINE.spread + p.bloom * b.spread, CARBINE.headMult, CARBINE.range, 'carbine', 0, W.Carbine, false, CARBINE.falloff);
+        p.bloom = Math.min(1, p.bloom + b.add);
       }
       const e = CARBINE.emp;
       if (inp.alt && p.empT <= 0 && p.ammo[W.Carbine] >= e.cost) {
@@ -783,6 +790,7 @@ export class World {
     knockback: number,
     weapon: number,
     alt: boolean,
+    falloff?: { start: number; end: number; min: number },
   ): void {
     const eye = this.eye(p);
     const dir = this.spreadDir(dirFromAngles(p.yaw, p.pitch), spread);
@@ -816,7 +824,12 @@ export class World {
         victim.vel.y += Math.max(0, dir.y * knockback) + 3;
         victim.onGround = false;
       }
-      this.damage(victim, damage * (head ? headMult : 1), p, kind, head);
+      let dmg = damage * (head ? headMult : 1);
+      if (falloff && maxT > falloff.start) {
+        const k = Math.min(1, (maxT - falloff.start) / Math.max(1e-6, falloff.end - falloff.start));
+        dmg *= 1 - k * (1 - falloff.min);
+      }
+      this.damage(victim, dmg, p, kind, head);
     } else if (wall) {
       this.events.push({ type: 'impact', pos: end, normal: wall.normal, weapon });
     }

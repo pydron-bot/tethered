@@ -29,5 +29,6 @@ export function walledFlat(half: number, walls: boolean, ...blocks: Box[]): Game
     roamX: sx,
     lamps: [],
     teamSize: 4,
+    scoreLimit: 80,
   };
 }

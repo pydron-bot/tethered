@@ -43,7 +43,7 @@ export function buildMatchTab(panel: DevPanel, host: DevHost, body: HTMLElement)
 
   const mapSel = select([], '');
   const teamSize = numInput(8, 1, 16);
-  const scoreLimit = numInput(80, 1, 999);
+  const scoreLimit = numInput(160, 1, 999);
   const timeLimit = numInput(10, 0.5, 120, 'any');
   const diff = select(
     [
@@ -75,6 +75,14 @@ export function buildMatchTab(panel: DevPanel, host: DevHost, body: HTMLElement)
     team.value = String(host.options.humanTeam >= 0 ? host.options.humanTeam : -1);
   };
   mapSel.addEventListener('focus', () => setOptions(mapSel, Object.keys(MAPS).map((id) => [id, id]))); // custom maps registered later
+  // Picking a map fills in its own team size and score limit (edit them after if you like).
+  mapSel.addEventListener('change', () => {
+    const make = MAPS[mapSel.value];
+    if (!make) return;
+    const m = make();
+    teamSize.value = String(m.teamSize);
+    scoreLimit.value = String(m.scoreLimit);
+  });
   fromCurrent();
 
   const start = () => {
@@ -82,7 +90,7 @@ export function buildMatchTab(panel: DevPanel, host: DevHost, body: HTMLElement)
     host.newMatch({
       map: mapSel.value,
       teamSize: Math.max(1, Math.round(num(teamSize, 8))),
-      scoreLimit: Math.max(1, Math.round(num(scoreLimit, 80))),
+      scoreLimit: Math.max(1, Math.round(num(scoreLimit, 160))),
       timeLimit: Math.max(10, num(timeLimit, 10) * 60),
       difficulty: diff.value as Difficulty,
       seed: Math.round(num(seed, 1)),

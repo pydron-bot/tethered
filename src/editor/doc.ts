@@ -34,6 +34,7 @@ export interface EditorDoc {
   id: string;
   name: string;
   teamSize: number;
+  scoreLimit: number;
   killY: number;
   roamX: number;
   /** Store one x half; generate the other (teams swapped). */
@@ -146,7 +147,7 @@ export function buildMap(d: EditorDoc): Built {
     }
   }
   const teamSize = d.teamSize;
-  const map: GameMap = { id: d.id, name: d.name, boxes, spawns, pads, pickups, killY: d.killY, roamX: d.roamX, lamps, teamSize };
+  const map: GameMap = { id: d.id, name: d.name, boxes, spawns, pads, pickups, killY: d.killY, roamX: d.roamX, lamps, teamSize, scoreLimit: d.scoreLimit };
   return { map, boxes: boxRefs, spawns: spawnRefs, pickups: pickupRefs, pads: padRefs, lamps: lampRefs };
 }
 
@@ -230,6 +231,7 @@ export function docFromMap(map: GameMap, detect = true): EditorDoc {
     id: map.id,
     name: map.name,
     teamSize: map.teamSize,
+    scoreLimit: map.scoreLimit,
     killY: map.killY,
     roamX: map.roamX,
     mirrorX,
@@ -262,7 +264,7 @@ export function setMirror(d: EditorDoc, axis: 'x' | 'z', on: boolean): number {
       const raw = foldAll(rawOf(nd), f);
       if (raw) replaceRaw(nd, raw);
     }
-    Object.assign(d, { ...nd, id: d.id, name: d.name, teamSize: d.teamSize, killY: d.killY, roamX: d.roamX, mirrorX: axis === 'x' ? false : d.mirrorX, mirrorZ: axis === 'z' ? false : d.mirrorZ });
+    Object.assign(d, { ...nd, id: d.id, name: d.name, teamSize: d.teamSize, scoreLimit: d.scoreLimit, killY: d.killY, roamX: d.roamX, mirrorX: axis === 'x' ? false : d.mirrorX, mirrorZ: axis === 'z' ? false : d.mirrorZ });
     renumber(d);
     return 0;
   }
@@ -427,5 +429,6 @@ export function blankMap(id: string, name: string): GameMap {
     roamX: 24,
     lamps: [{ x: 0, y: 8, z: 0 }],
     teamSize: 4,
+    scoreLimit: 60,
   };
 }

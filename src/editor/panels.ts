@@ -301,6 +301,7 @@ export function renderMapTab(root: HTMLElement, st: EditorState, hooks: PanelHoo
     kv.append(el('span', '', label), inp);
   };
   num('Team size', (x) => x.teamSize, (x, v) => (x.teamSize = Math.max(1, Math.min(16, Math.round(v)))), 1, 'Frames per team matches default to');
+  num('Score limit', (x) => x.scoreLimit, (x, v) => (x.scoreLimit = Math.max(1, Math.round(v))), 5, 'Default score limit for matches on this map (about 8 min at bot pace)');
   num('Kill y', (x) => x.killY, (x, v) => (x.killY = v), 1, 'Below this a frame is lost');
   num('Roam |x| <', (x) => x.roamX, (x, v) => (x.roamX = Math.max(1, v)), 1, 'Bots roaming for a fight pick spots with |x| below this');
   root.append(kv);

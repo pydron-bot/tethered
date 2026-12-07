@@ -16,6 +16,7 @@ Browser FPS (UT99 speed + Planetside bases/squads later). Design: `docs/DESIGN.m
 ## Commands
 - `npm run dev` (port 5178; 5173-5177 are the other games), `npm test`, `npm run typecheck`, `npm run build`
 - `npm run botmatch -- 180 normal 1` — headless bot match: score, kills by weapon, pickups. Use it after any balance/bot change and check several seeds for team fairness. Add `--tuning tune.json` to run with a dev-panel tune (exported JSON); a map JSON file from the map designer works as the map (`... 1 path/map.json` or `--map path/map.json`). `--json` prints the balance lab's report for the match instead (or use the lab for batches).
+- `npm run batch -- 12 600 terminal [--diff hard,normal] [--tuning tune.json] [--score-limit N] [--first-seed N]` — the balance lab on the command line: matches in parallel processes, prints win rates, pace, weapon shares, pickup use, match length. Use it (not single botmatches) to judge any balance change: compare before/after on the same seeds, and confirm a fairness worry on fresh seeds before acting on it.
 - `npx -y -p playwright@1.63.0 node tools/smoke.mjs` — browser smoke test (needs dev server).
 - `npx -y -p playwright@1.63.0 node tools/editor-smoke.mjs` — map designer smoke test: draw/move/resize a box, validate, bot match, save, Play / Watch, export/import (needs dev server; leaves shots/editor-*.png).
 - `npx -y -p playwright@1.63.0 node tools/watch-shot.mjs 25` — phone (touch, landscape) screenshots of the menu and watch mode.

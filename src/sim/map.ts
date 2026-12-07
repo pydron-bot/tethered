@@ -67,6 +67,12 @@ export interface GameMap {
   lamps: V3[];
   /** Frames per team the map is built for (matches default to it). */
   teamSize: number;
+  /**
+   * Default score limit for matches here: about 8 minutes at bot pace (kill
+   * pace depends on the map's size as well as on team size; measure it with
+   * `npm run batch` or the balance lab).
+   */
+  scoreLimit: number;
 }
 
 function mb(kind: BoxKind, team: number, b: Box): MapBox {
@@ -193,7 +199,7 @@ export function refineryYard(): GameMap {
     { x: 0, y: 8, z: 14 },
     { x: 0, y: 8, z: -14 },
   ];
-  return { id: 'yard', name: 'Refinery Yard', boxes, spawns, pads, pickups, killY: -20, roamX: 22, lamps, teamSize: 4 };
+  return { id: 'yard', name: 'Refinery Yard', boxes, spawns, pads, pickups, killY: -20, roamX: 22, lamps, teamSize: 4, scoreLimit: 120 };
 }
 
 /**
@@ -427,7 +433,7 @@ export function oreTerminal(): GameMap {
     { x: -20, y: 5, z: -29 },
     { x: 20, y: 5, z: -29 },
   ];
-  return { id: 'terminal', name: 'Ore Terminal', boxes, spawns, pads, pickups, killY: -20, roamX: 40, lamps, teamSize: 8 };
+  return { id: 'terminal', name: 'Ore Terminal', boxes, spawns, pads, pickups, killY: -20, roamX: 40, lamps, teamSize: 8, scoreLimit: 160 };
 }
 
 /** Every arena by id (the ?map= query value). The first is the default. */

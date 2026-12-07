@@ -37,6 +37,7 @@ const tiny = (): GameMap => ({
   roamX: 5,
   lamps: [],
   teamSize: 1,
+  scoreLimit: 20,
 });
 
 function rejects(mut: (m: Record<string, unknown>) => void, path: RegExp): void {
@@ -81,6 +82,7 @@ describe('mapio', () => {
     expect(m.lamps).toEqual([]);
     expect(m.killY).toBe(-20);
     expect(m.teamSize).toBe(1);
+    expect(m.scoreLimit).toBe(15); // teamSize × 15 when missing
     expect(m.roamX).toBeGreaterThan(0);
   });
 
@@ -99,6 +101,7 @@ describe('mapio', () => {
     rejects((m) => ((m.pickups as { pos: { x: number } }[])[0].pos.x = 1e9), /pickups\[0\]\.pos\.x: out of range/);
     rejects((m) => (m.id = 'Has Spaces'), /^id:/);
     rejects((m) => (m.teamSize = 2.5), /teamSize/);
+    rejects((m) => (m.scoreLimit = 0), /scoreLimit/);
     rejects((m) => (m.pads = [{ zone: { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } }, launch: { x: 0, y: Infinity, z: 0 } }]), /pads\[0\]\.launch\.y/);
     // JSON can't hold NaN/Infinity, but objects from code can.
     rejects((m) => (m.killY = NaN), /killY/);

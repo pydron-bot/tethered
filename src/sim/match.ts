@@ -54,7 +54,9 @@ export class Match {
   constructor(opts: MatchOptions) {
     const { map, nav } = mapAndNav(opts.map && MAPS[opts.map] ? opts.map : defaultMap);
     this.nav = nav;
-    this.world = new World(map, { teamSize: map.teamSize, ...opts });
+    // The map sets the default team size and score limit; options left undefined don't override them.
+    const given = Object.fromEntries(Object.entries(opts).filter(([, v]) => v !== undefined));
+    this.world = new World(map, { teamSize: map.teamSize, scoreLimit: map.scoreLimit, ...given });
     const rng = new Rng((opts.seed ?? 1) * 7919 + 17);
     const boards = [new TeamBoard(), new TeamBoard()];
     const size = this.world.settings.teamSize;

@@ -13,7 +13,8 @@
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "botmatch": "node --experimental-strip-types tools/botmatch.ts"
+    "botmatch": "node --experimental-strip-types tools/botmatch.ts",
+    "batch": "node --experimental-strip-types tools/batch.ts"
   },
   "dependencies": {
     "three": "0.186.1"

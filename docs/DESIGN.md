@@ -254,7 +254,7 @@ Fundamentals pass (2026-12-07):
   hard beats normal ~1.8:1 and normal beats easy ~1.4:1 in mixed matches.
 
 Ore Terminal (2026-12-07): the default map, built for 8v8 (default team size
-8, first to 80). 128 × 84 m (3.4× Refinery Yard), mirrored in x, three lanes
+8, first to 160). 128 × 84 m (3.4× Refinery Yard), mirrored in x, three lanes
 between the bases: the **Crane Dock** (north; long sightline, loading quay
 along the wall, ore haulers as cover, a docking crane each side whose 7 m cab
 is reached by jump pad), the **Refinery Core** (middle; overshield on the
@@ -283,6 +283,25 @@ import/export and "Copy as TypeScript" to promote a map into map.ts.
 Dev tools (2026-12-07): in-game debug overlays (F2–F8: perf, nav graph, bot
 brains, hitboxes, pickup timers) and a balance lab (`lab.html`: batches of
 headless bot matches in Web Workers, A/B tuning comparisons, heatmaps).
+
+Balance pass (2026-12-07, measured with `npm run batch`, 8v8 normal bots):
+- **Match length:** score limits come from the map (`GameMap.scoreLimit`): Ore
+  Terminal 160, Refinery Yard 120, so a match runs ~8 minutes at bot pace
+  (was 80 on Ore Terminal: over in ~3.5). More spawn plating barely changed the
+  pace (50→100 plating moved kills/min by under 3%): lives are mostly spent
+  finding a fight, so length is set by the score limit, not by gutting damage.
+- **Carbine no longer does everything:** damage falls off past 22 m (to 0.55×
+  at 55 m) and sustained fire blooms (+0.04 rad spread at full bloom after
+  ~0.7 s; taps stay accurate). Bots treat it as a close/mid gun and use the
+  breach slug as a mid-range poke (slug headshot ×2 → ×1.5). Kill share went
+  Carbine 47% → 40%, Scatter 34 → 29, slug 0.6 → 9, pistol 4 → 10, Hydra ~5,
+  blade ~6. Pace 45.8 → 38 kills/min, average life 18 → 22 s.
+- **Raised pickups get used:** bot pickup search weighs a climb 1.5× (was 3×),
+  values a full armour suit as nearer, and tops up armour below 75; roaming
+  bots skip the pickup they're standing on. Crane-cab armour went from 0.6 to
+  ~9.5 pickups per match; no pickup is taken less than once a match.
+- **Fairness:** Refinery Yard's apparent lean to Cassius Ore was noise (64
+  matches on fresh seeds: 73.4–73.1); Ore Terminal 24 matches: 154–155.
 
 Next: Derek plays it; tune feel (movement speeds, damage, bot difficulty);
 then Milestone 2 (one base with an objective chain, roles, squads).

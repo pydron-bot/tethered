@@ -36,6 +36,13 @@ export const CARBINE = {
   spread: 0.015,
   headMult: 2,
   range: 200,
+  /** Pulse rounds lose punch with range: full damage to `start` m, easing to `min` × at `end` m and beyond. */
+  falloff: { start: 22, end: 55, min: 0.55 },
+  /**
+   * Sustained fire blooms: each round adds `add` to a 0..1 bloom that decays at
+   * `decay`/s; spread = base + bloom × `spread`. Bursts stay accurate, hosing doesn't.
+   */
+  bloom: { add: 0.3, decay: 1.5, spread: 0.04 },
   emp: {
     cost: 10,
     cooldown: 3,
@@ -58,7 +65,7 @@ export const SCATTER = {
   spread: 0.085,
   headMult: 1.25,
   range: 60,
-  slug: { refire: 1.2, cost: 2, damage: 70, spread: 0.003, headMult: 2, knockback: 11, range: 120 },
+  slug: { refire: 1.2, cost: 2, damage: 70, spread: 0.003, headMult: 1.5, knockback: 11, range: 120 },
 };
 
 /** Hydra Launcher: micro-missiles with splash. Alt: hold to load up to 3. */
