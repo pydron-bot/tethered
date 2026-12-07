@@ -1,0 +1,28 @@
+{
+  "name": "tethered",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TETHER: fast multiplayer browser FPS. Operators pilot combat frames; bots that play like people.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "botmatch": "node --experimental-strip-types tools/botmatch.ts"
+  },
+  "dependencies": {
+    "three": "0.186.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "@types/three": "0.186.0",
+    "typescript": "7.0.2",
+    "vite": "8.3.5",
+    "vitest": "5.0.5"
+  }
+}

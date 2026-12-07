@@ -1,0 +1,59 @@
+// Headless all-bot match: `npm run botmatch -- [seconds] [difficulty] [seed]`.
+// Prints the score, per-bot stats and how kills were made: a quick balance and
+// bot-behaviour check without a browser.
+
+import type { Difficulty } from '../src/sim/bot.ts';
+import { Match } from '../src/sim/match.ts';
+import { TEAM_NAMES, TICK } from '../src/sim/world.ts';
+
+const secs = Number(process.argv[2] ?? 180);
+const diff = (process.argv[3] ?? 'normal') as Difficulty;
+const seed = Number(process.argv[4] ?? 1);
+
+const t0 = performance.now();
+const m = new Match({ difficulty: diff, humanTeam: -1, seed, timeLimit: secs + 10, scoreLimit: 999 });
+const w = m.world;
+const byWeapon: Record<string, number> = {};
+let heads = 0;
+const pickups: Record<string, number> = {};
+let dodges = 0;
+let shots = 0;
+let hits = 0;
+let maxIdle = 0;
+const fired: Record<string, number> = {};
+const dmg: Record<string, number> = {};
+const idle = new Map<number, number>();
+const ticks = Math.round(secs / TICK);
+for (let i = 0; i < ticks; i++) {
+  m.step();
+  for (const e of w.events) {
+    if (e.type === 'kill') {
+      byWeapon[e.weapon] = (byWeapon[e.weapon] ?? 0) + 1;
+      if (e.head) heads++;
+    } else if (e.type === 'pickup') pickups[e.kind] = (pickups[e.kind] ?? 0) + 1;
+    else if (e.type === 'dodge') dodges++;
+    else if (e.type === 'fire') {
+      shots++;
+      const k = ['carbine', 'scatter', 'hydra'][e.weapon] + (e.alt ? '-alt' : '');
+      fired[k] = (fired[k] ?? 0) + 1;
+    } else if (e.type === 'hit') {
+      hits++;
+      dmg[e.kind] = (dmg[e.kind] ?? 0) + e.damage;
+    }
+  }
+  // Longest time any bot spent standing still while alive.
+  for (const p of w.players) {
+    const moving = Math.hypot(p.vel.x, p.vel.z) > 0.5 || !p.alive;
+    const t = moving ? 0 : (idle.get(p.id) ?? 0) + TICK;
+    idle.set(p.id, t);
+    maxIdle = Math.max(maxIdle, t);
+  }
+}
+const ms = performance.now() - t0;
+console.log(`${secs}s ${diff} seed ${seed}: ${TEAM_NAMES[0]} ${w.score[0]} - ${w.score[1]} ${TEAM_NAMES[1]}  (sim ${ms.toFixed(0)} ms, ${((ms / ticks) * 1000).toFixed(0)} µs/tick)`);
+for (const p of w.players) console.log(`  ${TEAM_NAMES[p.team].padEnd(11)} ${p.name.padEnd(10)} K ${String(p.kills).padStart(3)}  D ${String(p.deaths).padStart(3)}`);
+console.log('kills by weapon', byWeapon, 'headshot kills', heads);
+console.log('pickups', pickups);
+console.log('fired', fired);
+console.log('damage dealt', Object.fromEntries(Object.entries(dmg).map(([k, v]) => [k, Math.round(v)])));
+console.log(`dodges ${dodges}, shots ${shots}, hits ${hits}, longest idle ${maxIdle.toFixed(1)}s`);

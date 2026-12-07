@@ -1,0 +1,817 @@
+// The authoritative match simulation: fixed tick, no rendering knowledge.
+// Every frame (human or bot) is driven only by an Input per tick, so the same
+// World runs locally for solo play and on a server later. The renderer reads
+// state and the per-tick `events` list.
+
+import type { GameMap, PickupDef, PickupKind } from './map.ts';
+import {
+  add,
+  clamp,
+  copy,
+  cross,
+  dirFromAngles,
+  distXZ,
+  dot,
+  norm,
+  rayBox,
+  scale,
+  sub,
+  v3,
+  type V3,
+} from './math.ts';
+import {
+  accelerate,
+  applyPads,
+  bodyBox,
+  Collider,
+  CROUCH_HEIGHT,
+  CROUCH_SPEED,
+  DODGE_RECOVER,
+  DODGE_SPEED,
+  DODGE_UP,
+  GRAVITY,
+  HEIGHT,
+  JUMP_SPEED,
+  RADIUS,
+  RUN_SPEED,
+  SLIDE_MIN_SPEED,
+  SLIDE_SPEED,
+  SLIDE_TIME,
+  WALL_DODGE_SPEED,
+  WALL_DODGE_UP,
+} from './physics.ts';
+import { Rng } from './rng.ts';
+import { CARBINE, HYDRA, SCATTER, SELF_DAMAGE, SWITCH_TIME, W, WEAPONS } from './weapons.ts';
+
+export const TICK = 1 / 60;
+export const RESPAWN_TIME = 2.5;
+/** Fresh frames come out of the bay with some plating on. */
+export const SPAWN_ARMOUR = 50;
+export const TEAM_NAMES = ['Local 9', 'Cassius Ore'] as const;
+export const HEAD_DROP = 0.42;
+
+/** Dodge directions, relative to where the frame faces. */
+export const Dodge = { None: 0, Forward: 1, Back: 2, Left: 3, Right: 4 } as const;
+
+export interface Input {
+  /** Strafe (-1 left .. 1 right) and forward (-1 back .. 1 forward). */
+  mx: number;
+  mz: number;
+  yaw: number;
+  pitch: number;
+  jump: boolean;
+  crouch: boolean;
+  fire: boolean;
+  alt: boolean;
+  dodge: number;
+  /** Weapon slot to switch to, or -1. */
+  weapon: number;
+}
+
+export const idleInput = (yaw = 0, pitch = 0): Input => ({
+  mx: 0,
+  mz: 0,
+  yaw,
+  pitch,
+  jump: false,
+  crouch: false,
+  fire: false,
+  alt: false,
+  dodge: 0,
+  weapon: -1,
+});
+
+export type KillWeapon = 'carbine' | 'emp' | 'scatter' | 'slug' | 'hydra' | 'fall';
+
+export interface Player {
+  id: number;
+  name: string;
+  team: number;
+  bot: boolean;
+  pos: V3;
+  prevPos: V3;
+  vel: V3;
+  yaw: number;
+  pitch: number;
+  onGround: boolean;
+  height: number;
+  alive: boolean;
+  respawnAt: number;
+  health: number;
+  armour: number;
+  shield: number;
+  weapon: number;
+  has: boolean[];
+  ammo: number[];
+  switchT: number;
+  refireT: number;
+  empT: number;
+  load: number;
+  loadT: number;
+  loadHeld: number;
+  dodgeCd: number;
+  recoverT: number;
+  dodging: boolean;
+  wallDodged: boolean;
+  slideT: number;
+  scrambleT: number;
+  kills: number;
+  deaths: number;
+  lastAttacker: number;
+  lastAttackT: number;
+  lastFireT: number;
+  hurtT: number;
+  spawnT: number;
+  prevJump: boolean;
+  prevCrouch: boolean;
+  prevAlt: boolean;
+}
+
+export interface Projectile {
+  id: number;
+  kind: 'rocket' | 'emp';
+  owner: number;
+  team: number;
+  pos: V3;
+  prev: V3;
+  vel: V3;
+  age: number;
+  dead: boolean;
+}
+
+export interface Pickup {
+  def: PickupDef;
+  available: boolean;
+  timer: number;
+}
+
+export type GameEvent =
+  | { type: 'fire'; p: number; weapon: number; alt: boolean }
+  | { type: 'tracer'; p: number; from: V3; to: V3; weapon: number; alt: boolean }
+  | { type: 'impact'; pos: V3; normal: V3; weapon: number }
+  | { type: 'explode'; pos: V3; radius: number; kind: 'rocket' | 'emp'; owner: number }
+  | { type: 'hit'; attacker: number; victim: number; damage: number; head: boolean; kind: KillWeapon }
+  | { type: 'kill'; killer: number; victim: number; weapon: KillWeapon; head: boolean }
+  | { type: 'pickup'; p: number; kind: PickupKind; pos: V3 }
+  | { type: 'respawnPickup'; kind: PickupKind; pos: V3 }
+  | { type: 'spawn'; p: number }
+  | { type: 'pad'; p: number }
+  | { type: 'dodge'; p: number; wall: boolean }
+  | { type: 'jump'; p: number }
+  | { type: 'land'; p: number; speed: number }
+  | { type: 'load'; p: number; n: number }
+  | { type: 'bounce'; pos: V3 }
+  | { type: 'matchEnd'; winner: number };
+
+export interface MatchSettings {
+  teamSize: number;
+  scoreLimit: number;
+  timeLimit: number;
+  seed: number;
+}
+
+export const DEFAULT_SETTINGS: MatchSettings = { teamSize: 4, scoreLimit: 40, timeLimit: 600, seed: 1 };
+
+export class World {
+  readonly map: GameMap;
+  readonly col: Collider;
+  readonly rng: Rng;
+  readonly settings: MatchSettings;
+  time = 0;
+  tick = 0;
+  players: Player[] = [];
+  projectiles: Projectile[] = [];
+  pickups: Pickup[];
+  events: GameEvent[] = [];
+  score = [0, 0];
+  over = false;
+  winner = -1;
+  private nextProj = 1;
+
+  constructor(map: GameMap, settings: Partial<MatchSettings> = {}) {
+    this.map = map;
+    this.col = new Collider(map);
+    this.settings = { ...DEFAULT_SETTINGS, ...settings };
+    this.rng = new Rng(this.settings.seed);
+    this.pickups = map.pickups.map((def) => ({ def, available: true, timer: 0 }));
+  }
+
+  addPlayer(name: string, team: number, bot: boolean): Player {
+    const p: Player = {
+      id: this.players.length,
+      name,
+      team,
+      bot,
+      pos: v3(),
+      prevPos: v3(),
+      vel: v3(),
+      yaw: 0,
+      pitch: 0,
+      onGround: false,
+      height: HEIGHT,
+      alive: false,
+      respawnAt: 0,
+      health: 0,
+      armour: 0,
+      shield: 0,
+      weapon: W.Carbine,
+      has: [true, true, false],
+      ammo: [0, 0, 0],
+      switchT: 0,
+      refireT: 0,
+      empT: 0,
+      load: 0,
+      loadT: 0,
+      loadHeld: 0,
+      dodgeCd: 0,
+      recoverT: 0,
+      dodging: false,
+      wallDodged: false,
+      slideT: 0,
+      scrambleT: 0,
+      kills: 0,
+      deaths: 0,
+      lastAttacker: -1,
+      lastAttackT: -99,
+      lastFireT: -99,
+      hurtT: -99,
+      spawnT: 0,
+      prevJump: false,
+      prevCrouch: false,
+      prevAlt: false,
+    };
+    this.players.push(p);
+    this.spawn(p);
+    return p;
+  }
+
+  eye(p: Player): V3 {
+    return { x: p.pos.x, y: p.pos.y + p.height - 0.2, z: p.pos.z };
+  }
+
+  center(p: Player): V3 {
+    return { x: p.pos.x, y: p.pos.y + p.height * 0.5, z: p.pos.z };
+  }
+
+  timeLeft(): number {
+    return Math.max(0, this.settings.timeLimit - this.time);
+  }
+
+  /** Advance one tick. inputs[i] drives player i (missing = idle). */
+  step(inputs: (Input | undefined)[]): void {
+    this.events = [];
+    if (this.over) return;
+    const dt = TICK;
+    this.time += dt;
+    this.tick++;
+    // Rotate who acts first each tick so neither team gets the edge in a same-tick trade.
+    const n = this.players.length;
+    for (let i = 0; i < n; i++) {
+      const p = this.players[(i + this.tick) % n];
+      this.stepPlayer(p, inputs[p.id] ?? idleInput(p.yaw, p.pitch), dt);
+    }
+    this.stepProjectiles(dt);
+    this.stepPickups(dt);
+    if (this.time >= this.settings.timeLimit) this.endMatch();
+  }
+
+  // ---------------------------------------------------------------- players
+
+  private spawn(p: Player): void {
+    const points = this.map.spawns[p.team];
+    const enemies = this.players.filter((q) => q.alive && q.team !== p.team);
+    let best = points[0];
+    let bestScore = -Infinity;
+    for (const s of points) {
+      const crowded = this.players.some((q) => q.alive && q !== p && distXZ(q.pos, s.pos) < 1.2);
+      let near = 60;
+      for (const e of enemies) near = Math.min(near, distXZ(e.pos, s.pos));
+      const score = near + this.rng.next() * 8 - (crowded ? 100 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        best = s;
+      }
+    }
+    p.pos = copy(best.pos);
+    p.prevPos = copy(best.pos);
+    p.vel = v3();
+    p.yaw = best.yaw;
+    p.pitch = 0;
+    p.onGround = true;
+    p.height = HEIGHT;
+    p.alive = true;
+    p.health = 100;
+    p.armour = SPAWN_ARMOUR;
+    p.shield = 0;
+    p.has = [true, true, false];
+    p.ammo = WEAPONS.map((w) => w.spawnAmmo);
+    p.weapon = W.Carbine;
+    p.switchT = 0;
+    p.refireT = 0;
+    p.empT = 0;
+    p.load = 0;
+    p.loadT = 0;
+    p.dodgeCd = 0;
+    p.recoverT = 0;
+    p.dodging = false;
+    p.wallDodged = false;
+    p.slideT = 0;
+    p.scrambleT = 0;
+    p.lastAttacker = -1;
+    p.spawnT = this.time;
+    this.events.push({ type: 'spawn', p: p.id });
+  }
+
+  private stepPlayer(p: Player, inp: Input, dt: number): void {
+    p.prevPos = copy(p.pos);
+    if (!p.alive) {
+      if (this.time >= p.respawnAt) this.spawn(p);
+      return;
+    }
+    p.yaw = inp.yaw;
+    p.pitch = clamp(inp.pitch, -1.5, 1.5);
+    p.dodgeCd -= dt;
+    p.recoverT -= dt;
+    p.scrambleT -= dt;
+    if (p.shield > 0) p.shield = Math.max(0, p.shield - 2 * dt);
+
+    // Crouch and slide.
+    const hs = Math.hypot(p.vel.x, p.vel.z);
+    if (inp.crouch && !p.prevCrouch && p.onGround && hs > SLIDE_MIN_SPEED) {
+      p.slideT = SLIDE_TIME;
+      const s = Math.max(hs, SLIDE_SPEED) / hs;
+      p.vel.x *= s;
+      p.vel.z *= s;
+    }
+    if (!inp.crouch) p.slideT = 0;
+    if (p.slideT > 0) p.slideT -= dt;
+    const wantCrouch = inp.crouch;
+    if (wantCrouch) p.height = CROUCH_HEIGHT;
+    else if (p.height < HEIGHT && !this.col.overlaps(bodyBox(p.pos, HEIGHT))) p.height = HEIGHT;
+    const crouched = p.height < HEIGHT;
+
+    // Wish velocity from the stick.
+    let mx = inp.mx;
+    let mz = inp.mz;
+    const m = Math.hypot(mx, mz);
+    if (m > 1) {
+      mx /= m;
+      mz /= m;
+    }
+    const sy = Math.sin(p.yaw);
+    const cy = Math.cos(p.yaw);
+    const speed = crouched && p.slideT <= 0 ? CROUCH_SPEED : RUN_SPEED;
+    const wishX = (-sy * mz + cy * mx) * speed;
+    const wishZ = (-cy * mz - sy * mx) * speed;
+
+    // Jump.
+    if (inp.jump && !p.prevJump && p.onGround && p.recoverT <= 0) {
+      p.vel.y = JUMP_SPEED;
+      p.onGround = false;
+      p.slideT = 0;
+      this.events.push({ type: 'jump', p: p.id });
+    }
+
+    // Dodge (ground) and wall dodge (air, pushing off a wall).
+    if (inp.dodge && p.dodgeCd <= 0) {
+      let lx = 0;
+      let lz = 0;
+      if (inp.dodge === Dodge.Forward) lz = 1;
+      else if (inp.dodge === Dodge.Back) lz = -1;
+      else if (inp.dodge === Dodge.Left) lx = -1;
+      else lx = 1;
+      const dx = -sy * lz + cy * lx;
+      const dz = -cy * lz - sy * lx;
+      if (p.onGround && p.recoverT <= 0) {
+        p.vel.x = dx * DODGE_SPEED;
+        p.vel.z = dz * DODGE_SPEED;
+        p.vel.y = DODGE_UP;
+        p.onGround = false;
+        p.dodging = true;
+        p.slideT = 0;
+        p.dodgeCd = 0.35;
+        this.events.push({ type: 'dodge', p: p.id, wall: false });
+      } else if (!p.onGround && !p.wallDodged && this.col.wallNear(p.pos, p.height, -dx, -dz)) {
+        p.vel.x = dx * WALL_DODGE_SPEED;
+        p.vel.z = dz * WALL_DODGE_SPEED;
+        p.vel.y = WALL_DODGE_UP;
+        p.dodging = true;
+        p.wallDodged = true;
+        p.dodgeCd = 0.35;
+        this.events.push({ type: 'dodge', p: p.id, wall: true });
+      }
+    }
+
+    accelerate(p, wishX, wishZ, dt, p.slideT > 0 && p.onGround);
+    if (!p.onGround) p.vel.y -= GRAVITY * dt;
+    const wasGround = p.onGround;
+    const vy = p.vel.y;
+    this.col.move(p, dt);
+    if (!wasGround && p.onGround) {
+      if (p.dodging) p.recoverT = DODGE_RECOVER;
+      p.dodging = false;
+      p.wallDodged = false;
+      if (vy < -6) this.events.push({ type: 'land', p: p.id, speed: -vy });
+    }
+    if (applyPads(this.map, p)) {
+      p.dodging = false;
+      this.events.push({ type: 'pad', p: p.id });
+    }
+    p.prevJump = inp.jump;
+    p.prevCrouch = inp.crouch;
+
+    if (p.pos.y < this.map.killY) {
+      const recent = p.lastAttacker >= 0 && this.time - p.lastAttackT < 4;
+      this.kill(p, recent ? this.players[p.lastAttacker] : null, 'fall', false);
+      return;
+    }
+
+    this.stepWeapon(p, inp, dt);
+    p.prevAlt = inp.alt;
+  }
+
+  private stepWeapon(p: Player, inp: Input, dt: number): void {
+    p.refireT = Math.max(-dt, p.refireT - dt);
+    p.empT -= dt;
+    p.switchT -= dt;
+
+    // Switch on request, or automatically when empty.
+    let want = inp.weapon;
+    if (want < 0 && p.ammo[p.weapon] <= 0 && p.load === 0) {
+      for (const w of [W.Carbine, W.Scatter, W.Hydra]) {
+        if (p.has[w] && p.ammo[w] > 0) {
+          want = w;
+          break;
+        }
+      }
+    }
+    if (want >= 0 && want !== p.weapon && p.has[want] && p.ammo[want] > 0 && p.load === 0) {
+      p.weapon = want;
+      p.switchT = SWITCH_TIME;
+      p.refireT = Math.max(p.refireT, 0);
+    }
+    if (p.switchT > 0) return;
+
+    if (p.weapon === W.Carbine) {
+      if (inp.fire && p.refireT <= 0 && p.ammo[W.Carbine] > 0) {
+        p.ammo[W.Carbine]--;
+        p.refireT += CARBINE.refire;
+        this.fired(p, W.Carbine, false);
+        this.hitscan(p, CARBINE.damage, CARBINE.spread, CARBINE.headMult, CARBINE.range, 'carbine', 0, W.Carbine, false);
+      }
+      const e = CARBINE.emp;
+      if (inp.alt && p.empT <= 0 && p.ammo[W.Carbine] >= e.cost) {
+        p.ammo[W.Carbine] -= e.cost;
+        p.empT = e.cooldown;
+        p.refireT = Math.max(p.refireT, 0.3);
+        this.fired(p, W.Carbine, true);
+        const d = dirFromAngles(p.yaw, p.pitch);
+        this.launch(p, 'emp', add(scale(d, e.speed), { x: 0, y: e.up, z: 0 }));
+      }
+    } else if (p.weapon === W.Scatter) {
+      if (p.refireT <= 0 && inp.fire && p.ammo[W.Scatter] >= 1) {
+        p.ammo[W.Scatter]--;
+        p.refireT += SCATTER.refire;
+        this.fired(p, W.Scatter, false);
+        for (let i = 0; i < SCATTER.pellets; i++) {
+          this.hitscan(p, SCATTER.damage, SCATTER.spread, SCATTER.headMult, SCATTER.range, 'scatter', 0, W.Scatter, false);
+        }
+      } else if (p.refireT <= 0 && inp.alt && p.ammo[W.Scatter] >= SCATTER.slug.cost) {
+        const s = SCATTER.slug;
+        p.ammo[W.Scatter] -= s.cost;
+        p.refireT += s.refire;
+        this.fired(p, W.Scatter, true);
+        this.hitscan(p, s.damage, s.spread, s.headMult, s.range, 'slug', s.knockback, W.Scatter, true);
+      }
+    } else {
+      // Hydra: alt loads (up to 3), releasing alt fires the volley.
+      if (inp.alt && p.refireT <= 0 && (p.load > 0 || p.ammo[W.Hydra] > 0)) {
+        if (p.load < HYDRA.maxLoad && p.ammo[W.Hydra] > 0) {
+          p.loadT -= dt;
+          if (p.loadT <= 0) {
+            p.load++;
+            p.ammo[W.Hydra]--;
+            p.loadT = HYDRA.loadTime;
+            this.events.push({ type: 'load', p: p.id, n: p.load });
+          }
+        } else {
+          p.loadHeld += dt;
+        }
+        // Held at full load too long: it lets go by itself.
+        if (p.loadHeld > 1.2) this.releaseVolley(p, inp.fire);
+      } else if (p.load > 0) {
+        this.releaseVolley(p, inp.fire);
+      } else if (inp.fire && p.refireT <= 0 && p.ammo[W.Hydra] > 0) {
+        p.ammo[W.Hydra]--;
+        p.refireT += HYDRA.refire;
+        this.fired(p, W.Hydra, false);
+        this.launch(p, 'rocket', scale(dirFromAngles(p.yaw, p.pitch), HYDRA.speed));
+      }
+    }
+  }
+
+  private releaseVolley(p: Player, tight: boolean): void {
+    const n = p.load;
+    const spread = tight ? HYDRA.spreadTight : HYDRA.spreadWide;
+    for (let i = 0; i < n; i++) {
+      const off = (i - (n - 1) / 2) * spread;
+      const lift = tight ? (i % 2 === 0 ? 0.01 : -0.01) : 0;
+      this.launch(p, 'rocket', scale(dirFromAngles(p.yaw + off, p.pitch + lift), HYDRA.speed));
+    }
+    this.fired(p, W.Hydra, true);
+    p.load = 0;
+    p.loadT = 0;
+    p.loadHeld = 0;
+    p.refireT = HYDRA.refire;
+  }
+
+  private fired(p: Player, weapon: number, alt: boolean): void {
+    p.lastFireT = this.time;
+    this.events.push({ type: 'fire', p: p.id, weapon, alt });
+  }
+
+  private hitscan(
+    p: Player,
+    damage: number,
+    spread: number,
+    headMult: number,
+    range: number,
+    kind: KillWeapon,
+    knockback: number,
+    weapon: number,
+    alt: boolean,
+  ): void {
+    const eye = this.eye(p);
+    const dir = this.spreadDir(dirFromAngles(p.yaw, p.pitch), spread);
+    const wall = this.col.ray(eye, dir, range);
+    let maxT = wall ? wall.t : range;
+    let victim: Player | null = null;
+    let head = false;
+    for (const q of this.players) {
+      if (!q.alive || q === p || q.team === p.team) continue;
+      const top = q.pos.y + q.height;
+      const hb = { min: { x: q.pos.x - 0.26, y: top - HEAD_DROP, z: q.pos.z - 0.26 }, max: { x: q.pos.x + 0.26, y: top, z: q.pos.z + 0.26 } };
+      const bb = {
+        min: { x: q.pos.x - RADIUS, y: q.pos.y, z: q.pos.z - RADIUS },
+        max: { x: q.pos.x + RADIUS, y: top - HEAD_DROP, z: q.pos.z + RADIUS },
+      };
+      const h1 = rayBox(eye, dir, hb, maxT);
+      if (h1) {
+        maxT = h1.t;
+        victim = q;
+        head = true;
+      }
+      const h2 = rayBox(eye, dir, bb, maxT);
+      if (h2) {
+        maxT = h2.t;
+        victim = q;
+        head = false;
+      }
+    }
+    const end = add(eye, scale(dir, maxT));
+    this.events.push({ type: 'tracer', p: p.id, from: eye, to: end, weapon, alt });
+    if (victim) {
+      if (knockback > 0) {
+        victim.vel.x += dir.x * knockback;
+        victim.vel.z += dir.z * knockback;
+        victim.vel.y += Math.max(0, dir.y * knockback) + 3;
+        victim.onGround = false;
+      }
+      this.damage(victim, damage * (head ? headMult : 1), p, kind, head);
+    } else if (wall) {
+      this.events.push({ type: 'impact', pos: end, normal: wall.normal, weapon });
+    }
+  }
+
+  private spreadDir(d: V3, spread: number): V3 {
+    if (spread <= 0) return d;
+    const up = Math.abs(d.y) > 0.95 ? v3(1, 0, 0) : v3(0, 1, 0);
+    const r = norm(cross(d, up));
+    const u = cross(r, d);
+    const a = spread * Math.sqrt(this.rng.next());
+    const th = this.rng.next() * Math.PI * 2;
+    return norm(add(d, add(scale(r, Math.cos(th) * a), scale(u, Math.sin(th) * a))));
+  }
+
+  damage(victim: Player, amount: number, attacker: Player | null, kind: KillWeapon, head: boolean): void {
+    if (!victim.alive || amount <= 0) return;
+    if (attacker && attacker !== victim && attacker.team === victim.team) return;
+    let a = amount;
+    if (victim.shield > 0) {
+      const s = Math.min(victim.shield, a);
+      victim.shield -= s;
+      a -= s;
+    }
+    if (victim.armour > 0) {
+      const s = Math.min(victim.armour, a * (2 / 3));
+      victim.armour -= s;
+      a -= s;
+    }
+    victim.health -= a;
+    victim.hurtT = this.time;
+    if (attacker && attacker !== victim) {
+      victim.lastAttacker = attacker.id;
+      victim.lastAttackT = this.time;
+    }
+    this.events.push({ type: 'hit', attacker: attacker ? attacker.id : -1, victim: victim.id, damage: amount, head, kind });
+    if (victim.health <= 0) this.kill(victim, attacker, kind, head);
+  }
+
+  private kill(victim: Player, killer: Player | null, weapon: KillWeapon, head: boolean): void {
+    victim.alive = false;
+    victim.health = 0;
+    victim.deaths++;
+    victim.respawnAt = this.time + RESPAWN_TIME;
+    victim.load = 0;
+    if (killer && killer !== victim) {
+      killer.kills++;
+      this.score[killer.team]++;
+    } else {
+      victim.kills--;
+      this.score[victim.team]--;
+    }
+    this.events.push({ type: 'kill', killer: killer ? killer.id : -1, victim: victim.id, weapon, head });
+    if (this.score[0] >= this.settings.scoreLimit || this.score[1] >= this.settings.scoreLimit) this.endMatch();
+  }
+
+  private endMatch(): void {
+    if (this.over) return;
+    this.over = true;
+    this.winner = this.score[0] === this.score[1] ? -1 : this.score[0] > this.score[1] ? 0 : 1;
+    this.events.push({ type: 'matchEnd', winner: this.winner });
+  }
+
+  // ------------------------------------------------------------ projectiles
+
+  private launch(p: Player, kind: 'rocket' | 'emp', vel: V3): void {
+    const eye = this.eye(p);
+    const d = norm(vel);
+    // Muzzle a little ahead; if a wall is closer than that it goes off right there.
+    const wall = this.col.ray(eye, d, 0.6);
+    if (wall) {
+      const at = add(eye, scale(d, Math.max(0, wall.t - 0.05)));
+      this.explode(at, kind, p);
+      return;
+    }
+    const pos = add(eye, scale(d, 0.6));
+    this.projectiles.push({ id: this.nextProj++, kind, owner: p.id, team: p.team, pos, prev: copy(pos), vel, age: 0, dead: false });
+  }
+
+  private stepProjectiles(dt: number): void {
+    for (const pr of this.projectiles) {
+      if (pr.dead) continue;
+      pr.prev = copy(pr.pos);
+      pr.age += dt;
+      if (pr.kind === 'emp') pr.vel.y -= GRAVITY * dt;
+      const stepLen = Math.hypot(pr.vel.x, pr.vel.y, pr.vel.z) * dt;
+      const d = norm(pr.vel);
+      const wall = this.col.ray(pr.pos, d, stepLen);
+      let tHit = wall ? wall.t : stepLen;
+      let hitPlayer: Player | null = null;
+      for (const q of this.players) {
+        if (!q.alive || q.id === pr.owner) continue;
+        if (pr.kind === 'emp' && q.team === pr.team) continue;
+        const bb = bodyBox(q.pos, q.height, RADIUS + 0.15);
+        const h = rayBox(pr.pos, d, bb, tHit);
+        if (h) {
+          tHit = h.t;
+          hitPlayer = q;
+        }
+      }
+      const owner = this.players[pr.owner] ?? null;
+      if (hitPlayer) {
+        this.explode(add(pr.pos, scale(d, tHit)), pr.kind, owner);
+        pr.dead = true;
+      } else if (wall) {
+        const at = add(pr.pos, scale(d, Math.max(0, wall.t - 0.05)));
+        if (pr.kind === 'rocket') {
+          this.explode(at, 'rocket', owner);
+          pr.dead = true;
+        } else {
+          // EMP charge bounces.
+          const vn = dot(pr.vel, wall.normal);
+          pr.vel = scale(sub(pr.vel, scale(wall.normal, 2 * vn)), 0.5);
+          pr.pos = add(at, scale(wall.normal, 0.05));
+          if (Math.abs(vn) > 3) this.events.push({ type: 'bounce', pos: copy(pr.pos) });
+        }
+      } else {
+        pr.pos = add(pr.pos, scale(pr.vel, dt));
+      }
+      if (!pr.dead && pr.kind === 'emp' && pr.age >= CARBINE.emp.fuse) {
+        this.explode(pr.pos, 'emp', owner);
+        pr.dead = true;
+      }
+      if (!pr.dead && (pr.age > 8 || pr.pos.y < this.map.killY)) pr.dead = true;
+    }
+    this.projectiles = this.projectiles.filter((pr) => !pr.dead);
+  }
+
+  explode(pos: V3, kind: 'rocket' | 'emp', owner: Player | null): void {
+    const emp = kind === 'emp';
+    const radius = emp ? CARBINE.emp.radius : HYDRA.radius;
+    this.events.push({ type: 'explode', pos: copy(pos), radius, kind, owner: owner ? owner.id : -1 });
+    for (const q of this.players) {
+      if (!q.alive) continue;
+      const self = owner !== null && q.id === owner.id;
+      if (!self && owner && q.team === owner.team) continue;
+      // Distance to the nearest point of the frame's box.
+      const cx = clamp(pos.x, q.pos.x - RADIUS, q.pos.x + RADIUS);
+      const cy = clamp(pos.y, q.pos.y, q.pos.y + q.height);
+      const cz = clamp(pos.z, q.pos.z - RADIUS, q.pos.z + RADIUS);
+      const dd = Math.hypot(pos.x - cx, pos.y - cy, pos.z - cz);
+      if (dd > radius) continue;
+      if (!this.col.clear(pos, this.center(q)) && !this.col.clear(pos, this.eye(q))) continue;
+      const f = 1 - (1 - HYDRA.edge) * (dd / radius);
+      if (emp) {
+        const e = CARBINE.emp;
+        q.shield = 0;
+        q.armour = Math.max(0, q.armour - e.armourStrip);
+        q.scrambleT = Math.max(q.scrambleT, e.scramble * (self ? 0.5 : 1));
+        this.damage(q, e.damage * f * (self ? SELF_DAMAGE : 1), owner, 'emp', false);
+      } else {
+        if (!self) {
+          const away = norm(sub(this.center(q), pos));
+          const k = HYDRA.knockback * f;
+          q.vel.x += away.x * k;
+          q.vel.z += away.z * k;
+          q.vel.y += Math.max(0, away.y) * k + k * 0.35;
+          q.onGround = false;
+        }
+        this.damage(q, HYDRA.damage * f * (self ? SELF_DAMAGE : 1), owner, 'hydra', false);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- pickups
+
+  private stepPickups(dt: number): void {
+    for (const pk of this.pickups) {
+      if (!pk.available) {
+        pk.timer -= dt;
+        if (pk.timer <= 0) {
+          pk.available = true;
+          this.events.push({ type: 'respawnPickup', kind: pk.def.kind, pos: pk.def.pos });
+        }
+        continue;
+      }
+      for (const p of this.players) {
+        if (!p.alive) continue;
+        const dy = p.pos.y - pk.def.pos.y;
+        if (distXZ(p.pos, pk.def.pos) > 1.1 || dy < -0.6 || dy > 1.6) continue;
+        if (!this.applyPickup(p, pk.def.kind)) continue;
+        pk.available = false;
+        pk.timer = pk.def.respawn;
+        this.events.push({ type: 'pickup', p: p.id, kind: pk.def.kind, pos: pk.def.pos });
+        break;
+      }
+    }
+  }
+
+  /** Would this pickup do anything for p? */
+  wants(p: Player, kind: PickupKind): boolean {
+    switch (kind) {
+      case 'health':
+        return p.health < 100;
+      case 'armour':
+      case 'plating':
+        return p.armour < 100;
+      case 'shield':
+        return p.shield < 100;
+      case 'hydra':
+        return !p.has[W.Hydra] || p.ammo[W.Hydra] < WEAPONS[W.Hydra].maxAmmo;
+      case 'ammo':
+        return WEAPONS.some((w, i) => p.has[i] && p.ammo[i] < w.maxAmmo);
+    }
+  }
+
+  private applyPickup(p: Player, kind: PickupKind): boolean {
+    if (!this.wants(p, kind)) return false;
+    const give = (i: number, n: number) => {
+      p.ammo[i] = Math.min(WEAPONS[i].maxAmmo, p.ammo[i] + n);
+    };
+    switch (kind) {
+      case 'health':
+        p.health = Math.min(100, p.health + 25);
+        break;
+      case 'armour':
+        p.armour = Math.min(100, p.armour + 50);
+        break;
+      case 'plating':
+        p.armour = Math.min(100, p.armour + 25);
+        break;
+      case 'shield':
+        p.shield = 100;
+        break;
+      case 'hydra':
+        p.has[W.Hydra] = true;
+        give(W.Hydra, WEAPONS[W.Hydra].pickupAmmo);
+        break;
+      case 'ammo':
+        give(W.Carbine, WEAPONS[W.Carbine].pickupAmmo);
+        give(W.Scatter, WEAPONS[W.Scatter].pickupAmmo);
+        if (p.has[W.Hydra]) give(W.Hydra, 6);
+        break;
+    }
+    return true;
+  }
+}
