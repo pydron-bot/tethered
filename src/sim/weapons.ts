@@ -14,7 +14,7 @@ export interface WeaponDef {
   spawnAmmo: number;
   /** Ammo given by a pickup of this weapon or an ammo crate (0: never needs ammo pickups). */
   pickupAmmo: number;
-  /** Time to bring it up, if not SWITCH_TIME. */
+  /** Time to bring it up, if not RULES.switchTime. */
   draw?: number;
 }
 
@@ -28,7 +28,6 @@ export const WEAPONS: WeaponDef[] = [
   { id: 'blade', name: 'Arc Blade', short: 'BLADE', maxAmmo: 1, spawnAmmo: 1, pickupAmmo: 0, draw: 0.12 },
 ];
 
-export const SWITCH_TIME = 0.22;
 
 /** Pulse Carbine: full-auto hitscan. Alt: EMP charge (bouncing grenade). */
 export const CARBINE = {
@@ -114,5 +113,14 @@ export const BLADE = {
   },
 };
 
-/** Your own explosives hurt you this much (no self-knockback: no rocket jumping). */
-export const SELF_DAMAGE = 0.5;
+/** Match rules (mutable, tunable live; see src/sim/tuning.ts). */
+export const RULES = {
+  /** Seconds from LINK SEVERED to re-tethering. */
+  respawnTime: 2.5,
+  /** Fresh frames come out of the bay with some plating on. */
+  spawnArmour: 50,
+  /** Weapon switch time (weapons with their own `draw` are faster). */
+  switchTime: 0.22,
+  /** Your own explosives hurt you this much (no self-knockback: no rocket jumping). */
+  selfDamage: 0.5,
+};

@@ -24,33 +24,16 @@ import {
   applyPads,
   bodyBox,
   Collider,
-  COYOTE_TIME,
-  CROUCH_ACCEL,
   CROUCH_HEIGHT,
-  CROUCH_SPEED,
-  DODGE_RECOVER,
-  DODGE_SPEED,
-  DODGE_UP,
-  GRAVITY,
   HEIGHT,
-  JUMP_BUFFER,
-  JUMP_SPEED,
   RADIUS,
-  RUN_SPEED,
-  SLIDE_MIN_SPEED,
-  SLIDE_SPEED,
-  SLIDE_TIME,
-  WALL_DODGE_SPEED,
-  WALL_DODGE_UP,
+  MOVE,
 } from './physics.ts';
 import { MatchStats, type AnnounceKind, type FeatKind } from './feats.ts';
 import { Rng } from './rng.ts';
-import { BLADE, CARBINE, HYDRA, PISTOL, SCATTER, SELF_DAMAGE, SWITCH_TIME, W, WEAPONS } from './weapons.ts';
+import { BLADE, CARBINE, HYDRA, PISTOL, SCATTER, W, WEAPONS, RULES } from './weapons.ts';
 
 export const TICK = 1 / 60;
-export const RESPAWN_TIME = 2.5;
-/** Fresh frames come out of the bay with some plating on. */
-export const SPAWN_ARMOUR = 50;
 export const TEAM_NAMES = ['Local 9', 'Cassius Ore'] as const;
 export const HEAD_DROP = 0.42;
 
@@ -334,7 +317,7 @@ export class World {
     p.height = HEIGHT;
     p.alive = true;
     p.health = 100;
-    p.armour = SPAWN_ARMOUR;
+    p.armour = RULES.spawnArmour;
     p.shield = 0;
     p.has = [true, true, false, true, true];
     p.ammo = WEAPONS.map((w) => w.spawnAmmo);
@@ -379,10 +362,10 @@ export class World {
     const hs = Math.hypot(p.vel.x, p.vel.z);
     if (inp.crouch && !p.prevCrouch && !p.onGround) p.slideQueued = true;
     if (!inp.crouch) p.slideQueued = false;
-    if (inp.crouch && (!p.prevCrouch || p.slideQueued) && p.onGround && hs > SLIDE_MIN_SPEED && p.lungeT <= 0) {
-      p.slideT = SLIDE_TIME;
+    if (inp.crouch && (!p.prevCrouch || p.slideQueued) && p.onGround && hs > MOVE.slideMinSpeed && p.lungeT <= 0) {
+      p.slideT = MOVE.slideTime;
       p.slideQueued = false;
-      const s = Math.max(hs, SLIDE_SPEED) / hs;
+      const s = Math.max(hs, MOVE.slideSpeed) / hs;
       p.vel.x *= s;
       p.vel.z *= s;
     } else if (p.onGround) p.slideQueued = false;
@@ -403,21 +386,21 @@ export class World {
     }
     const sy = Math.sin(p.yaw);
     const cy = Math.cos(p.yaw);
-    const speed = crouched && p.slideT <= 0 ? CROUCH_SPEED : RUN_SPEED;
+    const speed = crouched && p.slideT <= 0 ? MOVE.crouchSpeed : MOVE.run;
     const wishX = (-sy * mz + cy * mx) * speed;
     const wishZ = (-cy * mz - sy * mx) * speed;
 
     // Jump: a press just before landing still counts (buffer), and so does one just
     // after running off a ledge (coyote time).
     p.airT = p.onGround ? 0 : p.airT + dt;
-    p.jumpBufT = inp.jump && !p.prevJump ? JUMP_BUFFER : p.jumpBufT - dt;
-    const canJump = p.onGround || (p.airT < COYOTE_TIME && p.vel.y <= 0);
+    p.jumpBufT = inp.jump && !p.prevJump ? MOVE.jumpBuffer : p.jumpBufT - dt;
+    const canJump = p.onGround || (p.airT < MOVE.coyoteTime && p.vel.y <= 0);
     if (p.jumpBufT > 0 && canJump && p.recoverT <= 0) {
-      p.vel.y = JUMP_SPEED;
+      p.vel.y = MOVE.jump;
       p.onGround = false;
       p.slideT = 0;
       p.jumpBufT = 0;
-      p.airT = COYOTE_TIME;
+      p.airT = MOVE.coyoteTime;
       this.events.push({ type: 'jump', p: p.id });
     }
 
@@ -432,19 +415,19 @@ export class World {
       const dx = -sy * lz + cy * lx;
       const dz = -cy * lz - sy * lx;
       if (p.onGround && p.recoverT <= 0) {
-        p.vel.x = dx * DODGE_SPEED;
-        p.vel.z = dz * DODGE_SPEED;
-        p.vel.y = DODGE_UP;
+        p.vel.x = dx * MOVE.dodge;
+        p.vel.z = dz * MOVE.dodge;
+        p.vel.y = MOVE.dodgeUp;
         p.onGround = false;
         p.dodging = true;
         p.slideT = 0;
-        p.airT = COYOTE_TIME;
+        p.airT = MOVE.coyoteTime;
         p.dodgeCd = 0.35;
         this.events.push({ type: 'dodge', p: p.id, wall: false });
       } else if (!p.onGround && !p.wallDodged && this.col.wallNear(p.pos, p.height, -dx, -dz)) {
-        p.vel.x = dx * WALL_DODGE_SPEED;
-        p.vel.z = dz * WALL_DODGE_SPEED;
-        p.vel.y = WALL_DODGE_UP;
+        p.vel.x = dx * MOVE.wallDodge;
+        p.vel.z = dz * MOVE.wallDodge;
+        p.vel.y = MOVE.wallDodgeUp;
         p.dodging = true;
         p.wallDodged = true;
         p.dodgeCd = 0.35;
@@ -452,19 +435,19 @@ export class World {
       }
     }
 
-    accelerate(p, wishX, wishZ, dt, p.slideT > 0 && p.onGround, crouched ? CROUCH_ACCEL : undefined);
+    accelerate(p, wishX, wishZ, dt, p.slideT > 0 && p.onGround, crouched ? MOVE.crouchAccel : undefined);
     if (p.lungeT > 0) {
       // Arc Blade lunge: a short committed dash along where you look.
       p.vel.x = -sy * BLADE.lunge.speed;
       p.vel.z = -cy * BLADE.lunge.speed;
       p.slideT = 0;
     }
-    if (!p.onGround) p.vel.y -= GRAVITY * dt;
+    if (!p.onGround) p.vel.y -= MOVE.gravity * dt;
     const wasGround = p.onGround;
     const vy = p.vel.y;
     this.col.move(p, dt);
     if (!wasGround && p.onGround) {
-      if (p.dodging) p.recoverT = DODGE_RECOVER;
+      if (p.dodging) p.recoverT = MOVE.dodgeRecover;
       p.dodging = false;
       p.wallDodged = false;
       if (vy < -6) this.events.push({ type: 'land', p: p.id, speed: -vy });
@@ -511,7 +494,7 @@ export class World {
     }
     if (want >= 0 && want < WEAPONS.length && want !== p.weapon && this.usable(p, want) && p.load === 0 && p.lungeT <= 0) {
       p.weapon = want;
-      p.switchT = WEAPONS[want].draw ?? SWITCH_TIME;
+      p.switchT = WEAPONS[want].draw ?? RULES.switchTime;
       p.refireT = Math.max(p.refireT, 0);
       p.fanning = false;
     }
@@ -613,9 +596,9 @@ export class World {
       if (p.lungeT <= 0) {
         // A whiffed lunge ends at run speed: it's a stab, not a long jump.
         const hs = Math.hypot(p.vel.x, p.vel.z);
-        if (hs > RUN_SPEED) {
-          p.vel.x *= RUN_SPEED / hs;
-          p.vel.z *= RUN_SPEED / hs;
+        if (hs > MOVE.run) {
+          p.vel.x *= MOVE.run / hs;
+          p.vel.z *= MOVE.run / hs;
         }
       }
       const q = this.meleeTarget(p, BLADE.lunge.range);
@@ -806,7 +789,7 @@ export class World {
     victim.alive = false;
     victim.health = 0;
     victim.deaths++;
-    victim.respawnAt = this.time + RESPAWN_TIME;
+    victim.respawnAt = this.time + RULES.respawnTime;
     victim.load = 0;
     victim.lungeT = 0;
     victim.fanning = false;
@@ -849,7 +832,7 @@ export class World {
       if (pr.dead) continue;
       pr.prev = copy(pr.pos);
       pr.age += dt;
-      if (pr.kind === 'emp') pr.vel.y -= GRAVITY * dt;
+      if (pr.kind === 'emp') pr.vel.y -= MOVE.gravity * dt;
       const stepLen = Math.hypot(pr.vel.x, pr.vel.y, pr.vel.z) * dt;
       const d = norm(pr.vel);
       const wall = this.col.ray(pr.pos, d, stepLen);
@@ -914,7 +897,7 @@ export class World {
         q.shield = 0;
         q.armour = Math.max(0, q.armour - e.armourStrip);
         q.scrambleT = Math.max(q.scrambleT, e.scramble * (self ? 0.5 : 1));
-        this.damage(q, e.damage * f * (self ? SELF_DAMAGE : 1), owner, 'emp', false);
+        this.damage(q, e.damage * f * (self ? RULES.selfDamage : 1), owner, 'emp', false);
       } else {
         if (!self) {
           const away = norm(sub(this.center(q), pos));
@@ -924,7 +907,7 @@ export class World {
           q.vel.y += Math.max(0, away.y) * k + k * 0.35;
           q.onGround = false;
         }
-        this.damage(q, HYDRA.damage * f * (self ? SELF_DAMAGE : 1), owner, 'hydra', false);
+        this.damage(q, HYDRA.damage * f * (self ? RULES.selfDamage : 1), owner, 'hydra', false);
       }
     }
   }

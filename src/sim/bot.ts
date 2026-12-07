@@ -20,7 +20,7 @@ import {
   type V3,
 } from './math.ts';
 import { findPath, nearestNode, type NavGraph } from './nav.ts';
-import { GRAVITY, RUN_SPEED } from './physics.ts';
+import { MOVE } from './physics.ts';
 import { Rng } from './rng.ts';
 import { BLADE, HYDRA, PISTOL, W } from './weapons.ts';
 import { Dodge, idleInput, type Input, type Player, type World } from './world.ts';
@@ -50,7 +50,8 @@ export interface BotProfile {
   lead: number;
 }
 
-const DIFF: Record<Difficulty, Omit<BotProfile, 'name' | 'aggression'>> = {
+/** Per-difficulty bot skill (mutable: the dev tuning panel edits it; read at bot creation). */
+export const BOT_DIFF: Record<Difficulty, Omit<BotProfile, 'name' | 'aggression'>> = {
   easy: { reaction: 0.5, turnRate: 4.5, aimError: 0.085, evasion: 0.2, headHunter: 0.05, tactics: 0.15, lead: 0.45 },
   normal: { reaction: 0.32, turnRate: 7.5, aimError: 0.06, evasion: 0.5, headHunter: 0.25, tactics: 0.55, lead: 0.8 },
   hard: { reaction: 0.2, turnRate: 11, aimError: 0.03, evasion: 0.85, headHunter: 0.5, tactics: 0.9, lead: 1 },
@@ -60,7 +61,7 @@ export const UNION_NAMES = ['Mags', 'Dutch', 'Tiny', 'Sparky', 'Ox', 'Lefty', 'R
 export const COMPANY_NAMES = ['ASSET-114', 'ASSET-302', 'ASSET-077', 'ASSET-519', 'ASSET-246', 'ASSET-680', 'ASSET-431', 'ASSET-905'];
 
 export function makeProfile(name: string, difficulty: Difficulty, rng: Rng): BotProfile {
-  const d = DIFF[difficulty];
+  const d = BOT_DIFF[difficulty];
   const j = (v: number, f: number) => v * (1 + (rng.next() * 2 - 1) * f);
   return {
     name,
@@ -493,7 +494,7 @@ export class Bot {
       const lt = t * this.profile.lead;
       if (tgt.onGround) p.y = tgt.pos.y + 0.15;
       else {
-        p.y = tgt.pos.y + tgt.vel.y * lt - 0.5 * GRAVITY * lt * lt + tgt.height * 0.4;
+        p.y = tgt.pos.y + tgt.vel.y * lt - 0.5 * MOVE.gravity * lt * lt + tgt.height * 0.4;
         if (this.profile.tactics > 0.4) {
           const floor = w.col.groundBelow({ x: p.x, y: tgt.pos.y + 0.5, z: p.z }, 8);
           if (floor !== null && p.y < floor + 0.15) p.y = floor + 0.15;
@@ -526,7 +527,7 @@ export class Bot {
         const toT = norm(sub(tgt.pos, me.pos));
         const lateral = Math.hypot(tgt.vel.x - toT.x * dot(tgt.vel, toT), tgt.vel.z - toT.z * dot(tgt.vel, toT));
         const tracking = clamp(1.6 - (w.time - this.acquiredAt) * 0.8, 0.6, 1.6);
-        const e = this.profile.aimError * (1 + (lateral / RUN_SPEED) * 0.9) * tracking * (me.scrambleT > 0 ? 3 : 1);
+        const e = this.profile.aimError * (1 + (lateral / MOVE.run) * 0.9) * tracking * (me.scrambleT > 0 ? 3 : 1);
         this.errTargetYaw = (this.rng.next() * 2 - 1) * e;
         this.errTargetPitch = (this.rng.next() * 2 - 1) * e * 0.6;
       }

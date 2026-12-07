@@ -1,6 +1,6 @@
 // Movement feel: things that used to feel sticky.
 import { describe, expect, it } from 'vitest';
-import { accelerate, Collider, DODGE_SPEED, RUN_SPEED, SLIDE_SPEED, type Body } from '../src/sim/physics.ts';
+import { accelerate, Collider, type Body, MOVE } from '../src/sim/physics.ts';
 import { box } from '../src/sim/math.ts';
 import { Dodge, idleInput, World, type Input } from '../src/sim/world.ts';
 import { flatMap } from './flatmap.ts';
@@ -22,12 +22,12 @@ const hs = (b: Body) => Math.hypot(b.vel.x, b.vel.z);
 
 describe('movement feel', () => {
   it('holding forward in the air does not brake a dodge', () => {
-    const body: Body = { pos: { x: 0, y: 5, z: 0 }, vel: { x: DODGE_SPEED, y: 0, z: 0 }, onGround: false, height: 1.8 };
-    for (let i = 0; i < 30; i++) accelerate(body, RUN_SPEED, 0, 1 / 60, false);
-    expect(hs(body)).toBeGreaterThan(DODGE_SPEED - 1);
+    const body: Body = { pos: { x: 0, y: 5, z: 0 }, vel: { x: MOVE.dodge, y: 0, z: 0 }, onGround: false, height: 1.8 };
+    for (let i = 0; i < 30; i++) accelerate(body, MOVE.run, 0, 1 / 60, false);
+    expect(hs(body)).toBeGreaterThan(MOVE.dodge - 1);
     // ...but steering against it still slows you down.
-    for (let i = 0; i < 30; i++) accelerate(body, -RUN_SPEED, 0, 1 / 60, false);
-    expect(hs(body)).toBeLessThan(DODGE_SPEED - 3);
+    for (let i = 0; i < 30; i++) accelerate(body, -MOVE.run, 0, 1 / 60, false);
+    expect(hs(body)).toBeLessThan(MOVE.dodge - 3);
   });
 
   it('a jump pressed just before landing still jumps (buffer)', () => {
@@ -85,7 +85,7 @@ describe('movement feel', () => {
     p.yaw = -Math.PI / 2;
     run({ yaw: -Math.PI / 2, mz: 1 }, 40);
     run({ yaw: -Math.PI / 2, mz: 1, crouch: true }, 1);
-    expect(hs(p)).toBeGreaterThanOrEqual(SLIDE_SPEED - 0.5);
+    expect(hs(p)).toBeGreaterThanOrEqual(MOVE.slideSpeed - 0.5);
     // A few ticks after the slide ends you are still moving well above crouch-walk speed.
     run({ yaw: -Math.PI / 2, mz: 1, crouch: true }, 42);
     expect(p.slideT).toBeLessThanOrEqual(0);
@@ -100,7 +100,7 @@ describe('movement feel', () => {
     // A 0.5 m step 2 m ahead (+x). Jump towards it so the feet clip the edge while rising.
     const m = testMap(box(2, 0, -3, 6, 0.5, 3));
     const col = new Collider(m);
-    const body: Body = { pos: { x: 1.1, y: 0.15, z: 0 }, vel: { x: RUN_SPEED, y: 1.0, z: 0 }, onGround: false, height: 1.8 };
+    const body: Body = { pos: { x: 1.1, y: 0.15, z: 0 }, vel: { x: MOVE.run, y: 1.0, z: 0 }, onGround: false, height: 1.8 };
     col.move(body, 1 / 60);
     for (let i = 0; i < 10; i++) {
       body.vel.y -= 20 / 60;
@@ -108,13 +108,13 @@ describe('movement feel', () => {
     }
     expect(body.pos.x).toBeGreaterThan(2.2);
     expect(body.pos.y).toBeCloseTo(0.5, 2);
-    expect(body.vel.x).toBeCloseTo(RUN_SPEED, 3);
+    expect(body.vel.x).toBeCloseTo(MOVE.run, 3);
   });
 
   it('a wall well above step height still stops you in the air', () => {
     const m = testMap(box(2, 0, -3, 6, 3, 3));
     const col = new Collider(m);
-    const body: Body = { pos: { x: 1.1, y: 0.15, z: 0 }, vel: { x: RUN_SPEED, y: 1.0, z: 0 }, onGround: false, height: 1.8 };
+    const body: Body = { pos: { x: 1.1, y: 0.15, z: 0 }, vel: { x: MOVE.run, y: 1.0, z: 0 }, onGround: false, height: 1.8 };
     for (let i = 0; i < 10; i++) {
       body.vel.y -= 20 / 60;
       col.move(body, 1 / 60);

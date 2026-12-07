@@ -1,8 +1,8 @@
 // DOM heads-up display. Damage reads as signal loss (static, tearing), not blood:
 // you're an operator watching a remote frame's feed.
 
-import { W, WEAPONS, CARBINE, PISTOL, BLADE } from '../sim/weapons.ts';
-import { RESPAWN_TIME, TEAM_NAMES, type GameEvent, type KillWeapon, type Player, type World } from '../sim/world.ts';
+import { W, WEAPONS, CARBINE, PISTOL, BLADE, RULES } from '../sim/weapons.ts';
+import { TEAM_NAMES, type GameEvent, type KillWeapon, type Player, type World } from '../sim/world.ts';
 import { renderDebrief } from './debrief.ts';
 import { TEAM_COLORS } from './models.ts';
 
@@ -289,7 +289,7 @@ export class Hud {
         this.root.classList.add('dead');
         const left = Math.max(0, me.respawnAt - world.time);
         this.center.innerHTML = `<div class="severed">LINK SEVERED</div><div class="by">${this.killedBy}</div><div class="retether">RE-TETHERING… ${left.toFixed(1)}</div>`;
-        staticLevel += 0.25 + 0.4 * Math.max(0, left / RESPAWN_TIME - 0.5);
+        staticLevel += 0.25 + 0.4 * Math.max(0, left / RULES.respawnTime - 0.5);
       }
     }
     this.hurtFlash = Math.max(0, this.hurtFlash - dt * 2.2);

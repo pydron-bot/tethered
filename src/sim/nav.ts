@@ -5,7 +5,7 @@
 
 import type { GameMap } from './map.ts';
 import { distXZ, type V3 } from './math.ts';
-import { accelerate, applyPads, bodyBox, Collider, GRAVITY, HEIGHT, JUMP_SPEED, RUN_SPEED, type Body } from './physics.ts';
+import { accelerate, applyPads, bodyBox, Collider, HEIGHT, type Body, MOVE } from './physics.ts';
 
 export interface NavNode {
   pos: V3;
@@ -36,20 +36,20 @@ function onPad(map: GameMap, p: V3): boolean {
 
 /** Can a frame steering from a reach b? Returns travel time or -1. */
 export function walkTest(map: GameMap, col: Collider, a: V3, b: V3, jump = false): number {
-  const body: Body = { pos: { ...a }, vel: { x: 0, y: jump ? JUMP_SPEED : 0, z: 0 }, onGround: !jump, height: HEIGHT };
+  const body: Body = { pos: { ...a }, vel: { x: 0, y: jump ? MOVE.jump : 0, z: 0 }, onGround: !jump, height: HEIGHT };
   const d0 = distXZ(a, b);
-  const maxT = (d0 / RUN_SPEED) * 1.8 + 1.4 + Math.max(0, a.y - b.y) * 0.15;
+  const maxT = (d0 / MOVE.run) * 1.8 + 1.4 + Math.max(0, a.y - b.y) * 0.15;
   let launched = false;
   for (let t = 0; t < maxT; t += SIM_DT) {
     const dx = b.x - body.pos.x;
     const dz = b.z - body.pos.z;
     const dd = Math.hypot(dx, dz);
     // Arrival steering: slow down near the target so drops don't overshoot.
-    const sp = Math.min(RUN_SPEED, dd * 4);
+    const sp = Math.min(MOVE.run, dd * 4);
     const wx = dd > 1e-3 ? (dx / dd) * sp : 0;
     const wz = dd > 1e-3 ? (dz / dd) * sp : 0;
     accelerate(body, wx, wz, SIM_DT, false);
-    if (!body.onGround) body.vel.y -= GRAVITY * SIM_DT;
+    if (!body.onGround) body.vel.y -= MOVE.gravity * SIM_DT;
     col.move(body, SIM_DT);
     if (body.pos.y < map.killY) return -1;
     // Height tolerance just over one step: on a staircase the frame stands on the next step up.
@@ -171,7 +171,7 @@ export function findPath(g: NavGraph, from: number, to: number, extraCost?: (nod
   const open: number[] = [from];
   const target = g.nodes[to].pos;
   gScore[from] = 0;
-  fScore[from] = distXZ(g.nodes[from].pos, target) / RUN_SPEED;
+  fScore[from] = distXZ(g.nodes[from].pos, target) / MOVE.run;
   while (open.length) {
     // Small graph: a linear scan beats maintaining a heap.
     let bi = 0;
@@ -196,7 +196,7 @@ export function findPath(g: NavGraph, from: number, to: number, extraCost?: (nod
         if (gScore[l.to] === Infinity) open.push(l.to);
         came[l.to] = cur;
         gScore[l.to] = cost;
-        fScore[l.to] = cost + distXZ(g.nodes[l.to].pos, target) / RUN_SPEED;
+        fScore[l.to] = cost + distXZ(g.nodes[l.to].pos, target) / MOVE.run;
       }
     }
   }

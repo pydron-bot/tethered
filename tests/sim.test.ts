@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { refineryYard } from '../src/sim/map.ts';
 import { buildNav, findPath, nearestNode } from '../src/sim/nav.ts';
-import { HEIGHT } from '../src/sim/physics.ts';
-import { HYDRA, SELF_DAMAGE, W } from '../src/sim/weapons.ts';
+import { HEIGHT, MOVE } from '../src/sim/physics.ts';
+import * as t from '../src/sim/tuning.ts';
+import { CARBINE, HYDRA, RULES, W } from '../src/sim/weapons.ts';
 import { Match } from '../src/sim/match.ts';
-import { Dodge, idleInput, SPAWN_ARMOUR, World, type Input } from '../src/sim/world.ts';
+import { Dodge, idleInput, World, type Input } from '../src/sim/world.ts';
 
 const map = refineryYard();
 
@@ -93,7 +94,7 @@ describe('combat', () => {
 
   it('spawns with plating on', () => {
     const w = new World(map);
-    expect(w.addPlayer('x', 0, false).armour).toBe(SPAWN_ARMOUR);
+    expect(w.addPlayer('x', 0, false).armour).toBe(RULES.spawnArmour);
   });
 
   it('headshots do double carbine damage', () => {
@@ -120,7 +121,7 @@ describe('combat', () => {
     // Fire straight down at your own feet.
     for (let i = 0; i < 30; i++) w.step([{ ...idleInput(0, -1.5), fire: i === 0 }, idleInput()]);
     expect(a.health).toBeLessThan(100);
-    expect(100 - a.health).toBeLessThanOrEqual(HYDRA.damage * SELF_DAMAGE + 1);
+    expect(100 - a.health).toBeLessThanOrEqual(HYDRA.damage * RULES.selfDamage + 1);
     expect(a.pos.y).toBeLessThan(0.05);
   });
 
@@ -187,5 +188,20 @@ describe('bots', () => {
     expect(m.bots.length).toBe(15);
     expect(m.world.players[m.human].bot).toBe(false);
     expect(m.world.players[m.human].team).toBe(1);
+  });
+});
+
+describe('tuning', () => {
+  it('lists, applies, diffs and resets live values', () => {
+    expect(t.TUNABLES.length).toBeGreaterThan(60);
+    expect(t.TUNABLES.find((x) => x.path === 'carbine.emp.radius')).toBeTruthy();
+    expect(t.TUNABLES.find((x) => x.path === 'bots.hard.aimError')).toBeTruthy();
+    t.applyTuning({ 'move.run': 12, 'carbine.damage': 14, 'nope.gone': 3 });
+    expect(MOVE.run).toBe(12);
+    expect(CARBINE.damage).toBe(14);
+    expect(t.diffTuning()).toEqual({ 'move.run': 12, 'carbine.damage': 14 });
+    t.resetTuning();
+    expect(MOVE.run).toBe(9);
+    expect(t.diffTuning()).toEqual({});
   });
 });
