@@ -7,6 +7,15 @@ that the top entry matches `package.json`.
 
 Entry format: `## x.y.z — YYYY-MM-DD — Title`, then `- ` bullet lines (plain text, `**bold**` allowed).
 
+## 0.8.0 — 2026-12-07 — Map designer: build your own Attack/Defend maps
+
+- The map designer can now make **Attack/Defend** maps from scratch: open the new **Stages** tab and switch the mode. Each generator or console box becomes a stage automatically.
+- Stages: set each one's name, time limit, objective and where the attackers stand to hack or repair it (drag the gold diamond on the plan). Reorder stages, add or remove them.
+- **Shield gates**: draw them with the new gate tool (**E**) and choose which stage opens them, or keep them shut all match.
+- Spawns: pick which side they belong to and which stages use them. "Show stage" fades everything that isn't part of that stage, and new spawns go straight into it.
+- Validate now checks Attack/Defend maps too: objectives nobody can reach through the gates, work spots off the walkable floor, sides with no spawns in a stage, gates that open too early or are low enough to jump over.
+- The Test tab can run a **full match** and shows each round, which objectives fell and when, and who won.
+
 ## 0.7.1 — 2026-12-07 — Frame art fix
 
 - Fixed frames sometimes showing up as **grey-box stand-ins** right after an update, when the browser still had the previous version's frame models cached. Models now always come fresh with each release.
