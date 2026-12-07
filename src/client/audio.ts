@@ -100,7 +100,16 @@ export class Audio {
           const p = world.players[e.p];
           const o = this.out(e.p === me ? null : p.pos, e.p === me ? 0.5 : 0.6);
           if (!o) break;
-          if (e.weapon === W.Carbine && !e.alt) {
+          if (e.weapon === W.Pistol) {
+            // Coil Pistol: a magnetic snap with a rising coil whine; fan fire is a quicker, rougher crack.
+            this.tone(o, 'sawtooth', e.alt ? 900 : 700, e.alt ? 300 : 180, e.alt ? 0.06 : 0.09, 0.35);
+            this.tone(o, 'sine', 1800, 4200, e.alt ? 0.04 : 0.07, 0.25);
+            this.hiss(o, 'highpass', 4500, 2500, e.alt ? 0.04 : 0.06, 0.45);
+          } else if (e.weapon === W.Blade) {
+            // Arc Blade: an energy whoosh; the lunge is longer with a charged hum under it.
+            this.hiss(o, 'bandpass', e.alt ? 500 : 900, e.alt ? 2600 : 3200, e.alt ? 0.3 : 0.16, e.alt ? 0.9 : 0.7, 2.5);
+            this.tone(o, 'sawtooth', e.alt ? 110 : 160, e.alt ? 220 : 120, e.alt ? 0.3 : 0.14, 0.2);
+          } else if (e.weapon === W.Carbine && !e.alt) {
             this.tone(o, 'square', 1100, 260, 0.07, 0.25);
             this.hiss(o, 'highpass', 3000, 2000, 0.05, 0.3);
           } else if (e.weapon === W.Carbine) {
@@ -137,6 +146,16 @@ export class Audio {
           break;
         }
         case 'hit': {
+          const blade = e.kind === 'blade' || e.kind === 'lunge' || e.kind === 'spine';
+          if (blade) {
+            // The edge biting plating, heard by everyone nearby.
+            const v = world.players[e.victim];
+            const ob = this.out(e.victim === me ? null : v.pos, 0.6);
+            if (ob) {
+              this.hiss(ob, 'bandpass', 2400, 900, 0.22, 1, 4);
+              this.tone(ob, 'square', 220, 90, 0.12, 0.35);
+            }
+          }
           if (e.attacker === me && e.victim !== me) {
             const o = this.out(null, 0.35);
             if (!o) break;
@@ -158,6 +177,15 @@ export class Audio {
             if (o) {
               this.tone(o, 'triangle', 660, 660, 0.09, 0.6);
               this.tone(o, 'triangle', 990, 990, 0.14, 0.6, 0.08);
+              if (e.head) this.tone(o, 'triangle', 1320, 1320, 0.16, 0.5, 0.16);
+            }
+          }
+          if (e.weapon === 'spine') {
+            // Uplink spine cut: the link snaps with a falling data screech.
+            const o = this.out(e.victim === me ? null : world.players[e.victim].pos, 0.8);
+            if (o) {
+              this.tone(o, 'square', 2400, 80, 0.5, 0.35);
+              this.hiss(o, 'highpass', 6000, 1500, 0.4, 0.6);
             }
           }
           const v = world.players[e.victim];
@@ -214,6 +242,14 @@ export class Audio {
             this.tone(o, 'sine', 90, 40, 0.15, Math.min(1, e.speed / 14));
             this.hiss(o, 'lowpass', 700, 200, 0.12, 0.4);
           }
+          break;
+        }
+        case 'reload': {
+          const o = this.out(e.p === me ? null : world.players[e.p].pos, 0.35);
+          if (!o) break;
+          this.tone(o, 'square', 500, 380, 0.04, 0.4);
+          this.tone(o, 'sine', 300, 1500, 0.5, 0.15, 0.1);
+          this.tone(o, 'square', 700, 900, 0.05, 0.4, 0.95);
           break;
         }
         case 'bounce': {

@@ -26,6 +26,20 @@ export const DODGE_RECOVER = 0.25;
 export const SLIDE_TIME = 0.7;
 export const SLIDE_MIN_SPEED = 7;
 export const SLIDE_SPEED = 11.5;
+/** Slide friction (1/s): a slide carries most of its speed to the end. */
+export const SLIDE_FRICTION = 0.6;
+/** Slides steer a little towards the stick (rad/s) without gaining speed. */
+export const SLIDE_STEER = 1.6;
+/** Ground acceleration while crouched: slow enough that a slide eases out instead of stopping dead. */
+export const CROUCH_ACCEL = 28;
+/** Speed above run speed (dodges, slides, knockback) bleeds off this slowly in the air (m/s²). */
+export const AIR_DRAG = 1.5;
+/** A jump pressed this long before landing still happens on landing. */
+export const JUMP_BUFFER = 0.12;
+/** ...and you can still jump this long after running off a ledge. */
+export const COYOTE_TIME = 0.1;
+/** How close a wall must be (beyond your radius) to wall-dodge off it. */
+export const WALL_DODGE_REACH = 0.55;
 
 export interface Body {
   pos: V3; // feet centre
@@ -135,16 +149,20 @@ export class Collider {
         if (dv === 0) continue;
         body.pos[axis] += dv;
         if (this.overlaps(bodyBox(body.pos, body.height))) {
-          // Try stepping up onto it.
+          // Try stepping up onto it. In the air this is a ledge catch: clipping the
+          // lip of a step or crate with your feet lifts you onto it instead of
+          // killing your speed against its edge.
           let stepped = false;
-          if (wasGround || body.onGround) {
-            const up = { x: body.pos.x, y: body.pos.y + STEP, z: body.pos.z };
-            if (!this.overlaps(bodyBox(up, body.height))) {
-              const g = this.groundBelow(up, STEP);
-              if (g !== null) {
-                body.pos.y = g;
-                stepped = true;
+          const grounded = wasGround || body.onGround;
+          const up = { x: body.pos.x, y: body.pos.y + STEP, z: body.pos.z };
+          if (!this.overlaps(bodyBox(up, body.height))) {
+            const g = this.groundBelow(up, STEP);
+            if (g !== null && g > body.pos.y) {
+              body.pos.y = g;
+              stepped = true;
+              if (grounded || body.vel.y <= 0) {
                 body.onGround = true;
+                if (body.vel.y < 0) body.vel.y = 0;
               }
             }
           }
@@ -190,7 +208,7 @@ export class Collider {
   }
 
   /** Is there a wall within `reach` of the body in direction (dx,dz)? */
-  wallNear(pos: V3, height: number, dx: number, dz: number, reach = 0.4): boolean {
+  wallNear(pos: V3, height: number, dx: number, dz: number, reach = WALL_DODGE_REACH): boolean {
     const p = { x: pos.x + dx * reach, y: pos.y + 0.2, z: pos.z + dz * reach };
     return this.overlaps(bodyBox(p, height - 0.4)) !== null;
   }
@@ -202,14 +220,16 @@ function key(ix: number, iz: number): number {
 
 /**
  * Steer horizontal velocity towards a wish velocity: snappy on the ground,
- * limited air control (never slowing below current speed by more than drag).
+ * limited air control. In the air, speed above run speed (a dodge, a slide
+ * jump) only bleeds off by AIR_DRAG unless you steer against your motion, so
+ * holding a direction never brakes you.
  */
-export function accelerate(body: Body, wishX: number, wishZ: number, dt: number, sliding: boolean): void {
+export function accelerate(body: Body, wishX: number, wishZ: number, dt: number, sliding: boolean, accel = GROUND_ACCEL): void {
   if (body.onGround && !sliding) {
     const dx = wishX - body.vel.x;
     const dz = wishZ - body.vel.z;
     const d = Math.hypot(dx, dz);
-    const step = GROUND_ACCEL * dt;
+    const step = accel * dt;
     if (d <= step) {
       body.vel.x = wishX;
       body.vel.z = wishZ;
@@ -218,13 +238,36 @@ export function accelerate(body: Body, wishX: number, wishZ: number, dt: number,
       body.vel.z += (dz / d) * step;
     }
   } else if (sliding) {
-    const f = Math.max(0, 1 - 0.9 * dt);
+    const f = Math.max(0, 1 - SLIDE_FRICTION * dt);
     body.vel.x *= f;
     body.vel.z *= f;
+    // Lean into the slide: turn towards the stick, keeping speed.
+    if (wishX !== 0 || wishZ !== 0) {
+      const sp = Math.hypot(body.vel.x, body.vel.z);
+      if (sp > 0.5) {
+        const cur = Math.atan2(body.vel.x, body.vel.z);
+        let diff = Math.atan2(wishX, wishZ) - cur;
+        diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+        if (Math.abs(diff) < Math.PI * 0.6) {
+          const a = cur + clamp(diff, -SLIDE_STEER * dt, SLIDE_STEER * dt);
+          body.vel.x = Math.sin(a) * sp;
+          body.vel.z = Math.cos(a) * sp;
+        }
+      }
+    }
   } else if (wishX !== 0 || wishZ !== 0) {
     const k = clamp(AIR_CONTROL * dt, 0, 1);
+    const sp0 = Math.hypot(body.vel.x, body.vel.z);
     body.vel.x += (wishX - body.vel.x) * k;
     body.vel.z += (wishZ - body.vel.z) * k;
+    if (sp0 > RUN_SPEED && wishX * body.vel.x + wishZ * body.vel.z > 0) {
+      const sp = Math.hypot(body.vel.x, body.vel.z);
+      const keep = Math.max(RUN_SPEED, sp0 - AIR_DRAG * dt);
+      if (sp < keep && sp > 1e-6) {
+        body.vel.x *= keep / sp;
+        body.vel.z *= keep / sp;
+      }
+    }
   }
 }
 

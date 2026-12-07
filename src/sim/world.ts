@@ -24,6 +24,8 @@ import {
   applyPads,
   bodyBox,
   Collider,
+  COYOTE_TIME,
+  CROUCH_ACCEL,
   CROUCH_HEIGHT,
   CROUCH_SPEED,
   DODGE_RECOVER,
@@ -31,6 +33,7 @@ import {
   DODGE_UP,
   GRAVITY,
   HEIGHT,
+  JUMP_BUFFER,
   JUMP_SPEED,
   RADIUS,
   RUN_SPEED,
@@ -41,7 +44,7 @@ import {
   WALL_DODGE_UP,
 } from './physics.ts';
 import { Rng } from './rng.ts';
-import { CARBINE, HYDRA, SCATTER, SELF_DAMAGE, SWITCH_TIME, W, WEAPONS } from './weapons.ts';
+import { BLADE, CARBINE, HYDRA, PISTOL, SCATTER, SELF_DAMAGE, SWITCH_TIME, W, WEAPONS } from './weapons.ts';
 
 export const TICK = 1 / 60;
 export const RESPAWN_TIME = 2.5;
@@ -66,6 +69,8 @@ export interface Input {
   dodge: number;
   /** Weapon slot to switch to, or -1. */
   weapon: number;
+  /** Reload the Coil Pistol's magazine. */
+  reload: boolean;
 }
 
 export const idleInput = (yaw = 0, pitch = 0): Input => ({
@@ -79,9 +84,10 @@ export const idleInput = (yaw = 0, pitch = 0): Input => ({
   alt: false,
   dodge: 0,
   weapon: -1,
+  reload: false,
 });
 
-export type KillWeapon = 'carbine' | 'emp' | 'scatter' | 'slug' | 'hydra' | 'fall';
+export type KillWeapon = 'carbine' | 'emp' | 'scatter' | 'slug' | 'hydra' | 'fall' | 'pistol' | 'fan' | 'blade' | 'lunge' | 'spine';
 
 export interface Player {
   id: number;
@@ -125,6 +131,16 @@ export interface Player {
   prevJump: boolean;
   prevCrouch: boolean;
   prevAlt: boolean;
+  /** Coil Pistol: reload time left (0 = not reloading), and a fan-fire dump in progress. */
+  reloadT: number;
+  fanning: boolean;
+  /** Arc Blade: time left in a lunge, and its cooldown. */
+  lungeT: number;
+  lungeCd: number;
+  /** Movement feel: buffered jump press, time since last on the ground, crouch pressed mid-air (slide on landing). */
+  jumpBufT: number;
+  airT: number;
+  slideQueued: boolean;
 }
 
 export interface Projectile {
@@ -161,6 +177,7 @@ export type GameEvent =
   | { type: 'land'; p: number; speed: number }
   | { type: 'load'; p: number; n: number }
   | { type: 'bounce'; pos: V3 }
+  | { type: 'reload'; p: number }
   | { type: 'matchEnd'; winner: number };
 
 export interface MatchSettings {
@@ -215,8 +232,8 @@ export class World {
       armour: 0,
       shield: 0,
       weapon: W.Carbine,
-      has: [true, true, false],
-      ammo: [0, 0, 0],
+      has: [true, true, false, true, true],
+      ammo: [0, 0, 0, 0, 0],
       switchT: 0,
       refireT: 0,
       empT: 0,
@@ -239,6 +256,13 @@ export class World {
       prevJump: false,
       prevCrouch: false,
       prevAlt: false,
+      reloadT: 0,
+      fanning: false,
+      lungeT: 0,
+      lungeCd: 0,
+      jumpBufT: 0,
+      airT: 0,
+      slideQueued: false,
     };
     this.players.push(p);
     this.spawn(p);
@@ -303,8 +327,15 @@ export class World {
     p.health = 100;
     p.armour = SPAWN_ARMOUR;
     p.shield = 0;
-    p.has = [true, true, false];
+    p.has = [true, true, false, true, true];
     p.ammo = WEAPONS.map((w) => w.spawnAmmo);
+    p.reloadT = 0;
+    p.fanning = false;
+    p.lungeT = 0;
+    p.lungeCd = 0;
+    p.jumpBufT = 0;
+    p.airT = 0;
+    p.slideQueued = false;
     p.weapon = W.Carbine;
     p.switchT = 0;
     p.refireT = 0;
@@ -335,14 +366,17 @@ export class World {
     p.scrambleT -= dt;
     if (p.shield > 0) p.shield = Math.max(0, p.shield - 2 * dt);
 
-    // Crouch and slide.
+    // Crouch and slide. Crouch pressed in the air slides on landing, keeping the fall's speed.
     const hs = Math.hypot(p.vel.x, p.vel.z);
-    if (inp.crouch && !p.prevCrouch && p.onGround && hs > SLIDE_MIN_SPEED) {
+    if (inp.crouch && !p.prevCrouch && !p.onGround) p.slideQueued = true;
+    if (!inp.crouch) p.slideQueued = false;
+    if (inp.crouch && (!p.prevCrouch || p.slideQueued) && p.onGround && hs > SLIDE_MIN_SPEED && p.lungeT <= 0) {
       p.slideT = SLIDE_TIME;
+      p.slideQueued = false;
       const s = Math.max(hs, SLIDE_SPEED) / hs;
       p.vel.x *= s;
       p.vel.z *= s;
-    }
+    } else if (p.onGround) p.slideQueued = false;
     if (!inp.crouch) p.slideT = 0;
     if (p.slideT > 0) p.slideT -= dt;
     const wantCrouch = inp.crouch;
@@ -364,11 +398,17 @@ export class World {
     const wishX = (-sy * mz + cy * mx) * speed;
     const wishZ = (-cy * mz - sy * mx) * speed;
 
-    // Jump.
-    if (inp.jump && !p.prevJump && p.onGround && p.recoverT <= 0) {
+    // Jump: a press just before landing still counts (buffer), and so does one just
+    // after running off a ledge (coyote time).
+    p.airT = p.onGround ? 0 : p.airT + dt;
+    p.jumpBufT = inp.jump && !p.prevJump ? JUMP_BUFFER : p.jumpBufT - dt;
+    const canJump = p.onGround || (p.airT < COYOTE_TIME && p.vel.y <= 0);
+    if (p.jumpBufT > 0 && canJump && p.recoverT <= 0) {
       p.vel.y = JUMP_SPEED;
       p.onGround = false;
       p.slideT = 0;
+      p.jumpBufT = 0;
+      p.airT = COYOTE_TIME;
       this.events.push({ type: 'jump', p: p.id });
     }
 
@@ -389,6 +429,7 @@ export class World {
         p.onGround = false;
         p.dodging = true;
         p.slideT = 0;
+        p.airT = COYOTE_TIME;
         p.dodgeCd = 0.35;
         this.events.push({ type: 'dodge', p: p.id, wall: false });
       } else if (!p.onGround && !p.wallDodged && this.col.wallNear(p.pos, p.height, -dx, -dz)) {
@@ -402,7 +443,13 @@ export class World {
       }
     }
 
-    accelerate(p, wishX, wishZ, dt, p.slideT > 0 && p.onGround);
+    accelerate(p, wishX, wishZ, dt, p.slideT > 0 && p.onGround, crouched ? CROUCH_ACCEL : undefined);
+    if (p.lungeT > 0) {
+      // Arc Blade lunge: a short committed dash along where you look.
+      p.vel.x = -sy * BLADE.lunge.speed;
+      p.vel.z = -cy * BLADE.lunge.speed;
+      p.slideT = 0;
+    }
     if (!p.onGround) p.vel.y -= GRAVITY * dt;
     const wasGround = p.onGround;
     const vy = p.vel.y;
@@ -430,25 +477,34 @@ export class World {
     p.prevAlt = inp.alt;
   }
 
+  /** Can p switch to (and use) weapon w? The pistol reloads itself and the blade never runs dry. */
+  usable(p: Player, w: number): boolean {
+    if (!p.has[w]) return false;
+    return w === W.Pistol || w === W.Blade || p.ammo[w] > 0;
+  }
+
   private stepWeapon(p: Player, inp: Input, dt: number): void {
     p.refireT = Math.max(-dt, p.refireT - dt);
     p.empT -= dt;
     p.switchT -= dt;
+    p.lungeCd -= dt;
+    this.stepSidearms(p, inp, dt);
 
     // Switch on request, or automatically when empty.
     let want = inp.weapon;
-    if (want < 0 && p.ammo[p.weapon] <= 0 && p.load === 0) {
-      for (const w of [W.Carbine, W.Scatter, W.Hydra]) {
-        if (p.has[w] && p.ammo[w] > 0) {
+    if (want < 0 && !this.usable(p, p.weapon) && p.load === 0) {
+      for (const w of [W.Carbine, W.Scatter, W.Hydra, W.Pistol]) {
+        if (this.usable(p, w)) {
           want = w;
           break;
         }
       }
     }
-    if (want >= 0 && want !== p.weapon && p.has[want] && p.ammo[want] > 0 && p.load === 0) {
+    if (want >= 0 && want < WEAPONS.length && want !== p.weapon && this.usable(p, want) && p.load === 0 && p.lungeT <= 0) {
       p.weapon = want;
-      p.switchT = SWITCH_TIME;
+      p.switchT = WEAPONS[want].draw ?? SWITCH_TIME;
       p.refireT = Math.max(p.refireT, 0);
+      p.fanning = false;
     }
     if (p.switchT > 0) return;
 
@@ -483,6 +539,22 @@ export class World {
         this.fired(p, W.Scatter, true);
         this.hitscan(p, s.damage, s.spread, s.headMult, s.range, 'slug', s.knockback, W.Scatter, true);
       }
+    } else if (p.weapon === W.Pistol) {
+      this.stepPistol(p, inp);
+    } else if (p.weapon === W.Blade) {
+      if (p.lungeT > 0) {
+        // Mid-lunge: the stab lands in stepSidearms.
+      } else if (inp.alt && !p.prevAlt && p.lungeCd <= 0 && p.refireT <= 0) {
+        p.lungeT = BLADE.lunge.time;
+        p.lungeCd = BLADE.lunge.cooldown;
+        p.refireT = Math.max(p.refireT, BLADE.lunge.time);
+        this.fired(p, W.Blade, true);
+      } else if (inp.fire && p.refireT <= 0) {
+        p.refireT += BLADE.refire;
+        this.fired(p, W.Blade, false);
+        const q = this.meleeTarget(p, BLADE.range);
+        if (q) this.damage(q, BLADE.damage, p, 'blade', false);
+      }
     } else {
       // Hydra: alt loads (up to 3), releasing alt fires the volley.
       if (inp.alt && p.refireT <= 0 && (p.load > 0 || p.ammo[W.Hydra] > 0)) {
@@ -508,6 +580,99 @@ export class World {
         this.launch(p, 'rocket', scale(dirFromAngles(p.yaw, p.pitch), HYDRA.speed));
       }
     }
+  }
+
+  /** Pistol reloads (also holstered) and blade lunges in flight. */
+  private stepSidearms(p: Player, inp: Input, dt: number): void {
+    if (p.reloadT > 0) {
+      p.reloadT -= dt;
+      if (p.reloadT <= 0) {
+        p.reloadT = 0;
+        p.ammo[W.Pistol] = PISTOL.mag;
+      }
+    } else if (p.ammo[W.Pistol] < PISTOL.mag) {
+      const held = p.weapon === W.Pistol && p.switchT <= 0;
+      // Empty, asked for, or quietly in the holster.
+      if (!held || (!p.fanning && (p.ammo[W.Pistol] <= 0 || inp.reload))) {
+        p.reloadT = PISTOL.reload;
+        p.fanning = false;
+        if (held) this.events.push({ type: 'reload', p: p.id });
+      }
+    }
+    if (p.lungeT > 0) {
+      p.lungeT -= dt;
+      const q = this.meleeTarget(p, BLADE.lunge.range);
+      if (q) {
+        p.lungeT = 0;
+        // Stop short instead of flying through them.
+        p.vel.x *= 0.25;
+        p.vel.z *= 0.25;
+        if (this.behind(p, q)) this.damage(q, q.health, p, 'spine', false, true);
+        else this.damage(q, BLADE.lunge.damage, p, 'lunge', false);
+      }
+    }
+  }
+
+  private stepPistol(p: Player, inp: Input): void {
+    if (p.reloadT > 0) return;
+    if (inp.alt && !p.prevAlt && p.ammo[W.Pistol] > 0) p.fanning = true;
+    if (p.fanning) {
+      const f = PISTOL.fan;
+      if (p.refireT <= 0 && p.ammo[W.Pistol] > 0) {
+        p.ammo[W.Pistol]--;
+        p.refireT += f.refire;
+        this.fired(p, W.Pistol, true);
+        this.hitscan(p, f.damage, f.spread, f.headMult, PISTOL.range, 'fan', 0, W.Pistol, true);
+      }
+      if (p.ammo[W.Pistol] <= 0) {
+        p.fanning = false;
+        p.refireT = Math.max(p.refireT, 0.15);
+      }
+    } else if (inp.fire && p.refireT <= 0 && p.ammo[W.Pistol] > 0) {
+      p.ammo[W.Pistol]--;
+      p.refireT += PISTOL.refire;
+      this.fired(p, W.Pistol, false);
+      this.hitscan(p, PISTOL.damage, PISTOL.spread, PISTOL.headMult, PISTOL.range, 'pistol', 0, W.Pistol, false);
+    }
+  }
+
+  /** The enemy the blade would connect with: along the view, within reach, in front, nothing in between. */
+  meleeTarget(p: Player, range: number): Player | null {
+    const eye = this.eye(p);
+    const dir = dirFromAngles(p.yaw, p.pitch);
+    const fx = -Math.sin(p.yaw);
+    const fz = -Math.cos(p.yaw);
+    let best: Player | null = null;
+    let bestT = range;
+    for (const q of this.players) {
+      if (!q.alive || q === p || q.team === p.team) continue;
+      const dx = q.pos.x - p.pos.x;
+      const dz = q.pos.z - p.pos.z;
+      const d = Math.hypot(dx, dz);
+      // Point blank counts if they're anywhere in front of you.
+      if (d > 0.01 && (dx * fx + dz * fz) / d < 0.3) continue;
+      const bb = bodyBox(q.pos, q.height, RADIUS + BLADE.fat);
+      bb.min.y -= BLADE.fat;
+      bb.max.y += BLADE.fat * 0.5;
+      const h = rayBox(eye, dir, bb, bestT);
+      if (!h) continue;
+      if (h.t > 0 && this.col.ray(eye, dir, h.t)) continue;
+      if (h.t === 0 && !this.col.clear(eye, this.center(q))) continue;
+      best = q;
+      bestT = h.t;
+    }
+    return best;
+  }
+
+  /** Is attacker a in victim q's rear arc (uplink spine exposed)? */
+  behind(a: Player, q: Player): boolean {
+    const dx = a.pos.x - q.pos.x;
+    const dz = a.pos.z - q.pos.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 1e-6) return false;
+    const fx = -Math.sin(q.yaw);
+    const fz = -Math.cos(q.yaw);
+    return (dx * fx + dz * fz) / d < -BLADE.lunge.backDot;
   }
 
   private releaseVolley(p: Player, tight: boolean): void {
@@ -593,16 +758,19 @@ export class World {
     return norm(add(d, add(scale(r, Math.cos(th) * a), scale(u, Math.sin(th) * a))));
   }
 
-  damage(victim: Player, amount: number, attacker: Player | null, kind: KillWeapon, head: boolean): void {
+  /** `pierce`: straight to integrity, past overshield and plating (the uplink spine). */
+  damage(victim: Player, amount: number, attacker: Player | null, kind: KillWeapon, head: boolean, pierce = false): void {
     if (!victim.alive || amount <= 0) return;
     if (attacker && attacker !== victim && attacker.team === victim.team) return;
     let a = amount;
-    if (victim.shield > 0) {
+    if (pierce) {
+      // skip the layers
+    } else if (victim.shield > 0) {
       const s = Math.min(victim.shield, a);
       victim.shield -= s;
       a -= s;
     }
-    if (victim.armour > 0) {
+    if (victim.armour > 0 && !pierce) {
       const s = Math.min(victim.armour, a * (2 / 3));
       victim.armour -= s;
       a -= s;
@@ -623,6 +791,8 @@ export class World {
     victim.deaths++;
     victim.respawnAt = this.time + RESPAWN_TIME;
     victim.load = 0;
+    victim.lungeT = 0;
+    victim.fanning = false;
     if (killer && killer !== victim) {
       killer.kills++;
       this.score[killer.team]++;
@@ -780,7 +950,7 @@ export class World {
       case 'hydra':
         return !p.has[W.Hydra] || p.ammo[W.Hydra] < WEAPONS[W.Hydra].maxAmmo;
       case 'ammo':
-        return WEAPONS.some((w, i) => p.has[i] && p.ammo[i] < w.maxAmmo);
+        return WEAPONS.some((w, i) => w.pickupAmmo > 0 && p.has[i] && p.ammo[i] < w.maxAmmo);
     }
   }
 

@@ -4,6 +4,7 @@
 
 import type { Difficulty } from '../src/sim/bot.ts';
 import { Match } from '../src/sim/match.ts';
+import { WEAPONS } from '../src/sim/weapons.ts';
 import { TEAM_NAMES, TICK } from '../src/sim/world.ts';
 
 const secs = Number(process.argv[2] ?? 180);
@@ -34,7 +35,7 @@ for (let i = 0; i < ticks; i++) {
     else if (e.type === 'dodge') dodges++;
     else if (e.type === 'fire') {
       shots++;
-      const k = ['carbine', 'scatter', 'hydra'][e.weapon] + (e.alt ? '-alt' : '');
+      const k = WEAPONS[e.weapon].id + (e.alt ? '-alt' : '');
       fired[k] = (fired[k] ?? 0) + 1;
     } else if (e.type === 'hit') {
       hits++;

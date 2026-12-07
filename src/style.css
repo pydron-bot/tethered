@@ -188,3 +188,10 @@ body.watching .weapon { bottom: 110px; }
   .settings { grid-template-columns: 1fr; }
   .killfeed { display: none; }
 }
+
+/* Kill confirm marker and weighted damage arcs (combat feedback). */
+.hitmarker.kill { width: 44px; height: 44px; }
+.hitmarker.kill::before { left: 20px; width: 4px; height: 44px; background: #ffb020; }
+.hitmarker.kill::after { top: 20px; height: 4px; width: 44px; background: #ffb020; }
+.hitmarker.kill.head::before, .hitmarker.kill.head::after { background: #ff3030; }
+.arc { animation: none; transition: opacity 0.1s; }
