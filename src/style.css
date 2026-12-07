@@ -195,3 +195,5 @@ body.watching .weapon { bottom: 110px; }
 .hitmarker.kill::after { top: 20px; height: 4px; width: 44px; background: #ffb020; }
 .hitmarker.kill.head::before, .hitmarker.kill.head::after { background: #ff3030; }
 .arc { animation: none; transition: opacity 0.1s; }
+.crosshair.reach::before, .crosshair.reach::after { background: #ffb020; }
+.crosshair.spine::before, .crosshair.spine::after { background: #ff3030; box-shadow: 0 0 6px #ff3030; }

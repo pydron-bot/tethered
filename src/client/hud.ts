@@ -1,7 +1,7 @@
 // DOM heads-up display. Damage reads as signal loss (static, tearing), not blood:
 // you're an operator watching a remote frame's feed.
 
-import { W, WEAPONS, CARBINE, PISTOL } from '../sim/weapons.ts';
+import { W, WEAPONS, CARBINE, PISTOL, BLADE } from '../sim/weapons.ts';
 import { RESPAWN_TIME, TEAM_NAMES, type GameEvent, type KillWeapon, type Player, type World } from '../sim/world.ts';
 import { TEAM_COLORS } from './models.ts';
 
@@ -41,6 +41,7 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 export class Hud {
   readonly root: HTMLElement;
   private hit: HTMLElement;
+  private cross: HTMLElement;
   private scoreL: HTMLElement;
   private scoreR: HTMLElement;
   private timer: HTMLElement;
@@ -84,7 +85,7 @@ export class Hud {
     this.noiseImg = this.noiseCtx.createImageData(192, 108);
     h('div', 'scanlines', root);
 
-    h('div', 'crosshair', root);
+    this.cross = h('div', 'crosshair', root);
     this.hit = h('div', 'hitmarker', root);
     this.dmgArcs = h('div', 'dmg-arcs', root);
 
@@ -269,6 +270,12 @@ export class Hud {
         else if (me.weapon === W.Pistol) this.wAlt.textContent = me.reloadT > 0 ? 'RELOADING…' : 'ALT: FAN FIRE · R RELOAD';
         else if (me.weapon === W.Blade) this.wAlt.textContent = me.lungeCd > 0 ? `LUNGE ${me.lungeCd.toFixed(1)}s` : 'ALT: LUNGE · BACKSTAB KILLS';
         else this.wAlt.textContent = me.load > 0 ? `LOADED ${'▮'.repeat(me.load)}${'▯'.repeat(3 - me.load)}` : 'ALT: HOLD TO LOAD';
+        // Blade: the crosshair lights up in reach, red when the spine is exposed to a lunge.
+        const inReach = me.weapon === W.Blade ? world.meleeTarget(me, BLADE.range) : null;
+        const lungeAt = me.weapon === W.Blade && !inReach && me.lungeCd <= 0 ? world.meleeTarget(me, BLADE.lunge.range + BLADE.lunge.speed * BLADE.lunge.time) : null;
+        const tgt = inReach ?? lungeAt;
+        this.cross.classList.toggle('reach', !!tgt);
+        this.cross.classList.toggle('spine', !!tgt && me.lungeCd <= 0 && world.behind(me, tgt));
         this.slots.forEach((el, i) => {
           el.classList.toggle('active', i === me.weapon);
           el.classList.toggle('none', !me.has[i]);
