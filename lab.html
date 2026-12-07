@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0b0c10" />
+    <title>TETHER · Balance lab</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b0c10'/%3E%3Cpath d='M6 8h20v4h-8v14h-4V12H6z' fill='%23ffb347'/%3E%3C/svg%3E" />
+  </head>
+  <body class="lab">
+    <header>
+      <span class="logo">TETHER</span> <span class="title">Balance lab</span>
+      <span class="sub">headless bot matches in Web Workers → balance numbers</span>
+      <a href="./" class="back">← game</a>
+    </header>
+    <div class="wrap">
+      <form id="cfg" class="cfg" autocomplete="off">
+        <fieldset>
+          <legend>Match</legend>
+          <label>Map <select id="f-map"></select></label>
+          <label>Team size <input id="f-size" type="number" min="1" max="8" step="1" /></label>
+          <label><span class="t0">Local 9</span> bots <select id="f-d0"><option>easy</option><option selected>normal</option><option>hard</option></select></label>
+          <label><span class="t1">Cassius Ore</span> bots <select id="f-d1"><option>easy</option><option selected>normal</option><option>hard</option></select></label>
+          <label>Length (s) <input id="f-len" type="number" min="10" max="1800" step="10" value="180" /></label>
+          <label>Score limit <input id="f-limit" type="number" min="1" step="1" placeholder="none" /></label>
+        </fieldset>
+        <fieldset>
+          <legend>Batch</legend>
+          <label>Matches <input id="f-n" type="number" min="1" max="1000" step="1" value="8" /></label>
+          <label>First seed <input id="f-seed" type="number" min="0" step="1" value="1" /></label>
+          <label>Workers <input id="f-workers" type="number" min="1" max="32" step="1" /></label>
+        </fieldset>
+        <fieldset>
+          <legend>Tuning</legend>
+          <label>A <select id="f-ta" class="tuning"></select></label>
+          <textarea id="f-ja" class="json hidden" rows="4" placeholder='{"carbine.damage": 12}'></textarea>
+          <div id="f-ia" class="tinfo"></div>
+          <label class="check"><input id="f-ab" type="checkbox" /> A/B: compare with B over the same seeds</label>
+          <div id="ab-b" class="hidden">
+            <label>B <select id="f-tb" class="tuning"></select></label>
+            <textarea id="f-jb" class="json hidden" rows="4" placeholder='{"carbine.damage": 12}'></textarea>
+            <div id="f-ib" class="tinfo"></div>
+          </div>
+        </fieldset>
+        <div class="run">
+          <button id="b-run" type="submit" class="primary">Run</button>
+          <button id="b-cancel" type="button" disabled>Cancel</button>
+        </div>
+        <div class="progress"><i id="p-bar"></i></div>
+        <div id="p-text" class="ptext">Ready.</div>
+        <div class="exports">
+          <button id="b-json" type="button" disabled>JSON</button>
+          <button id="b-csv" type="button" disabled>CSV</button>
+          <button id="b-copy" type="button" disabled>Copy summary</button>
+        </div>
+      </form>
+      <main>
+        <div id="results" class="results"><p class="empty">Pick a map and a batch, then Run. Each match is a full all-bot game played headless; a 180 s match on Ore Terminal takes ~10 s of CPU.</p></div>
+        <section id="heat-sec" class="card hidden">
+          <h2>Where frames die <small>top-down plan, boxes shaded by height</small></h2>
+          <div class="heat-ctl">
+            <select id="h-what"><option value="death">Deaths (victim position)</option><option value="kill">Kills (killer position)</option></select>
+            <select id="h-team"><option value="-1">Both teams</option><option value="0">Local 9 frames</option><option value="1">Cassius Ore frames</option></select>
+            <select id="h-var"></select>
+            <select id="h-weapon"><option value="-1">Any weapon</option></select>
+            <label>Cell <select id="h-cell"><option>1</option><option selected>2</option><option>3</option><option>4</option></select> m</label>
+            <span id="h-info" class="dim"></span>
+          </div>
+          <div class="heat-wrap"><canvas id="heat"></canvas><div id="h-tip" class="tip hidden"></div></div>
+        </section>
+      </main>
+    </div>
+    <script type="module" src="/src/lab/lab.ts"></script>
+  </body>
+</html>

@@ -17,6 +17,7 @@ import {
   scale,
   sub,
   v3,
+  type Box,
   type V3,
 } from './math.ts';
 import {
@@ -25,30 +26,34 @@ import {
   bodyBox,
   Collider,
   CROUCH_HEIGHT,
-  CROUCH_SPEED,
-  DODGE_RECOVER,
-  DODGE_SPEED,
-  DODGE_UP,
-  GRAVITY,
   HEIGHT,
-  JUMP_SPEED,
   RADIUS,
-  RUN_SPEED,
-  SLIDE_MIN_SPEED,
-  SLIDE_SPEED,
-  SLIDE_TIME,
-  WALL_DODGE_SPEED,
-  WALL_DODGE_UP,
+  MOVE,
 } from './physics.ts';
+import { MatchStats, type AnnounceKind, type FeatKind } from './feats.ts';
 import { Rng } from './rng.ts';
-import { CARBINE, HYDRA, SCATTER, SELF_DAMAGE, SWITCH_TIME, W, WEAPONS } from './weapons.ts';
+import { BLADE, CARBINE, HYDRA, PISTOL, SCATTER, W, WEAPONS, RULES } from './weapons.ts';
 
 export const TICK = 1 / 60;
-export const RESPAWN_TIME = 2.5;
-/** Fresh frames come out of the bay with some plating on. */
-export const SPAWN_ARMOUR = 50;
 export const TEAM_NAMES = ['Local 9', 'Cassius Ore'] as const;
 export const HEAD_DROP = 0.42;
+/** Half-width of the head hitbox. */
+export const HEAD_HALF = 0.26;
+
+/** Hitscan head box (the top HEAD_DROP of the frame). Also drawn by the hitbox overlay. */
+export function headBox(q: { pos: V3; height: number }): Box {
+  const top = q.pos.y + q.height;
+  return { min: { x: q.pos.x - HEAD_HALF, y: top - HEAD_DROP, z: q.pos.z - HEAD_HALF }, max: { x: q.pos.x + HEAD_HALF, y: top, z: q.pos.z + HEAD_HALF } };
+}
+
+/** Hitscan body box (below the head). */
+export function torsoBox(q: { pos: V3; height: number }): Box {
+  const top = q.pos.y + q.height;
+  return { min: { x: q.pos.x - RADIUS, y: q.pos.y, z: q.pos.z - RADIUS }, max: { x: q.pos.x + RADIUS, y: top - HEAD_DROP, z: q.pos.z + RADIUS } };
+}
+
+/** Projectiles hit a frame's whole box, padded by this much. */
+export const PROJECTILE_PAD = 0.15;
 
 /** Dodge directions, relative to where the frame faces. */
 export const Dodge = { None: 0, Forward: 1, Back: 2, Left: 3, Right: 4 } as const;
@@ -66,6 +71,8 @@ export interface Input {
   dodge: number;
   /** Weapon slot to switch to, or -1. */
   weapon: number;
+  /** Reload the Coil Pistol's magazine. */
+  reload: boolean;
 }
 
 export const idleInput = (yaw = 0, pitch = 0): Input => ({
@@ -79,9 +86,10 @@ export const idleInput = (yaw = 0, pitch = 0): Input => ({
   alt: false,
   dodge: 0,
   weapon: -1,
+  reload: false,
 });
 
-export type KillWeapon = 'carbine' | 'emp' | 'scatter' | 'slug' | 'hydra' | 'fall';
+export type KillWeapon = 'carbine' | 'emp' | 'scatter' | 'slug' | 'hydra' | 'fall' | 'pistol' | 'fan' | 'blade' | 'lunge' | 'spine';
 
 export interface Player {
   id: number;
@@ -125,6 +133,38 @@ export interface Player {
   prevJump: boolean;
   prevCrouch: boolean;
   prevAlt: boolean;
+  /** Coil Pistol: reload time left (0 = not reloading), and a fan-fire dump in progress. */
+  reloadT: number;
+  fanning: boolean;
+  /** Pulse Carbine spread bloom from sustained fire, 0..1 (CARBINE.bloom). */
+  bloom: number;
+  /** Arc Blade: time left in a lunge, and its cooldown. */
+  lungeT: number;
+  lungeCd: number;
+  /** Movement feel: buffered jump press, time since last on the ground, crouch pressed mid-air (slide on landing). */
+  jumpBufT: number;
+  airT: number;
+  slideQueued: boolean;
+  /** Dev-panel cheats (src/dev/cheats.ts). Undefined for every normal frame. */
+  cheat?: Cheats;
+}
+
+/** Per-frame dev cheats. Only the dev panel sets these, and only on the human's frame. */
+export interface Cheats {
+  /** Takes no damage (falling out of the map still kills). */
+  god: boolean;
+  /** Ammo topped up every tick (also keeps the pistol magazine full). */
+  infiniteAmmo: boolean;
+  /** Flies through walls: move along the view, Space up, C down; no gravity or collision. */
+  noclip: boolean;
+  /** Bots don't perceive this frame (it can still catch stray fire). */
+  ignored: boolean;
+}
+
+/** World-wide dev switches (the dev panel). All off in normal play. */
+export interface DevFlags {
+  /** Bots stop thinking (they stand idle; Match.step skips their brains). */
+  freezeBots: boolean;
 }
 
 export interface Projectile {
@@ -161,7 +201,13 @@ export type GameEvent =
   | { type: 'land'; p: number; speed: number }
   | { type: 'load'; p: number; n: number }
   | { type: 'bounce'; pos: V3 }
-  | { type: 'matchEnd'; winner: number };
+  | { type: 'reload'; p: number }
+  | { type: 'matchEnd'; winner: number }
+  // Feats (feats.ts): streaks, multi-kills, paybacks... and announcer moments.
+  | { type: 'feat'; p: number; feat: FeatKind; n: number; other: number }
+  | { type: 'announce'; what: AnnounceKind; team: number; n: number }
+  // Bot radio chatter (radio.ts).
+  | { type: 'radio'; p: number; text: string };
 
 export interface MatchSettings {
   teamSize: number;
@@ -170,7 +216,7 @@ export interface MatchSettings {
   seed: number;
 }
 
-export const DEFAULT_SETTINGS: MatchSettings = { teamSize: 4, scoreLimit: 40, timeLimit: 600, seed: 1 };
+export const DEFAULT_SETTINGS: MatchSettings = { teamSize: 8, scoreLimit: 80, timeLimit: 600, seed: 1 };
 
 export class World {
   readonly map: GameMap;
@@ -186,6 +232,10 @@ export class World {
   score = [0, 0];
   over = false;
   winner = -1;
+  /** Streaks, multi-kills and debrief numbers (feats.ts). */
+  readonly stats = new MatchStats();
+  /** Dev-panel switches (see DevFlags); per-frame cheats live on Player.cheat. */
+  readonly dev: DevFlags = { freezeBots: false };
   private nextProj = 1;
 
   constructor(map: GameMap, settings: Partial<MatchSettings> = {}) {
@@ -215,8 +265,8 @@ export class World {
       armour: 0,
       shield: 0,
       weapon: W.Carbine,
-      has: [true, true, false],
-      ammo: [0, 0, 0],
+      has: [true, true, false, true, true],
+      ammo: [0, 0, 0, 0, 0],
       switchT: 0,
       refireT: 0,
       empT: 0,
@@ -239,6 +289,14 @@ export class World {
       prevJump: false,
       prevCrouch: false,
       prevAlt: false,
+      reloadT: 0,
+      fanning: false,
+      bloom: 0,
+      lungeT: 0,
+      lungeCd: 0,
+      jumpBufT: 0,
+      airT: 0,
+      slideQueued: false,
     };
     this.players.push(p);
     this.spawn(p);
@@ -273,6 +331,7 @@ export class World {
     this.stepProjectiles(dt);
     this.stepPickups(dt);
     if (this.time >= this.settings.timeLimit) this.endMatch();
+    this.stats.process(this);
   }
 
   // ---------------------------------------------------------------- players
@@ -301,10 +360,18 @@ export class World {
     p.height = HEIGHT;
     p.alive = true;
     p.health = 100;
-    p.armour = SPAWN_ARMOUR;
+    p.armour = RULES.spawnArmour;
     p.shield = 0;
-    p.has = [true, true, false];
+    p.has = [true, true, false, true, true];
     p.ammo = WEAPONS.map((w) => w.spawnAmmo);
+    p.reloadT = 0;
+    p.fanning = false;
+    p.bloom = 0;
+    p.lungeT = 0;
+    p.lungeCd = 0;
+    p.jumpBufT = 0;
+    p.airT = 0;
+    p.slideQueued = false;
     p.weapon = W.Carbine;
     p.switchT = 0;
     p.refireT = 0;
@@ -330,19 +397,29 @@ export class World {
     }
     p.yaw = inp.yaw;
     p.pitch = clamp(inp.pitch, -1.5, 1.5);
+    if (p.cheat) {
+      this.applyCheats(p);
+      if (p.cheat.noclip) {
+        this.stepNoclip(p, inp, dt);
+        return;
+      }
+    }
     p.dodgeCd -= dt;
     p.recoverT -= dt;
     p.scrambleT -= dt;
     if (p.shield > 0) p.shield = Math.max(0, p.shield - 2 * dt);
 
-    // Crouch and slide.
+    // Crouch and slide. Crouch pressed in the air slides on landing, keeping the fall's speed.
     const hs = Math.hypot(p.vel.x, p.vel.z);
-    if (inp.crouch && !p.prevCrouch && p.onGround && hs > SLIDE_MIN_SPEED) {
-      p.slideT = SLIDE_TIME;
-      const s = Math.max(hs, SLIDE_SPEED) / hs;
+    if (inp.crouch && !p.prevCrouch && !p.onGround) p.slideQueued = true;
+    if (!inp.crouch) p.slideQueued = false;
+    if (inp.crouch && (!p.prevCrouch || p.slideQueued) && p.onGround && hs > MOVE.slideMinSpeed && p.lungeT <= 0) {
+      p.slideT = MOVE.slideTime;
+      p.slideQueued = false;
+      const s = Math.max(hs, MOVE.slideSpeed) / hs;
       p.vel.x *= s;
       p.vel.z *= s;
-    }
+    } else if (p.onGround) p.slideQueued = false;
     if (!inp.crouch) p.slideT = 0;
     if (p.slideT > 0) p.slideT -= dt;
     const wantCrouch = inp.crouch;
@@ -360,15 +437,21 @@ export class World {
     }
     const sy = Math.sin(p.yaw);
     const cy = Math.cos(p.yaw);
-    const speed = crouched && p.slideT <= 0 ? CROUCH_SPEED : RUN_SPEED;
+    const speed = crouched && p.slideT <= 0 ? MOVE.crouchSpeed : MOVE.run;
     const wishX = (-sy * mz + cy * mx) * speed;
     const wishZ = (-cy * mz - sy * mx) * speed;
 
-    // Jump.
-    if (inp.jump && !p.prevJump && p.onGround && p.recoverT <= 0) {
-      p.vel.y = JUMP_SPEED;
+    // Jump: a press just before landing still counts (buffer), and so does one just
+    // after running off a ledge (coyote time).
+    p.airT = p.onGround ? 0 : p.airT + dt;
+    p.jumpBufT = inp.jump && !p.prevJump ? MOVE.jumpBuffer : p.jumpBufT - dt;
+    const canJump = p.onGround || (p.airT < MOVE.coyoteTime && p.vel.y <= 0);
+    if (p.jumpBufT > 0 && canJump && p.recoverT <= 0) {
+      p.vel.y = MOVE.jump;
       p.onGround = false;
       p.slideT = 0;
+      p.jumpBufT = 0;
+      p.airT = MOVE.coyoteTime;
       this.events.push({ type: 'jump', p: p.id });
     }
 
@@ -383,18 +466,19 @@ export class World {
       const dx = -sy * lz + cy * lx;
       const dz = -cy * lz - sy * lx;
       if (p.onGround && p.recoverT <= 0) {
-        p.vel.x = dx * DODGE_SPEED;
-        p.vel.z = dz * DODGE_SPEED;
-        p.vel.y = DODGE_UP;
+        p.vel.x = dx * MOVE.dodge;
+        p.vel.z = dz * MOVE.dodge;
+        p.vel.y = MOVE.dodgeUp;
         p.onGround = false;
         p.dodging = true;
         p.slideT = 0;
+        p.airT = MOVE.coyoteTime;
         p.dodgeCd = 0.35;
         this.events.push({ type: 'dodge', p: p.id, wall: false });
       } else if (!p.onGround && !p.wallDodged && this.col.wallNear(p.pos, p.height, -dx, -dz)) {
-        p.vel.x = dx * WALL_DODGE_SPEED;
-        p.vel.z = dz * WALL_DODGE_SPEED;
-        p.vel.y = WALL_DODGE_UP;
+        p.vel.x = dx * MOVE.wallDodge;
+        p.vel.z = dz * MOVE.wallDodge;
+        p.vel.y = MOVE.wallDodgeUp;
         p.dodging = true;
         p.wallDodged = true;
         p.dodgeCd = 0.35;
@@ -402,13 +486,19 @@ export class World {
       }
     }
 
-    accelerate(p, wishX, wishZ, dt, p.slideT > 0 && p.onGround);
-    if (!p.onGround) p.vel.y -= GRAVITY * dt;
+    accelerate(p, wishX, wishZ, dt, p.slideT > 0 && p.onGround, crouched ? MOVE.crouchAccel : undefined);
+    if (p.lungeT > 0) {
+      // Arc Blade lunge: a short committed dash along where you look.
+      p.vel.x = -sy * BLADE.lunge.speed;
+      p.vel.z = -cy * BLADE.lunge.speed;
+      p.slideT = 0;
+    }
+    if (!p.onGround) p.vel.y -= MOVE.gravity * dt;
     const wasGround = p.onGround;
     const vy = p.vel.y;
     this.col.move(p, dt);
     if (!wasGround && p.onGround) {
-      if (p.dodging) p.recoverT = DODGE_RECOVER;
+      if (p.dodging) p.recoverT = MOVE.dodgeRecover;
       p.dodging = false;
       p.wallDodged = false;
       if (vy < -6) this.events.push({ type: 'land', p: p.id, speed: -vy });
@@ -430,25 +520,66 @@ export class World {
     p.prevAlt = inp.alt;
   }
 
+  /** Dev cheats that act every tick (god mode is checked in damage()). */
+  private applyCheats(p: Player): void {
+    if (p.cheat!.infiniteAmmo) {
+      for (let i = 0; i < WEAPONS.length; i++) if (p.has[i]) p.ammo[i] = Math.max(p.ammo[i], WEAPONS[i].maxAmmo);
+      p.reloadT = 0;
+    }
+  }
+
+  /** Dev noclip: fly along the view through everything; weapons still work. */
+  private stepNoclip(p: Player, inp: Input, dt: number): void {
+    const d = dirFromAngles(p.yaw, p.pitch);
+    const sy = Math.sin(p.yaw);
+    const cy = Math.cos(p.yaw);
+    const speed = MOVE.run * (inp.dodge ? 4 : 2);
+    const up = (inp.jump ? 1 : 0) - (inp.crouch ? 1 : 0);
+    p.vel = {
+      x: (d.x * inp.mz + cy * inp.mx) * speed,
+      y: (d.y * inp.mz + up) * speed,
+      z: (d.z * inp.mz - sy * inp.mx) * speed,
+    };
+    p.pos = add(p.pos, scale(p.vel, dt));
+    p.onGround = false;
+    p.height = HEIGHT;
+    p.slideT = 0;
+    p.lungeT = 0;
+    p.prevJump = inp.jump;
+    p.prevCrouch = inp.crouch;
+    this.stepWeapon(p, inp, dt);
+    p.prevAlt = inp.alt;
+  }
+
+  /** Can p switch to (and use) weapon w? The pistol reloads itself and the blade never runs dry. */
+  usable(p: Player, w: number): boolean {
+    if (!p.has[w]) return false;
+    return w === W.Pistol || w === W.Blade || p.ammo[w] > 0;
+  }
+
   private stepWeapon(p: Player, inp: Input, dt: number): void {
     p.refireT = Math.max(-dt, p.refireT - dt);
     p.empT -= dt;
+    p.bloom = Math.max(0, p.bloom - CARBINE.bloom.decay * dt);
     p.switchT -= dt;
+    p.lungeCd -= dt;
+    this.stepSidearms(p, inp, dt);
 
     // Switch on request, or automatically when empty.
     let want = inp.weapon;
-    if (want < 0 && p.ammo[p.weapon] <= 0 && p.load === 0) {
-      for (const w of [W.Carbine, W.Scatter, W.Hydra]) {
-        if (p.has[w] && p.ammo[w] > 0) {
+    if (want < 0 && !this.usable(p, p.weapon) && p.load === 0) {
+      for (const w of [W.Carbine, W.Scatter, W.Hydra, W.Pistol]) {
+        if (this.usable(p, w)) {
           want = w;
           break;
         }
       }
     }
-    if (want >= 0 && want !== p.weapon && p.has[want] && p.ammo[want] > 0 && p.load === 0) {
+    if (want >= 0 && want < WEAPONS.length && want !== p.weapon && this.usable(p, want) && p.load === 0 && p.lungeT <= 0) {
       p.weapon = want;
-      p.switchT = SWITCH_TIME;
+      p.switchT = WEAPONS[want].draw ?? RULES.switchTime;
       p.refireT = Math.max(p.refireT, 0);
+      p.fanning = false;
     }
     if (p.switchT > 0) return;
 
@@ -457,7 +588,9 @@ export class World {
         p.ammo[W.Carbine]--;
         p.refireT += CARBINE.refire;
         this.fired(p, W.Carbine, false);
-        this.hitscan(p, CARBINE.damage, CARBINE.spread, CARBINE.headMult, CARBINE.range, 'carbine', 0, W.Carbine, false);
+        const b = CARBINE.bloom;
+        this.hitscan(p, CARBINE.damage, CARBINE.spread + p.bloom * b.spread, CARBINE.headMult, CARBINE.range, 'carbine', 0, W.Carbine, false, CARBINE.falloff);
+        p.bloom = Math.min(1, p.bloom + b.add);
       }
       const e = CARBINE.emp;
       if (inp.alt && p.empT <= 0 && p.ammo[W.Carbine] >= e.cost) {
@@ -482,6 +615,22 @@ export class World {
         p.refireT += s.refire;
         this.fired(p, W.Scatter, true);
         this.hitscan(p, s.damage, s.spread, s.headMult, s.range, 'slug', s.knockback, W.Scatter, true);
+      }
+    } else if (p.weapon === W.Pistol) {
+      this.stepPistol(p, inp);
+    } else if (p.weapon === W.Blade) {
+      if (p.lungeT > 0) {
+        // Mid-lunge: the stab lands in stepSidearms.
+      } else if (inp.alt && !p.prevAlt && p.lungeCd <= 0 && p.refireT <= 0) {
+        p.lungeT = BLADE.lunge.time;
+        p.lungeCd = BLADE.lunge.cooldown;
+        p.refireT = Math.max(p.refireT, BLADE.lunge.time);
+        this.fired(p, W.Blade, true);
+      } else if (inp.fire && p.refireT <= 0) {
+        p.refireT += BLADE.refire;
+        this.fired(p, W.Blade, false);
+        const q = this.meleeTarget(p, BLADE.range);
+        if (q) this.damage(q, BLADE.damage, p, 'blade', false);
       }
     } else {
       // Hydra: alt loads (up to 3), releasing alt fires the volley.
@@ -508,6 +657,107 @@ export class World {
         this.launch(p, 'rocket', scale(dirFromAngles(p.yaw, p.pitch), HYDRA.speed));
       }
     }
+  }
+
+  /** Pistol reloads (also holstered) and blade lunges in flight. */
+  private stepSidearms(p: Player, inp: Input, dt: number): void {
+    if (p.reloadT > 0) {
+      p.reloadT -= dt;
+      if (p.reloadT <= 0) {
+        p.reloadT = 0;
+        p.ammo[W.Pistol] = PISTOL.mag;
+      }
+    } else if (p.ammo[W.Pistol] < PISTOL.mag) {
+      const held = p.weapon === W.Pistol && p.switchT <= 0;
+      // Empty, asked for, or quietly in the holster.
+      if (!held || (!p.fanning && (p.ammo[W.Pistol] <= 0 || inp.reload))) {
+        p.reloadT = PISTOL.reload;
+        p.fanning = false;
+        if (held) this.events.push({ type: 'reload', p: p.id });
+      }
+    }
+    if (p.lungeT > 0) {
+      p.lungeT -= dt;
+      if (p.lungeT <= 0) {
+        // A whiffed lunge ends at run speed: it's a stab, not a long jump.
+        const hs = Math.hypot(p.vel.x, p.vel.z);
+        if (hs > MOVE.run) {
+          p.vel.x *= MOVE.run / hs;
+          p.vel.z *= MOVE.run / hs;
+        }
+      }
+      const q = this.meleeTarget(p, BLADE.lunge.range);
+      if (q) {
+        p.lungeT = 0;
+        // Stop short instead of flying through them.
+        p.vel.x *= 0.25;
+        p.vel.z *= 0.25;
+        if (this.behind(p, q)) this.damage(q, q.health, p, 'spine', false, true);
+        else this.damage(q, BLADE.lunge.damage, p, 'lunge', false);
+      }
+    }
+  }
+
+  private stepPistol(p: Player, inp: Input): void {
+    if (p.reloadT > 0) return;
+    if (inp.alt && !p.prevAlt && p.ammo[W.Pistol] > 0) p.fanning = true;
+    if (p.fanning) {
+      const f = PISTOL.fan;
+      if (p.refireT <= 0 && p.ammo[W.Pistol] > 0) {
+        p.ammo[W.Pistol]--;
+        p.refireT += f.refire;
+        this.fired(p, W.Pistol, true);
+        this.hitscan(p, f.damage, f.spread, f.headMult, PISTOL.range, 'fan', 0, W.Pistol, true);
+      }
+      if (p.ammo[W.Pistol] <= 0) {
+        p.fanning = false;
+        p.refireT = Math.max(p.refireT, 0.15);
+      }
+    } else if (inp.fire && p.refireT <= 0 && p.ammo[W.Pistol] > 0) {
+      p.ammo[W.Pistol]--;
+      p.refireT += PISTOL.refire;
+      this.fired(p, W.Pistol, false);
+      this.hitscan(p, PISTOL.damage, PISTOL.spread, PISTOL.headMult, PISTOL.range, 'pistol', 0, W.Pistol, false);
+    }
+  }
+
+  /** The enemy the blade would connect with: along the view, within reach, in front, nothing in between. */
+  meleeTarget(p: Player, range: number): Player | null {
+    const eye = this.eye(p);
+    const dir = dirFromAngles(p.yaw, p.pitch);
+    const fx = -Math.sin(p.yaw);
+    const fz = -Math.cos(p.yaw);
+    let best: Player | null = null;
+    let bestT = range;
+    for (const q of this.players) {
+      if (!q.alive || q === p || q.team === p.team) continue;
+      const dx = q.pos.x - p.pos.x;
+      const dz = q.pos.z - p.pos.z;
+      const d = Math.hypot(dx, dz);
+      // Point blank counts if they're anywhere in front of you.
+      if (d > 0.01 && (dx * fx + dz * fz) / d < 0.3) continue;
+      const bb = bodyBox(q.pos, q.height, RADIUS + BLADE.fat);
+      bb.min.y -= BLADE.fat;
+      bb.max.y += BLADE.fat * 0.5;
+      const h = rayBox(eye, dir, bb, bestT);
+      if (!h) continue;
+      if (h.t > 0 && this.col.ray(eye, dir, h.t)) continue;
+      if (h.t === 0 && !this.col.clear(eye, this.center(q))) continue;
+      best = q;
+      bestT = h.t;
+    }
+    return best;
+  }
+
+  /** Is attacker a in victim q's rear arc (uplink spine exposed)? */
+  behind(a: Player, q: Player): boolean {
+    const dx = a.pos.x - q.pos.x;
+    const dz = a.pos.z - q.pos.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 1e-6) return false;
+    const fx = -Math.sin(q.yaw);
+    const fz = -Math.cos(q.yaw);
+    return (dx * fx + dz * fz) / d < -BLADE.lunge.backDot;
   }
 
   private releaseVolley(p: Player, tight: boolean): void {
@@ -540,6 +790,7 @@ export class World {
     knockback: number,
     weapon: number,
     alt: boolean,
+    falloff?: { start: number; end: number; min: number },
   ): void {
     const eye = this.eye(p);
     const dir = this.spreadDir(dirFromAngles(p.yaw, p.pitch), spread);
@@ -549,12 +800,8 @@ export class World {
     let head = false;
     for (const q of this.players) {
       if (!q.alive || q === p || q.team === p.team) continue;
-      const top = q.pos.y + q.height;
-      const hb = { min: { x: q.pos.x - 0.26, y: top - HEAD_DROP, z: q.pos.z - 0.26 }, max: { x: q.pos.x + 0.26, y: top, z: q.pos.z + 0.26 } };
-      const bb = {
-        min: { x: q.pos.x - RADIUS, y: q.pos.y, z: q.pos.z - RADIUS },
-        max: { x: q.pos.x + RADIUS, y: top - HEAD_DROP, z: q.pos.z + RADIUS },
-      };
+      const hb = headBox(q);
+      const bb = torsoBox(q);
       const h1 = rayBox(eye, dir, hb, maxT);
       if (h1) {
         maxT = h1.t;
@@ -577,7 +824,12 @@ export class World {
         victim.vel.y += Math.max(0, dir.y * knockback) + 3;
         victim.onGround = false;
       }
-      this.damage(victim, damage * (head ? headMult : 1), p, kind, head);
+      let dmg = damage * (head ? headMult : 1);
+      if (falloff && maxT > falloff.start) {
+        const k = Math.min(1, (maxT - falloff.start) / Math.max(1e-6, falloff.end - falloff.start));
+        dmg *= 1 - k * (1 - falloff.min);
+      }
+      this.damage(victim, dmg, p, kind, head);
     } else if (wall) {
       this.events.push({ type: 'impact', pos: end, normal: wall.normal, weapon });
     }
@@ -593,16 +845,20 @@ export class World {
     return norm(add(d, add(scale(r, Math.cos(th) * a), scale(u, Math.sin(th) * a))));
   }
 
-  damage(victim: Player, amount: number, attacker: Player | null, kind: KillWeapon, head: boolean): void {
+  /** `pierce`: straight to integrity, past overshield and plating (the uplink spine). */
+  damage(victim: Player, amount: number, attacker: Player | null, kind: KillWeapon, head: boolean, pierce = false): void {
     if (!victim.alive || amount <= 0) return;
     if (attacker && attacker !== victim && attacker.team === victim.team) return;
+    if (victim.cheat?.god) return;
     let a = amount;
-    if (victim.shield > 0) {
+    if (pierce) {
+      // skip the layers
+    } else if (victim.shield > 0) {
       const s = Math.min(victim.shield, a);
       victim.shield -= s;
       a -= s;
     }
-    if (victim.armour > 0) {
+    if (victim.armour > 0 && !pierce) {
       const s = Math.min(victim.armour, a * (2 / 3));
       victim.armour -= s;
       a -= s;
@@ -617,13 +873,22 @@ export class World {
     if (victim.health <= 0) this.kill(victim, attacker, kind, head);
   }
 
-  private kill(victim: Player, killer: Player | null, weapon: KillWeapon, head: boolean): void {
+  /** Dev panel: kill a frame outright without touching the score (it respawns as usual). */
+  devKill(victim: Player): void {
+    if (victim.alive) this.kill(victim, null, 'fall', false, false);
+  }
+
+  private kill(victim: Player, killer: Player | null, weapon: KillWeapon, head: boolean, scored = true): void {
     victim.alive = false;
     victim.health = 0;
     victim.deaths++;
-    victim.respawnAt = this.time + RESPAWN_TIME;
+    victim.respawnAt = this.time + RULES.respawnTime;
     victim.load = 0;
-    if (killer && killer !== victim) {
+    victim.lungeT = 0;
+    victim.fanning = false;
+    if (!scored) {
+      // dev kill: no score change
+    } else if (killer && killer !== victim) {
       killer.kills++;
       this.score[killer.team]++;
     } else {
@@ -662,7 +927,7 @@ export class World {
       if (pr.dead) continue;
       pr.prev = copy(pr.pos);
       pr.age += dt;
-      if (pr.kind === 'emp') pr.vel.y -= GRAVITY * dt;
+      if (pr.kind === 'emp') pr.vel.y -= MOVE.gravity * dt;
       const stepLen = Math.hypot(pr.vel.x, pr.vel.y, pr.vel.z) * dt;
       const d = norm(pr.vel);
       const wall = this.col.ray(pr.pos, d, stepLen);
@@ -671,7 +936,7 @@ export class World {
       for (const q of this.players) {
         if (!q.alive || q.id === pr.owner) continue;
         if (pr.kind === 'emp' && q.team === pr.team) continue;
-        const bb = bodyBox(q.pos, q.height, RADIUS + 0.15);
+        const bb = bodyBox(q.pos, q.height, RADIUS + PROJECTILE_PAD);
         const h = rayBox(pr.pos, d, bb, tHit);
         if (h) {
           tHit = h.t;
@@ -727,7 +992,7 @@ export class World {
         q.shield = 0;
         q.armour = Math.max(0, q.armour - e.armourStrip);
         q.scrambleT = Math.max(q.scrambleT, e.scramble * (self ? 0.5 : 1));
-        this.damage(q, e.damage * f * (self ? SELF_DAMAGE : 1), owner, 'emp', false);
+        this.damage(q, e.damage * f * (self ? RULES.selfDamage : 1), owner, 'emp', false);
       } else {
         if (!self) {
           const away = norm(sub(this.center(q), pos));
@@ -737,7 +1002,7 @@ export class World {
           q.vel.y += Math.max(0, away.y) * k + k * 0.35;
           q.onGround = false;
         }
-        this.damage(q, HYDRA.damage * f * (self ? SELF_DAMAGE : 1), owner, 'hydra', false);
+        this.damage(q, HYDRA.damage * f * (self ? RULES.selfDamage : 1), owner, 'hydra', false);
       }
     }
   }
@@ -780,7 +1045,7 @@ export class World {
       case 'hydra':
         return !p.has[W.Hydra] || p.ammo[W.Hydra] < WEAPONS[W.Hydra].maxAmmo;
       case 'ammo':
-        return WEAPONS.some((w, i) => p.has[i] && p.ammo[i] < w.maxAmmo);
+        return WEAPONS.some((w, i) => w.pickupAmmo > 0 && p.has[i] && p.ammo[i] < w.maxAmmo);
     }
   }
 

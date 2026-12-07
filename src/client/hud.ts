@@ -1,8 +1,9 @@
 // DOM heads-up display. Damage reads as signal loss (static, tearing), not blood:
 // you're an operator watching a remote frame's feed.
 
-import { W, WEAPONS, CARBINE } from '../sim/weapons.ts';
-import { RESPAWN_TIME, TEAM_NAMES, type GameEvent, type KillWeapon, type Player, type World } from '../sim/world.ts';
+import { W, WEAPONS, CARBINE, PISTOL, BLADE, RULES } from '../sim/weapons.ts';
+import { TEAM_NAMES, type GameEvent, type KillWeapon, type Player, type World } from '../sim/world.ts';
+import { renderDebrief } from './debrief.ts';
 import { TEAM_COLORS } from './models.ts';
 
 const KILL_LABEL: Record<KillWeapon, string> = {
@@ -12,6 +13,11 @@ const KILL_LABEL: Record<KillWeapon, string> = {
   slug: 'SLUG',
   hydra: 'HYDRA',
   fall: 'FELL',
+  pistol: 'COIL',
+  fan: 'FAN FIRE',
+  blade: 'BLADE',
+  lunge: 'LUNGE',
+  spine: 'SPINE CUT',
 };
 
 const PICKUP_LABEL: Record<string, string> = {
@@ -36,6 +42,7 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 export class Hud {
   readonly root: HTMLElement;
   private hit: HTMLElement;
+  private cross: HTMLElement;
   private scoreL: HTMLElement;
   private scoreR: HTMLElement;
   private timer: HTMLElement;
@@ -58,6 +65,8 @@ export class Hud {
   private noiseCtx: CanvasRenderingContext2D;
   private noiseImg: ImageData;
   private hitT = 0;
+  /** Directional damage arcs: they keep pointing at whoever hit you as you turn. */
+  private arcs: { el: HTMLElement; from: number; x: number; z: number; t: number }[] = [];
   private toastT = 0;
   private hurtFlash = 0;
   private killedBy = '';
@@ -77,7 +86,7 @@ export class Hud {
     this.noiseImg = this.noiseCtx.createImageData(192, 108);
     h('div', 'scanlines', root);
 
-    h('div', 'crosshair', root);
+    this.cross = h('div', 'crosshair', root);
     this.hit = h('div', 'hitmarker', root);
     this.dmgArcs = h('div', 'dmg-arcs', root);
 
@@ -128,6 +137,7 @@ export class Hud {
     this.killedBy = '';
     this.center.innerHTML = '';
     this.dmgArcs.innerHTML = '';
+    this.arcs = [];
   }
 
   consume(events: GameEvent[], world: World, me: number): void {
@@ -140,28 +150,32 @@ export class Hud {
           this.killedBy = k && k.id !== me ? `${esc(k.name)} · ${KILL_LABEL[e.weapon]}${e.head ? ' · HEADSHOT' : ''}` : 'Self-inflicted';
           this.streak = 0;
         } else if (e.killer === me) {
+          // Kill confirm: a bigger, longer marker than a hit.
+          this.hitT = 0.4;
+          this.hit.classList.add('kill');
+          this.hit.classList.toggle('head', e.head);
           this.streak++;
           const now = world.time;
           this.multi = now - this.lastKillT < 3 ? this.multi + 1 : 1;
           this.lastKillT = now;
-          const msg =
-            this.multi >= 3 ? 'TRIPLE BREAK' : this.multi === 2 ? 'DOUBLE BREAK' : this.streak === 5 ? 'LINK BREAKER · 5 STREAK' : this.streak === 10 ? 'UNSTOPPABLE · 10 STREAK' : e.head ? 'HEADSHOT' : `LINK SEVERED: ${esc(v.name)}`;
-          this.flashToast(msg, e.head || this.multi >= 2 ? 'big' : '');
+          // Streaks, multi-kills and headshots get the announcer (callouts.ts).
+          this.flashToast(`LINK SEVERED: ${esc(v.name)}`, '');
         }
       } else if (e.type === 'hit') {
-        if (e.attacker === me && e.victim !== me) {
+        if (e.attacker === me && e.victim !== me && !this.hit.classList.contains('kill')) {
           this.hitT = 0.15;
           this.hit.classList.toggle('head', e.head);
         }
         if (e.victim === me) {
           this.hurtFlash = Math.min(1, this.hurtFlash + e.damage / 60);
-          if (e.attacker >= 0 && e.attacker !== me) this.addArc(world, world.players[me], world.players[e.attacker]);
+          if (e.attacker >= 0 && e.attacker !== me) this.addArc(world.players[e.attacker], e.damage);
         }
       } else if (e.type === 'pickup' && e.p === me) {
         this.flashToast(PICKUP_LABEL[e.kind], 'pickup');
       } else if (e.type === 'spawn' && e.p === me) {
         this.killedBy = '';
         this.dmgArcs.innerHTML = '';
+        this.arcs = [];
       }
     }
   }
@@ -170,6 +184,7 @@ export class Hud {
     const name = (p: Player) => `<span style="color:${TEAM_COLORS[p.team].css}">${esc(p.name)}</span>`;
     const row = document.createElement('div');
     row.className = 'feedrow';
+    row.dataset.killer = String(k ? k.id : -1);
     row.innerHTML = k && k !== v ? `${name(k)} <em>${KILL_LABEL[weapon]}${head ? ' ◎' : ''}</em> ${name(v)}` : `${name(v)} <em>${weapon === 'fall' ? 'FELL' : 'SELF'}</em>`;
     this.feed.prepend(row);
     while (this.feed.children.length > 6) this.feed.lastChild!.remove();
@@ -177,17 +192,41 @@ export class Hud {
     setTimeout(() => row.remove(), 6000);
   }
 
-  private addArc(world: World, me: Player, from: Player): void {
-    const a = document.createElement('div');
-    a.className = 'arc';
-    const dx = from.pos.x - me.pos.x;
-    const dz = from.pos.z - me.pos.z;
-    const world_ang = Math.atan2(-dx, -dz);
-    const rel = world_ang - me.yaw;
-    a.style.transform = `translate(-50%,-50%) rotate(${-rel}rad)`;
-    this.dmgArcs.appendChild(a);
-    setTimeout(() => a.remove(), 900);
-    void world;
+  private addArc(from: Player, damage: number): void {
+    // One arc per attacker: a fresh hit refreshes it.
+    let arc = this.arcs.find((a) => a.from === from.id);
+    if (!arc) {
+      const el = document.createElement('div');
+      el.className = 'arc';
+      this.dmgArcs.appendChild(el);
+      arc = { el, from: from.id, x: 0, z: 0, t: 0 };
+      this.arcs.push(arc);
+    }
+    arc.x = from.pos.x;
+    arc.z = from.pos.z;
+    arc.t = 1.1;
+    arc.el.style.borderTopWidth = `${Math.round(4 + Math.min(1, damage / 50) * 6)}px`;
+  }
+
+  private updateArcs(world: World, me: Player | null, dt: number): void {
+    for (let i = this.arcs.length - 1; i >= 0; i--) {
+      const a = this.arcs[i];
+      a.t -= dt;
+      if (a.t <= 0 || !me) {
+        a.el.remove();
+        this.arcs.splice(i, 1);
+        continue;
+      }
+      // Follow the attacker while they're alive (you know roughly where the shots come from).
+      const src = world.players[a.from];
+      if (src && src.alive) {
+        a.x = src.pos.x;
+        a.z = src.pos.z;
+      }
+      const rel = Math.atan2(-(a.x - me.pos.x), -(a.z - me.pos.z)) - me.yaw;
+      a.el.style.transform = `translate(-50%,-50%) rotate(${-rel}rad)`;
+      a.el.style.opacity = Math.min(1, a.t / 0.5).toFixed(2);
+    }
   }
 
   private flashToast(msg: string, cls: string): void {
@@ -207,6 +246,8 @@ export class Hud {
 
     this.hitT -= dt;
     this.hit.classList.toggle('show', this.hitT > 0);
+    if (this.hitT <= 0) this.hit.classList.remove('kill');
+    this.updateArcs(world, me, dt);
     this.toastT -= dt;
     if (this.toastT <= 0) this.toast.classList.remove('show');
 
@@ -224,14 +265,22 @@ export class Hud {
         this.shBar.style.width = `${me.shield}%`;
         const wd = WEAPONS[me.weapon];
         this.wName.textContent = wd.name.toUpperCase();
-        this.wAmmo.textContent = String(me.ammo[me.weapon]);
+        this.wAmmo.textContent = me.weapon === W.Blade ? '∞' : me.weapon === W.Pistol ? `${me.ammo[W.Pistol]}/${PISTOL.mag}` : String(me.ammo[me.weapon]);
         if (me.weapon === W.Carbine) this.wAlt.textContent = me.empT > 0 ? `EMP ${me.empT.toFixed(1)}s` : me.ammo[W.Carbine] >= CARBINE.emp.cost ? 'EMP READY' : 'EMP —';
         else if (me.weapon === W.Scatter) this.wAlt.textContent = 'ALT: BREACH SLUG';
+        else if (me.weapon === W.Pistol) this.wAlt.textContent = me.reloadT > 0 ? 'RELOADING…' : 'ALT: FAN FIRE · R RELOAD';
+        else if (me.weapon === W.Blade) this.wAlt.textContent = me.lungeCd > 0 ? `LUNGE ${me.lungeCd.toFixed(1)}s` : 'ALT: LUNGE · BACKSTAB KILLS';
         else this.wAlt.textContent = me.load > 0 ? `LOADED ${'▮'.repeat(me.load)}${'▯'.repeat(3 - me.load)}` : 'ALT: HOLD TO LOAD';
+        // Blade: the crosshair lights up in reach, red when the spine is exposed to a lunge.
+        const inReach = me.weapon === W.Blade ? world.meleeTarget(me, BLADE.range) : null;
+        const lungeAt = me.weapon === W.Blade && !inReach && me.lungeCd <= 0 ? world.meleeTarget(me, BLADE.lunge.range + BLADE.lunge.speed * BLADE.lunge.time) : null;
+        const tgt = inReach ?? lungeAt;
+        this.cross.classList.toggle('reach', !!tgt);
+        this.cross.classList.toggle('spine', !!tgt && me.lungeCd <= 0 && world.behind(me, tgt));
         this.slots.forEach((el, i) => {
           el.classList.toggle('active', i === me.weapon);
           el.classList.toggle('none', !me.has[i]);
-          el.querySelector('i')!.textContent = me.has[i] ? String(me.ammo[i]) : '';
+          el.querySelector('i')!.textContent = me.has[i] && i !== W.Blade ? String(me.ammo[i]) : '';
         });
         if (me.health < 40) staticLevel += ((40 - me.health) / 40) * 0.28;
         if (me.scrambleT > 0) staticLevel += 0.45;
@@ -240,7 +289,7 @@ export class Hud {
         this.root.classList.add('dead');
         const left = Math.max(0, me.respawnAt - world.time);
         this.center.innerHTML = `<div class="severed">LINK SEVERED</div><div class="by">${this.killedBy}</div><div class="retether">RE-TETHERING… ${left.toFixed(1)}</div>`;
-        staticLevel += 0.25 + 0.4 * Math.max(0, left / RESPAWN_TIME - 0.5);
+        staticLevel += 0.25 + 0.4 * Math.max(0, left / RULES.respawnTime - 0.5);
       }
     }
     this.hurtFlash = Math.max(0, this.hurtFlash - dt * 2.2);
@@ -270,6 +319,7 @@ export class Hud {
   }
 
   private drawBoard(world: World, me: Player | null): void {
+    if (world.over) return renderDebrief(this.board, world, me, document.body.classList.contains('watching'));
     const team = (t: number) => {
       const rows = world.players
         .filter((p) => p.team === t)

@@ -5,7 +5,7 @@
 
 import type { GameMap } from './map.ts';
 import { distXZ, type V3 } from './math.ts';
-import { accelerate, applyPads, bodyBox, Collider, GRAVITY, HEIGHT, JUMP_SPEED, RUN_SPEED, type Body } from './physics.ts';
+import { accelerate, applyPads, bodyBox, Collider, HEIGHT, type Body, MOVE } from './physics.ts';
 
 export interface NavNode {
   pos: V3;
@@ -36,23 +36,24 @@ function onPad(map: GameMap, p: V3): boolean {
 
 /** Can a frame steering from a reach b? Returns travel time or -1. */
 export function walkTest(map: GameMap, col: Collider, a: V3, b: V3, jump = false): number {
-  const body: Body = { pos: { ...a }, vel: { x: 0, y: jump ? JUMP_SPEED : 0, z: 0 }, onGround: !jump, height: HEIGHT };
+  const body: Body = { pos: { ...a }, vel: { x: 0, y: jump ? MOVE.jump : 0, z: 0 }, onGround: !jump, height: HEIGHT };
   const d0 = distXZ(a, b);
-  const maxT = (d0 / RUN_SPEED) * 1.8 + 1.4 + Math.max(0, a.y - b.y) * 0.15;
+  const maxT = (d0 / MOVE.run) * 1.8 + 1.4 + Math.max(0, a.y - b.y) * 0.15;
   let launched = false;
   for (let t = 0; t < maxT; t += SIM_DT) {
     const dx = b.x - body.pos.x;
     const dz = b.z - body.pos.z;
     const dd = Math.hypot(dx, dz);
     // Arrival steering: slow down near the target so drops don't overshoot.
-    const sp = Math.min(RUN_SPEED, dd * 4);
+    const sp = Math.min(MOVE.run, dd * 4);
     const wx = dd > 1e-3 ? (dx / dd) * sp : 0;
     const wz = dd > 1e-3 ? (dz / dd) * sp : 0;
     accelerate(body, wx, wz, SIM_DT, false);
-    if (!body.onGround) body.vel.y -= GRAVITY * SIM_DT;
+    if (!body.onGround) body.vel.y -= MOVE.gravity * SIM_DT;
     col.move(body, SIM_DT);
     if (body.pos.y < map.killY) return -1;
-    if (body.onGround && distXZ(body.pos, b) < 0.6 && Math.abs(body.pos.y - b.y) < 0.5) return t;
+    // Height tolerance just over one step: on a staircase the frame stands on the next step up.
+    if (body.onGround && distXZ(body.pos, b) < 0.6 && Math.abs(body.pos.y - b.y) < 0.6) return t;
     if (applyPads(map, body)) launched = true;
     // Gave up: stuck against something, not making progress.
     if (!launched && !jump && body.onGround && t > 0.6 && distXZ(body.pos, b) > d0 + 1) return -1;
@@ -86,14 +87,31 @@ export function buildNav(map: GameMap, col = new Collider(map)): NavGraph {
   for (const team of map.spawns) for (const s of team) addNode({ ...s.pos });
   for (const pd of map.pads) addNode({ x: (pd.zone.min.x + pd.zone.max.x) / 2, y: 0, z: (pd.zone.min.z + pd.zone.max.z) / 2 });
 
+  // Bucket nodes into ground cells so each node only looks at nearby ones.
+  const CELL_N = 6;
+  const grid = new Map<number, number[]>();
+  const cellKey = (cx: number, cz: number) => (cx + 1000) * 2000 + (cz + 1000);
+  nodes.forEach((n, i) => {
+    const k = cellKey(Math.floor(n.pos.x / CELL_N), Math.floor(n.pos.z / CELL_N));
+    let list = grid.get(k);
+    if (!list) grid.set(k, (list = []));
+    list.push(i);
+  });
   for (let i = 0; i < nodes.length; i++) {
     const a = nodes[i];
-    for (let j = 0; j < nodes.length; j++) {
+    const r = a.pad ? 2 : 1; // pads reach 12 m, everything else 4.5 m
+    const cx = Math.floor(a.pos.x / CELL_N);
+    const cz = Math.floor(a.pos.z / CELL_N);
+    const near: number[] = [];
+    for (let ix = cx - r; ix <= cx + r; ix++) for (let iz = cz - r; iz <= cz + r; iz++) near.push(...(grid.get(cellKey(ix, iz)) ?? []));
+    near.sort((x, y) => x - y);
+    for (const j of near) {
       if (i === j) continue;
       const b = nodes[j];
       const h = distXZ(a.pos, b.pos);
       const dy = b.pos.y - a.pos.y;
-      let candidate = h <= 2.9 && dy <= 1.2;
+      // Up to 2 m: two grid nodes on a staircase can be that far apart in height.
+      let candidate = h <= 2.9 && dy <= 2;
       if (!candidate && dy < -1 && h <= 4.5) candidate = true;
       if (!candidate && a.pad && dy > 1 && h <= 12) candidate = true;
       if (!candidate) continue;
@@ -153,7 +171,7 @@ export function findPath(g: NavGraph, from: number, to: number, extraCost?: (nod
   const open: number[] = [from];
   const target = g.nodes[to].pos;
   gScore[from] = 0;
-  fScore[from] = distXZ(g.nodes[from].pos, target) / RUN_SPEED;
+  fScore[from] = distXZ(g.nodes[from].pos, target) / MOVE.run;
   while (open.length) {
     // Small graph: a linear scan beats maintaining a heap.
     let bi = 0;
@@ -178,7 +196,7 @@ export function findPath(g: NavGraph, from: number, to: number, extraCost?: (nod
         if (gScore[l.to] === Infinity) open.push(l.to);
         came[l.to] = cur;
         gScore[l.to] = cost;
-        fScore[l.to] = cost + distXZ(g.nodes[l.to].pos, target) / RUN_SPEED;
+        fScore[l.to] = cost + distXZ(g.nodes[l.to].pos, target) / MOVE.run;
       }
     }
   }

@@ -1,5 +1,6 @@
 /// <reference types="vitest/config" />
 import { execSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 
 // Shown on the title screen: the commit (GITHUB_SHA on the Pages workflow,
@@ -33,11 +34,19 @@ export default defineConfig({
   build: {
     chunkSizeWarningLimit: 800,
     rolldownOptions: {
+      // Every page of the site, one per line.
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        editor: fileURLToPath(new URL('./editor.html', import.meta.url)), // map designer (src/editor/)
+        lab: fileURLToPath(new URL('./lab.html', import.meta.url)), // balance lab (src/lab/)
+      },
       output: {
         codeSplitting: { groups: [{ name: 'three', test: /node_modules[\\/]three[\\/]/ }] },
       },
     },
   },
+  // The map designer's worker (nav validation, headless bot matches) imports the sim as ES modules.
+  worker: { format: 'es' },
   test: {
     include: ['tests/**/*.test.ts'],
   },

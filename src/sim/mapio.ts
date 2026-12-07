@@ -1,0 +1,229 @@
+// Map (de)serialisation: GameMap <-> JSON. `parseMap` validates and normalises
+// untrusted JSON (a file, localStorage, the map designer) into a GameMap so the
+// sim, the browser game and Node tools (tools/botmatch.ts --map file.json) can
+// all load custom maps. No DOM, no three.js.
+
+import type { BoxKind, GameMap, JumpPad, MapBox, PickupDef, PickupKind, SpawnPoint } from './map.ts';
+import type { Box, V3 } from './math.ts';
+
+// Record<Kind, true> makes the compiler insist every kind is listed (and no extras).
+const BOX_KIND_SET: Record<BoxKind, true> = {
+  floor: true,
+  wall: true,
+  deck: true,
+  step: true,
+  tower: true,
+  catwalk: true,
+  crate: true,
+  pillar: true,
+  cover: true,
+  hauler: true,
+  tank: true,
+  roof: true,
+  door: true,
+};
+const PICKUP_KIND_SET: Record<PickupKind, true> = { health: true, armour: true, plating: true, shield: true, hydra: true, ammo: true };
+
+export const BOX_KINDS = Object.keys(BOX_KIND_SET) as BoxKind[];
+export const PICKUP_KINDS = Object.keys(PICKUP_KIND_SET) as PickupKind[];
+
+/** Largest map the loader accepts (sanity limit against junk files). */
+const MAX_BOXES = 5000;
+const MAX_ITEMS = 1000;
+/** Coordinates beyond this are rejected (the renderer's sky sphere is 600 m). */
+const MAX_COORD = 400;
+
+export class MapFormatError extends Error {
+  /** Where in the JSON, e.g. "boxes[3].max.y" ('' for the whole file). */
+  readonly path: string;
+  constructor(path: string, msg: string) {
+    super(path ? `${path}: ${msg}` : msg);
+    this.name = 'MapFormatError';
+    this.path = path;
+  }
+}
+
+type Obj = Record<string, unknown>;
+
+function isObj(v: unknown): v is Obj {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function num(v: unknown, path: string, def?: number): number {
+  if (v === undefined && def !== undefined) return def;
+  if (typeof v !== 'number' || !Number.isFinite(v)) throw new MapFormatError(path, 'not a finite number');
+  return v;
+}
+
+function coord(v: unknown, path: string): number {
+  const n = num(v, path);
+  if (Math.abs(n) > MAX_COORD) throw new MapFormatError(path, `out of range (|v| > ${MAX_COORD})`);
+  return n === 0 ? 0 : n; // no -0
+}
+
+function vec(v: unknown, path: string): V3 {
+  if (!isObj(v)) throw new MapFormatError(path, 'expected {x, y, z}');
+  return { x: coord(v.x, `${path}.x`), y: coord(v.y, `${path}.y`), z: coord(v.z, `${path}.z`) };
+}
+
+function arr(v: unknown, path: string, max: number, optional = false): unknown[] {
+  if (v === undefined && optional) return [];
+  if (!Array.isArray(v)) throw new MapFormatError(path, 'expected an array');
+  if (v.length > max) throw new MapFormatError(path, `too many entries (${v.length} > ${max})`);
+  return v;
+}
+
+/** A box with min < max on every axis (swapped corners are fixed, flat boxes rejected). */
+function boxOf(v: unknown, path: string): Box {
+  if (!isObj(v)) throw new MapFormatError(path, 'expected {min, max}');
+  const a = vec(v.min, `${path}.min`);
+  const b = vec(v.max, `${path}.max`);
+  const min = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), z: Math.min(a.z, b.z) };
+  const max = { x: Math.max(a.x, b.x), y: Math.max(a.y, b.y), z: Math.max(a.z, b.z) };
+  for (const k of ['x', 'y', 'z'] as const) {
+    if (max[k] - min[k] < 1e-4) throw new MapFormatError(path, `zero size in ${k}`);
+  }
+  return { min, max };
+}
+
+/** Lower-case slug for map ids: "Ore Terminal 2" -> "ore-terminal-2". */
+export function slugify(s: string): string {
+  return (
+    s
+      .toLowerCase()
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40) || 'untitled'
+  );
+}
+
+const ID_RE = /^[a-z0-9][a-z0-9:_-]{0,63}$/;
+
+/**
+ * Validate and normalise a map from JSON (a string or an already parsed value).
+ * Throws MapFormatError (with a path like "boxes[3].max.y") on bad data.
+ * Optional fields get defaults: pads/pickups/lamps [], killY -20, roamX from
+ * the map's size, teamSize from the spawn count (max 8).
+ */
+export function parseMap(input: unknown): GameMap {
+  let v = input;
+  if (typeof v === 'string') {
+    try {
+      v = JSON.parse(v);
+    } catch (e) {
+      throw new MapFormatError('', `not JSON (${(e as Error).message})`);
+    }
+  }
+  if (!isObj(v)) throw new MapFormatError('', 'expected a map object');
+
+  const name = typeof v.name === 'string' && v.name.trim() ? v.name.trim().slice(0, 60) : typeof v.id === 'string' ? v.id : '';
+  if (!name) throw new MapFormatError('name', 'missing (need a name or an id)');
+  let id: string;
+  if (v.id === undefined) id = `custom:${slugify(name)}`;
+  else if (typeof v.id !== 'string' || !ID_RE.test(v.id)) throw new MapFormatError('id', 'expected a lower-case id like "custom:my-map"');
+  else id = v.id;
+
+  const boxes: MapBox[] = arr(v.boxes, 'boxes', MAX_BOXES).map((raw, i) => {
+    const p = `boxes[${i}]`;
+    const b = boxOf(raw, p);
+    const o = raw as Obj;
+    if (typeof o.kind !== 'string' || !(o.kind in BOX_KIND_SET)) throw new MapFormatError(`${p}.kind`, `unknown kind ${JSON.stringify(o.kind)} (one of ${BOX_KINDS.join(', ')})`);
+    const team = num(o.team, `${p}.team`, -1);
+    if (team !== -1 && team !== 0 && team !== 1) throw new MapFormatError(`${p}.team`, 'expected -1 (neutral), 0 or 1');
+    return { min: b.min, max: b.max, kind: o.kind as BoxKind, team };
+  });
+  if (!boxes.length) throw new MapFormatError('boxes', 'a map needs at least one box');
+
+  const spawnsRaw = arr(v.spawns, 'spawns', 2);
+  if (spawnsRaw.length !== 2) throw new MapFormatError('spawns', 'expected two teams of spawn points');
+  const spawns: SpawnPoint[][] = spawnsRaw.map((team, t) => {
+    const list = arr(team, `spawns[${t}]`, MAX_ITEMS);
+    if (!list.length) throw new MapFormatError(`spawns[${t}]`, 'each team needs at least one spawn point');
+    return list.map((s, i) => {
+      const p = `spawns[${t}][${i}]`;
+      if (!isObj(s)) throw new MapFormatError(p, 'expected {pos, yaw}');
+      return { pos: vec(s.pos, `${p}.pos`), yaw: num(s.yaw, `${p}.yaw`, 0) };
+    });
+  });
+
+  const pads: JumpPad[] = arr(v.pads, 'pads', MAX_ITEMS, true).map((raw, i) => {
+    const p = `pads[${i}]`;
+    if (!isObj(raw)) throw new MapFormatError(p, 'expected {zone, launch}');
+    const launch = vec(raw.launch, `${p}.launch`);
+    if (Math.hypot(launch.x, launch.y, launch.z) > 80) throw new MapFormatError(`${p}.launch`, 'faster than 80 m/s');
+    return { zone: boxOf(raw.zone, `${p}.zone`), launch };
+  });
+
+  const pickups: PickupDef[] = arr(v.pickups, 'pickups', MAX_ITEMS, true).map((raw, i) => {
+    const p = `pickups[${i}]`;
+    if (!isObj(raw)) throw new MapFormatError(p, 'expected {kind, pos, respawn}');
+    if (typeof raw.kind !== 'string' || !(raw.kind in PICKUP_KIND_SET)) throw new MapFormatError(`${p}.kind`, `unknown kind ${JSON.stringify(raw.kind)} (one of ${PICKUP_KINDS.join(', ')})`);
+    const respawn = num(raw.respawn, `${p}.respawn`, 15);
+    if (respawn <= 0 || respawn > 600) throw new MapFormatError(`${p}.respawn`, 'expected 0 < respawn <= 600 s');
+    return { kind: raw.kind as PickupKind, pos: vec(raw.pos, `${p}.pos`), respawn };
+  });
+
+  const lamps: V3[] = arr(v.lamps, 'lamps', MAX_ITEMS, true).map((l, i) => vec(l, `lamps[${i}]`));
+
+  const killY = num(v.killY, 'killY', -20);
+  let maxX = 0;
+  for (const b of boxes) maxX = Math.max(maxX, Math.abs(b.min.x), Math.abs(b.max.x));
+  const roamX = num(v.roamX, 'roamX', Math.round(maxX * 0.6));
+  if (roamX <= 0) throw new MapFormatError('roamX', 'expected > 0');
+  const teamSize = num(v.teamSize, 'teamSize', Math.min(8, spawns[0].length, spawns[1].length));
+  if (!Number.isInteger(teamSize) || teamSize < 1 || teamSize > 16) throw new MapFormatError('teamSize', 'expected a whole number 1..16');
+
+  const scoreLimit = num(v.scoreLimit, 'scoreLimit', teamSize * 15);
+  if (!Number.isInteger(scoreLimit) || scoreLimit < 1) throw new MapFormatError('scoreLimit', 'expected a whole number ≥ 1');
+
+  return { id, name, boxes, spawns, pads, pickups, killY, roamX, lamps, teamSize, scoreLimit };
+}
+
+/** Round away float noise (47.199999999999996 -> 47.2) and -0. */
+export function tidy(n: number): number {
+  const r = Math.round(n * 1e6) / 1e6;
+  return r === 0 ? 0 : r;
+}
+
+const j = (v: unknown) =>
+  JSON.stringify(v, (_k, x) => (typeof x === 'number' ? tidy(x) : x));
+const v3s = (p: V3) => j({ x: p.x, y: p.y, z: p.z });
+const boxs = (b: Box) => `"min":${v3s(b.min)},"max":${v3s(b.max)}`;
+
+/** A plain GameMap object holding only the known fields (for JSON / localStorage). */
+export function mapToData(map: GameMap): GameMap {
+  return JSON.parse(mapToJSON(map)) as GameMap;
+}
+
+/**
+ * Map -> JSON text, one box / spawn / pickup per line so files diff well.
+ * `parseMap(mapToJSON(m))` gives back the same map (numbers tidied to 1e-6).
+ */
+export function mapToJSON(map: GameMap): string {
+  const lines = (items: string[], indent: string) => (items.length ? `[\n${items.map((s) => indent + s).join(',\n')}\n${indent.slice(2)}]` : '[]');
+  const out = [
+    `  "id": ${j(map.id)}`,
+    `  "name": ${j(map.name)}`,
+    `  "teamSize": ${j(map.teamSize)}`,
+    `  "scoreLimit": ${j(map.scoreLimit)}`,
+    `  "killY": ${j(map.killY)}`,
+    `  "roamX": ${j(map.roamX)}`,
+    `  "boxes": ${lines(
+      map.boxes.map((b) => `{"kind":${j(b.kind)},"team":${j(b.team)},${boxs(b)}}`),
+      '    ',
+    )}`,
+    `  "spawns": [\n${map.spawns.map((team) => `    ${lines(team.map((s) => `{"pos":${v3s(s.pos)},"yaw":${j(s.yaw)}}`), '      ')}`).join(',\n')}\n  ]`,
+    `  "pads": ${lines(
+      map.pads.map((p) => `{"zone":{${boxs(p.zone)}},"launch":${v3s(p.launch)}}`),
+      '    ',
+    )}`,
+    `  "pickups": ${lines(
+      map.pickups.map((p) => `{"kind":${j(p.kind)},"pos":${v3s(p.pos)},"respawn":${j(p.respawn)}}`),
+      '    ',
+    )}`,
+    `  "lamps": ${lines(map.lamps.map(v3s), '    ')}`,
+  ];
+  return `{\n${out.join(',\n')}\n}\n`;
+}

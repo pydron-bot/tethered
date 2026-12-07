@@ -5,7 +5,7 @@ original Unreal Tournament; squads, base assaults, vehicles and ranks in the
 spirit of the original Planetside. Multiplayer only, and the bots are the
 centrepiece: most matches are one human plus bots.
 
-Status: **Milestone 1 (arena prototype) playable** — 4v4 team deathmatch on Refinery Yard, live at deeek.org/tethered/. Started 2026-12-06. Everything here is a starting
+Status: **Milestone 1 (arena prototype) playable** — 8v8 team deathmatch on Ore Terminal, live at deeek.org/tethered/. Started 2026-12-06. Everything here is a starting
 point, and the numbers are first guesses to tune in play.
 
 ## Pillars
@@ -209,6 +209,99 @@ neither team acts first.
 
 Watch mode (2026-12-07, v0.2.0): spectate the bots from a phone or desktop — chase cam
 or first person, cycle frames, auto-director follows the fighting.
+
+Personality and "one more match" (2026-12-07): `src/sim/feats.ts` tracks
+streaks, multi-kills (4 s window), first blood ("FIRST OIL"), headshot kills
+("OPTICS POPPED"), sprees every 5 (KILLING SPREE → GODLIKE, with faction
+subtitles), ending a spree ("LOCKOUT / TAGOUT"), paybacks, gravity assists, lead
+changes, final minute and the run-in to the score limit, as `feat` / `announce`
+events. The client shows big glitchy callouts for the viewed frame, banners for
+everyone else's, kill-feed tags and synth announcer stings. `src/sim/radio.ts`:
+bots talk over the radio in their faction's voice (Company: incident logs and
+quotas; Union: shift banter), triggered by events, rate-limited (≥7 s between
+lines, 20 s per speaker; spree/match moments cut in sooner), deterministic on
+its own Rng; taunted bots sometimes answer back. On LINK SEVERED a killcam card
+("LAST FEED") shows the killer, weapon, their integrity/plating, distance,
+streak and NEMESIS count while the dead frame's camera zooms in on them;
+re-tethering plays a short boot-up sequence. Final minute / 5 from the limit:
+timer pulses and a tension drone with a heartbeat comes in. Match end: a "shift
+report" debrief with awards (MVP, Optician, Double Shift, Heavy Machinery,
+Lockout / Tagout, Quality Control, No Lost-Time Injuries, Most Incidents
+Logged, Workplace Hazard...) and per-frame K/D, accuracy, damage, best spree,
+headshots and favourite weapon. All of it works in watch mode too (the director
+also favours frames on a spree; the debrief stays up 16 s).
+
+Fundamentals pass (2026-12-07):
+- **Always-carried loadout done.** Coil Pistol (key 4): 22 per shot (×2 head),
+  8-round magazine that reloads itself in 1.1 s (also holstered, R to reload),
+  never needs ammo, so it's the fallback when you're dry; alt fan fire dumps
+  the magazine at 0.065 s/shot (16 each, wide). Arc Blade (key 5): slash 40 at
+  2.4 m; alt lunge dashes 16 m/s for 0.24 s and stabs for 65, or cuts the
+  uplink spine from the rear arc: instant kill through plating and overshield.
+  A whiffed lunge ends at run speed (no long-jump trick).
+- **Feel:** per-weapon view kick (presentation only), kill-confirm marker
+  (amber; red for a headshot kill), damage arcs that track the attacker and
+  scale with damage, blade/spine/reload sounds.
+- **Movement:** air control keeps dodge/slide speed unless you steer against
+  it, jump buffer 0.12 s + coyote time 0.1 s, crouch held through a landing
+  slides, slides keep more speed (friction 0.6/s), steer a little and ease
+  out, ledge catch onto step-height lips mid-air, wall dodge reach 0.55 m.
+- **Bots:** pistol at long range or when dry, blade point blank or on a turned
+  back (stalking round to the spine), dodge incoming lunges, threat-aware
+  target choice, break line of sight to cover when losing, team callouts
+  (help where a teammate is fighting), pickup timing, Hydra leads scale with
+  skill and predict landings. New per-difficulty `tactics` and `lead`:
+  hard beats normal ~1.8:1 and normal beats easy ~1.4:1 in mixed matches.
+
+Ore Terminal (2026-12-07): the default map, built for 8v8 (default team size
+8, first to 160). 128 × 84 m (3.4× Refinery Yard), mirrored in x, three lanes
+between the bases: the **Crane Dock** (north; long sightline, loading quay
+along the wall, ore haulers as cover, a docking crane each side whose 7 m cab
+is reached by jump pad), the **Refinery Core** (middle; overshield on the
+centre tower's reactor cap, 4 m gantry bridges to a pipe rack each side, a tank
+farm between it and the dock) and the **Pump House** (south; enclosed hall with
+pressure doors, pumps and pipe runs, Hydra inside, walkable roof reached by jump
+pads and end stairs, skylights to drop in). Hydras on both flanks, armour on
+the crane cabs and in the hall, 11 spawns a side spread over the base deck,
+gallery and both yards. Headless 8v8 bot matches run ~110 kills in 3 minutes
+with even scores; bots rarely climb to the crane-cab armour. Refinery Yard
+(4v4) stays available with `?map=yard` (and `npm run botmatch -- 180 normal 1 yard`).
+
+Dev panel (2026-12-07): F1 / ` in game (or `?dev`): live tuning of every number
+with presets and "copy as code", time scale / pause / single step, new match
+with any map, size, seed and side, and cheats (god, infinite ammo, noclip, free
+camera, teleport, freeze bots, kills) for tuning while playing or watching bots.
+`npm run botmatch -- ... --tuning tune.json` checks a tune headlessly.
+
+Map designer (2026-12-07): `editor.html` — top-down plan editor with 3D
+preview (the game's renderer), mirror-x/z editing, undo, jump-pad flight
+prediction, validation on the real bot nav graph (traps, reachability, pads,
+spawns, pickups, symmetry), a headless bot-match test with a death heatmap,
+custom maps in the browser (`?map=custom:<name>` in the game), JSON
+import/export and "Copy as TypeScript" to promote a map into map.ts.
+
+Dev tools (2026-12-07): in-game debug overlays (F2–F8: perf, nav graph, bot
+brains, hitboxes, pickup timers) and a balance lab (`lab.html`: batches of
+headless bot matches in Web Workers, A/B tuning comparisons, heatmaps).
+
+Balance pass (2026-12-07, measured with `npm run batch`, 8v8 normal bots):
+- **Match length:** score limits come from the map (`GameMap.scoreLimit`): Ore
+  Terminal 160, Refinery Yard 120, so a match runs ~8 minutes at bot pace
+  (was 80 on Ore Terminal: over in ~3.5). More spawn plating barely changed the
+  pace (50→100 plating moved kills/min by under 3%): lives are mostly spent
+  finding a fight, so length is set by the score limit, not by gutting damage.
+- **Carbine no longer does everything:** damage falls off past 22 m (to 0.55×
+  at 55 m) and sustained fire blooms (+0.04 rad spread at full bloom after
+  ~0.7 s; taps stay accurate). Bots treat it as a close/mid gun and use the
+  breach slug as a mid-range poke (slug headshot ×2 → ×1.5). Kill share went
+  Carbine 47% → 40%, Scatter 34 → 29, slug 0.6 → 9, pistol 4 → 10, Hydra ~5,
+  blade ~6. Pace 45.8 → 38 kills/min, average life 18 → 22 s.
+- **Raised pickups get used:** bot pickup search weighs a climb 1.5× (was 3×),
+  values a full armour suit as nearer, and tops up armour below 75; roaming
+  bots skip the pickup they're standing on. Crane-cab armour went from 0.6 to
+  ~9.5 pickups per match; no pickup is taken less than once a match.
+- **Fairness:** Refinery Yard's apparent lean to Cassius Ore was noise (64
+  matches on fresh seeds: 73.4–73.1); Ore Terminal 24 matches: 154–155.
 
 Next: Derek plays it; tune feel (movement speeds, damage, bot difficulty);
 then Milestone 2 (one base with an objective chain, roles, squads).
