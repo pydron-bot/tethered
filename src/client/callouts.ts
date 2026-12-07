@@ -31,6 +31,11 @@ export function weaponLabel(kind: string): string {
     slug: 'Breach slug',
     hydra: 'Hydra Launcher',
     fall: 'Gravity',
+    pistol: 'Coil Pistol',
+    fan: 'Coil Pistol fan fire',
+    blade: 'Arc Blade',
+    lunge: 'Arc Blade lunge',
+    spine: 'Arc Blade · uplink spine',
   };
   return known[kind] ?? kind.charAt(0).toUpperCase() + kind.slice(1);
 }
@@ -48,6 +53,8 @@ function weight(f: FeatEvent): number {
       return f.n >= 3 ? 50 + f.n : 30;
     case 'firstBlood':
       return 40;
+    case 'spine':
+      return 35;
     case 'payback':
       return 25;
     case 'gravity':
@@ -73,6 +80,8 @@ function featText(w: World, p: Player, f: FeatEvent): [string, string] {
       return ['PAYBACK', `grievance settled with ${other ? esc(callName(other, p)) : 'them'}`];
     case 'gravity':
       return ['GRAVITY ASSIST', 'off the edge'];
+    case 'spine':
+      return ['SPINE CUT', 'uplink severed from behind'];
     case 'headshot':
       return ['OPTICS POPPED', 'sensor package destroyed'];
   }
@@ -85,6 +94,7 @@ const FEED_TAG: Record<FeatEvent['feat'], (f: FeatEvent) => string> = {
   firstBlood: () => 'FIRST OIL',
   payback: () => 'PAYBACK',
   gravity: () => '',
+  spine: () => '',
   headshot: () => '',
 };
 

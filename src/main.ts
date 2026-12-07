@@ -299,7 +299,7 @@ function frame(now: number): void {
       if (me >= 0) {
         const p = world.players[me];
         input.currentWeapon = p.weapon;
-        input.owned = p.has.map((h, i) => h && p.ammo[i] > 0);
+        input.owned = p.has.map((_, i) => world.usable(p, i));
         inp = input.sample();
       }
       match.step(inp);

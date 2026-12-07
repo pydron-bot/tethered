@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import type { MapBox } from '../sim/map.ts';
 import { lerp } from '../sim/math.ts';
-import { W } from '../sim/weapons.ts';
+import { PISTOL, W } from '../sim/weapons.ts';
 import { HEIGHT } from '../sim/physics.ts';
 import type { GameEvent, Player, World } from '../sim/world.ts';
 import { buildFrame, buildPickup, buildViewWeapons, PICKUP_GLOW, TEAM_COLORS, type FrameModel, type ViewWeapon } from './models.ts';
@@ -46,6 +46,26 @@ interface Debris {
 }
 
 const tmpV = new THREE.Vector3();
+
+/**
+ * View kick per shot: viewmodel recoil, camera pitch punch (rad) and random yaw
+ * wobble. Presentation only (the sim aim and the crosshair stay true); it springs
+ * back within a few hundredths of a second.
+ */
+function kickFor(weapon: number, alt: boolean): { vm: number; pitch: number; yaw: number } {
+  switch (weapon) {
+    case W.Carbine:
+      return alt ? { vm: 0.8, pitch: 0.02, yaw: 0 } : { vm: 0.35, pitch: 0.006, yaw: 0.004 };
+    case W.Scatter:
+      return alt ? { vm: 1.2, pitch: 0.06, yaw: 0.008 } : { vm: 1, pitch: 0.045, yaw: 0.012 };
+    case W.Hydra:
+      return alt ? { vm: 1.2, pitch: 0.045, yaw: 0.006 } : { vm: 0.9, pitch: 0.03, yaw: 0.004 };
+    case W.Pistol:
+      return alt ? { vm: 0.55, pitch: 0.012, yaw: 0.02 } : { vm: 0.75, pitch: 0.018, yaw: 0.005 };
+    default:
+      return { vm: 0, pitch: alt ? -0.015 : 0, yaw: alt ? 0 : 0.012 };
+  }
+}
 /** Phones/tablets: go a bit easier on the GPU. */
 const TOUCH = typeof matchMedia !== 'undefined' && !matchMedia('(pointer: fine)').matches;
 
@@ -70,6 +90,11 @@ export class Renderer {
   private muzzleFlash: THREE.Sprite;
   private muzzleT = 0;
   private recoil = 0;
+  private kickPitch = 0;
+  private kickYaw = 0;
+  private swingT = 9;
+  private swingAlt = false;
+  private swingSide = 1;
   private bobPhase = 0;
   private shake = 0;
   private landDip = 0;
@@ -485,14 +510,28 @@ export class Renderer {
       switch (e.type) {
         case 'fire': {
           const p = w.players[e.p];
+          if (e.weapon === W.Blade) {
+            if (e.p === viewId) {
+              this.swingT = 0;
+              this.swingAlt = e.alt;
+              this.swingSide = -this.swingSide;
+              const k = kickFor(e.weapon, e.alt);
+              this.kickPitch += k.pitch;
+              this.kickYaw += k.yaw * this.swingSide;
+            }
+            break;
+          }
           if (e.p === viewId) {
             this.muzzleT = 0.05;
-            this.recoil = e.weapon === W.Carbine ? 0.35 : 1;
+            const k = kickFor(e.weapon, e.alt);
+            this.recoil = Math.max(this.recoil, k.vm);
+            this.kickPitch += k.pitch;
+            this.kickYaw += (Math.random() - 0.5) * 2 * k.yaw;
           } else {
             const tip = this.gunTip(p);
             this.particle(tip, new THREE.Vector3(), 0xffc870, 0.06, 0.5, 0.2);
           }
-          if (e.weapon !== W.Carbine || e.alt) this.flash(e.p === viewId ? this.camera.position : this.gunTip(p), 0xffb060, 6, 0.08);
+          if (e.weapon !== W.Carbine || e.alt) this.flash(e.p === viewId ? this.camera.position : this.gunTip(p), e.weapon === W.Pistol ? 0x7fdcff : 0xffb060, e.weapon === W.Pistol ? 4 : 6, 0.08);
           break;
         }
         case 'tracer': {
@@ -508,6 +547,7 @@ export class Renderer {
           }
           const to = new THREE.Vector3(e.to.x, e.to.y, e.to.z);
           if (e.weapon === W.Carbine) this.beam(from, to, p.team === 0 ? 0x4fc8ff : 0xff5a3a, 0.035, 0.07);
+          else if (e.weapon === W.Pistol) this.beam(from, to, 0x9fe8ff, e.alt ? 0.025 : 0.03, e.alt ? 0.06 : 0.12);
           else if (e.alt) this.beam(from, to, 0xfff0b0, 0.09, 0.25);
           else this.beam(from, to, 0xffa040, 0.02, 0.06);
           break;
@@ -637,6 +677,8 @@ export class Renderer {
       f.armR.rotation.x = 1.5 + p.pitch;
       f.armL.rotation.x = 1.3 + p.pitch;
       f.body.rotation.z = Math.sin(f.phase * 0.5) * 0.02 * Math.min(1, sp / 9);
+      f.blade.visible = p.weapon === W.Blade;
+      if (p.lungeT > 0) f.armR.rotation.x = 1.75 + p.pitch;
       f.shield.visible = p.shield > 0;
       if (f.shield.visible) (f.shield.material as THREE.MeshBasicMaterial).opacity = 0.1 + 0.08 * Math.sin(this.time * 6) + p.shield / 900;
       f.flash = Math.max(0, f.flash - dt * 6);
@@ -697,7 +739,11 @@ export class Renderer {
         this.eyeH += (target - this.eyeH) * Math.min(1, dt * 14);
         this.landDip = Math.max(0, this.landDip - dt * 1.2);
         cam.position.set(x, y + this.eyeH - this.landDip, z);
-        cam.rotation.set(view.pitch, view.yaw, 0);
+        // View kick springs back towards true aim.
+        const back = Math.min(1, dt * 14);
+        this.kickPitch -= this.kickPitch * back;
+        this.kickYaw -= this.kickYaw * back;
+        cam.rotation.set(view.pitch + this.kickPitch, view.yaw + this.kickYaw, -this.kickYaw * 0.5);
       } else {
         // Link severed: the dead frame's last feed, drifting, looking at the killer.
         cam.position.y += dt * 0.15;
@@ -804,19 +850,47 @@ export class Renderer {
     this.recoil = Math.max(0, this.recoil - dt * 6);
     const switching = Math.max(0, me.switchT) / 0.22;
     const scramble = me.scrambleT > 0 ? (Math.random() - 0.5) * 0.02 : 0;
+    // Pistol reload: dip the gun out of view and back.
+    const reload = me.weapon === W.Pistol && me.reloadT > 0 ? Math.sin((1 - me.reloadT / PISTOL.reload) * Math.PI) : 0;
+    // Blade: a quick slash across (alternating sides), or a straight thrust for the lunge.
+    this.swingT += dt;
+    let sx = 0;
+    let sy = 0;
+    let sz = 0;
+    let rx = 0;
+    let rz = 0;
+    if (me.weapon === W.Blade && this.swingT < 0.3) {
+      const u = this.swingT / 0.3;
+      const arc = Math.sin(u * Math.PI);
+      if (this.swingAlt) {
+        sz = -0.22 * arc;
+        sy = 0.04 * arc;
+        rx = -0.25 * arc;
+      } else {
+        sx = -0.22 * this.swingSide * (u - 0.5) * 2;
+        sy = 0.05 * arc;
+        rz = 0.9 * this.swingSide * (u - 0.5);
+        rx = -0.3 * arc;
+      }
+    }
     this.vmRoot.position.set(
-      0.17 + Math.sin(this.bobPhase) * 0.012 * bob + scramble,
-      -0.17 + Math.abs(Math.cos(this.bobPhase)) * 0.012 * bob - switching * 0.3 - (me.onGround ? 0 : 0.02) + this.landDip * 0.2,
-      -0.36 + this.recoil * 0.06,
+      0.17 + Math.sin(this.bobPhase) * 0.012 * bob + scramble + sx,
+      -0.17 + Math.abs(Math.cos(this.bobPhase)) * 0.012 * bob - switching * 0.3 - (me.onGround ? 0 : 0.02) + this.landDip * 0.2 - reload * 0.12 + sy,
+      -0.36 + this.recoil * 0.06 + sz,
     );
-    this.vmRoot.rotation.set(this.recoil * 0.12, 0, 0);
+    this.vmRoot.rotation.set(this.recoil * 0.12 + reload * 0.6 + rx, 0, rz);
+    if (vw.glow && me.weapon === W.Pistol) {
+      vw.glow.forEach((r, i) => ((r.material as THREE.MeshStandardMaterial).emissiveIntensity = me.reloadT > 0 ? 0.15 : i < Math.ceil((me.ammo[W.Pistol] / PISTOL.mag) * 4) ? 1.4 : 0.15));
+    } else if (vw.glow) {
+      vw.glow[0].scale.y = 1 + (me.lungeT > 0 ? 0.6 : 0) + Math.sin(this.time * 40) * 0.08;
+    }
     if (vw.loadLights) vw.loadLights.forEach((l, i) => ((l.material as THREE.MeshStandardMaterial).emissiveIntensity = i < me.load ? 3 : 0.1));
     this.muzzleT -= dt;
     this.muzzleFlash.visible = this.muzzleT > 0;
     if (this.muzzleFlash.visible) {
       vw.muzzle.getWorldPosition(this.muzzleFlash.position);
       this.muzzleFlash.material.rotation = Math.random() * Math.PI;
-      this.muzzleFlash.scale.setScalar(me.weapon === W.Carbine ? 0.18 : 0.35);
+      this.muzzleFlash.scale.setScalar(me.weapon === W.Carbine ? 0.18 : me.weapon === W.Pistol ? 0.2 : 0.35);
     }
   }
 

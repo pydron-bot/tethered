@@ -34,6 +34,8 @@ export interface FrameModel {
   head: THREE.Group;
   shield: THREE.Mesh;
   spineLight: THREE.Mesh;
+  /** Arc Blade on the right arm, shown while it's the frame's weapon. */
+  blade: THREE.Group;
   mats: THREE.MeshStandardMaterial[];
   phase: number;
   flash: number;
@@ -109,6 +111,11 @@ export function buildFrame(team: number): FrameModel {
   };
   const armL = mkArm(-0.48, false);
   const armR = mkArm(0.48, true);
+  const blade = new THREE.Group();
+  part(B(0.05, 0.12, 0.08), darkMetal, -0.05, -0.68, -0.05, blade);
+  part(B(0.025, 0.7, 0.1), std(0x111111, 0.3, 0.2, 0x7fe8ff), -0.05, -1.08, -0.07, blade);
+  blade.visible = false;
+  armR.add(blade);
   armL.rotation.x = 1.3;
   armR.rotation.x = 1.5;
   armL.rotation.z = 0.5;
@@ -122,7 +129,7 @@ export function buildFrame(team: number): FrameModel {
   shield.visible = false;
   root.add(shield);
 
-  return { root, body, hipL, hipR, armL, armR, head, shield, spineLight, mats: [plate, trim], phase: 0, flash: 0 };
+  return { root, body, hipL, hipR, armL, armR, head, shield, spineLight, blade, mats: [plate, trim], phase: 0, flash: 0 };
 }
 
 // --------------------------------------------------------------- viewmodels
@@ -131,6 +138,8 @@ export interface ViewWeapon {
   group: THREE.Group;
   muzzle: THREE.Object3D;
   loadLights?: THREE.Mesh[];
+  /** Coil Pistol: the coil rings (glow shows the magazine). Arc Blade: the energy edge. */
+  glow?: THREE.Mesh[];
 }
 
 /** First-person weapon models (in view space: -z forward, right-hand side). */
@@ -198,6 +207,46 @@ export function buildViewWeapons(): ViewWeapon[] {
     muzzle.position.set(0, 0.03, -0.62);
     g.add(muzzle);
     out.push({ group: g, muzzle, loadLights });
+  }
+  // Coil Pistol: a stubby slug thrower with magnetic coil rings round the barrel.
+  {
+    const g = new THREE.Group();
+    part(B(0.07, 0.07, 0.3), darkMetal, 0, 0.01, -0.12, g); // frame
+    part(B(0.075, 0.03, 0.26), midMetal, 0, 0.06, -0.12, g); // top rail
+    part(B(0.045, 0.045, 0.22), midMetal, 0, 0.035, -0.33, g); // barrel
+    part(B(0.06, 0.17, 0.08), darkMetal, 0, -0.1, 0.0, g); // grip
+    part(B(0.065, 0.03, 0.08), hazardMat, 0, -0.025, 0.0, g);
+    const glow: THREE.Mesh[] = [];
+    for (let i = 0; i < 4; i++) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.009, 6, 12), std(0x111111, 0.3, 0.2, 0x37d6ff));
+      ring.position.set(0, 0.035, -0.25 - i * 0.05);
+      g.add(ring);
+      glow.push(ring);
+    }
+    const muzzle = new THREE.Object3D();
+    muzzle.position.set(0, 0.035, -0.46);
+    g.add(muzzle);
+    g.position.set(-0.02, -0.03, -0.16);
+    g.rotation.set(0.04, 0.16, 0);
+    g.scale.setScalar(0.85);
+    out.push({ group: g, muzzle, glow });
+  }
+  // Arc Blade: a hilt and a long glowing edge, held point-forward.
+  {
+    const g = new THREE.Group();
+    part(B(0.05, 0.16, 0.06), darkMetal, 0, -0.08, 0.04, g); // grip
+    part(B(0.12, 0.035, 0.08), midMetal, 0, 0.01, 0.0, g); // guard
+    part(B(0.03, 0.03, 0.08), hazardMat, 0, 0.01, 0.06, g);
+    const edgeMat = std(0x111111, 0.3, 0.2, 0x7fe8ff);
+    edgeMat.emissiveIntensity = 1;
+    const edge = part(B(0.012, 0.04, 0.44), edgeMat, 0, 0.025, -0.24, g);
+    part(B(0.018, 0.02, 0.4), midMetal, 0, 0.0, -0.21, g); // spine of the blade
+    const muzzle = new THREE.Object3D();
+    muzzle.position.set(0, 0.03, -0.46);
+    g.add(muzzle);
+    g.position.set(0.0, -0.02, -0.08);
+    g.rotation.set(0.12, 0.28, -0.35);
+    out.push({ group: g, muzzle, glow: [edge] });
   }
   return out;
 }

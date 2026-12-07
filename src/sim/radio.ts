@@ -10,6 +10,7 @@ export type Cue =
   | 'start'
   | 'kill'
   | 'headshot'
+  | 'spine'
   | 'multi'
   | 'spree'
   | 'endSpree'
@@ -76,6 +77,20 @@ export const LINES: Record<Cue, [string[], string[]]> = {
       'Please collect your belongings at the gate, {them}.',
       'Headcount reduced.',
       'Downsizing complete.',
+    ],
+  ],
+  spine: [
+    [
+      'Cut your cord, {them}. Shift over.',
+      "Snuck up behind {them}. Old union trick.",
+      'Spine cut. Clock out, {them}.',
+      'Never turn your back on the night crew.',
+    ],
+    [
+      'Uplink terminated from the rear. Very efficient.',
+      'Severance processed, {them}.',
+      "{them}'s contract has been cut. From behind, per policy.",
+      'Rear-access maintenance complete.',
     ],
   ],
   headshot: [
@@ -200,6 +215,7 @@ const CHANCE: Record<Cue, number> = {
   start: 1,
   kill: 0.16,
   headshot: 0.3,
+  spine: 0.6,
   multi: 0.7,
   spree: 0.7,
   endSpree: 0.7,
@@ -221,7 +237,7 @@ const CHANCE: Record<Cue, number> = {
 };
 const URGENT: ReadonlySet<Cue> = new Set<Cue>(['spree', 'endSpree', 'win', 'lose', 'finalMinute', 'taunted']);
 /** Cues that taunt the other frame, which may answer back. */
-const TAUNTS: ReadonlySet<Cue> = new Set<Cue>(['kill', 'headshot', 'endSpree', 'payback']);
+const TAUNTS: ReadonlySet<Cue> = new Set<Cue>(['kill', 'headshot', 'spine', 'endSpree', 'payback']);
 
 /** Seconds between any two lines (urgent lines wait less), and per speaker. */
 export const RADIO_GAP = 7;
@@ -276,7 +292,7 @@ export class Radio {
         } else {
           if (e.weapon === 'fall') this.maybe(w, v, 'fall', k.id, 0);
           else this.maybe(w, v, 'death', k.id, 0, 0.8);
-          this.maybe(w, k, e.head ? 'headshot' : 'kill', v.id, 0, 0.4);
+          this.maybe(w, k, e.weapon === 'spine' ? 'spine' : e.head ? 'headshot' : 'kill', v.id, 0, 0.4);
         }
         break;
       }

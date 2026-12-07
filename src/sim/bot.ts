@@ -20,9 +20,9 @@ import {
   type V3,
 } from './math.ts';
 import { findPath, nearestNode, type NavGraph } from './nav.ts';
-import { RUN_SPEED } from './physics.ts';
+import { GRAVITY, RUN_SPEED } from './physics.ts';
 import { Rng } from './rng.ts';
-import { HYDRA, W } from './weapons.ts';
+import { BLADE, HYDRA, PISTOL, W } from './weapons.ts';
 import { Dodge, idleInput, type Input, type Player, type World } from './world.ts';
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
@@ -41,12 +41,19 @@ export interface BotProfile {
   aggression: number;
   /** 0..1: chance to go for the head with hitscan. */
   headHunter: number;
+  /**
+   * 0..1: fight smarts. Breaking line of sight when losing, timing pickups,
+   * stalking backs with the blade, strafing unpredictably, predicting landings.
+   */
+  tactics: number;
+  /** 0..1: how well it leads projectiles against moving targets. */
+  lead: number;
 }
 
 const DIFF: Record<Difficulty, Omit<BotProfile, 'name' | 'aggression'>> = {
-  easy: { reaction: 0.5, turnRate: 4.5, aimError: 0.085, evasion: 0.2, headHunter: 0.05 },
-  normal: { reaction: 0.32, turnRate: 7.5, aimError: 0.06, evasion: 0.5, headHunter: 0.25 },
-  hard: { reaction: 0.2, turnRate: 11, aimError: 0.03, evasion: 0.85, headHunter: 0.5 },
+  easy: { reaction: 0.5, turnRate: 4.5, aimError: 0.085, evasion: 0.2, headHunter: 0.05, tactics: 0.15, lead: 0.45 },
+  normal: { reaction: 0.32, turnRate: 7.5, aimError: 0.06, evasion: 0.5, headHunter: 0.25, tactics: 0.55, lead: 0.8 },
+  hard: { reaction: 0.2, turnRate: 11, aimError: 0.03, evasion: 0.85, headHunter: 0.5, tactics: 0.9, lead: 1 },
 };
 
 export const UNION_NAMES = ['Mags', 'Dutch', 'Tiny', 'Sparky', 'Ox', 'Lefty', 'Rivet', 'Hollis'];
@@ -63,6 +70,8 @@ export function makeProfile(name: string, difficulty: Difficulty, rng: Rng): Bot
     evasion: clamp(j(d.evasion, 0.3), 0, 1),
     aggression: rng.range(0.2, 0.95),
     headHunter: clamp(j(d.headHunter, 0.5), 0, 1),
+    tactics: clamp(j(d.tactics, 0.2), 0, 1),
+    lead: clamp(j(d.lead, 0.15), 0, 1),
   };
 }
 
@@ -77,9 +86,14 @@ export class TeamBoard {
     const c = this.claims.get(pickup);
     return !!c && c.bot !== bot && c.until > now;
   }
+  /** Where teammates last saw an enemy (callouts), and when. */
+  sighting: { pos: V3; t: number; by: number } | null = null;
+  spot(pos: V3, by: number, now: number): void {
+    this.sighting = { pos: { ...pos }, t: now, by };
+  }
 }
 
-type GoalKind = 'none' | 'pickup' | 'hunt' | 'roam' | 'engage';
+type GoalKind = 'none' | 'pickup' | 'hunt' | 'roam' | 'engage' | 'cover';
 
 export class Bot {
   readonly id: number;
@@ -121,6 +135,7 @@ export class Bot {
   private wantWeapon: number = W.Carbine;
   private dodged = new Set<number>();
   private wasAlive = false;
+  private coverUntil = 0;
 
   constructor(world: World, nav: NavGraph, board: TeamBoard, id: number, profile: BotProfile, seed: number) {
     this.world = world;
@@ -210,6 +225,9 @@ export class Bot {
         if (q.id === this.target) score -= 10;
         if (hurtByQ) score -= 8;
         score += (q.health + q.armour + q.shield) * 0.03;
+        // Smarter bots deal with whoever is lined up on them first.
+        const qView = dirFromAngles(q.yaw, q.pitch);
+        if (dot(qView, norm(sub(eye, w.eye(q)))) > 0.97) score -= 6 * this.profile.tactics;
         if (score < bestScore) {
           bestScore = score;
           best = q.id;
@@ -233,6 +251,7 @@ export class Bot {
       const q = w.players[best];
       this.lastKnown = { ...q.pos };
       this.lastKnownT = w.time;
+      this.board.spot(q.pos, this.id, w.time);
     } else if (this.target >= 0) {
       const q = w.players[this.target];
       if (!q.alive || w.time - this.lastKnownT > 3) this.target = -1;
@@ -249,11 +268,21 @@ export class Bot {
     const seen = tgt !== null && this.visible.has(tgt.id);
     const total = me.health + me.armour + me.shield;
 
+    // Holding a cover spot: stay put a moment so the fight breaks off.
+    if (this.goalKind === 'cover' && this.goal && w.time < this.coverUntil) return;
     // 1. Hurt: get health/armour (sooner for cautious bots).
     const hurt = total < 55 + (1 - a) * 45;
     if (hurt) {
-      const pk = this.bestPickup(['health', 'armour', 'plating'], seen ? 25 : 45);
+      const pk = this.bestPickup(['health', 'armour', 'plating'], seen ? 25 : 45, this.profile.tactics * 3);
       if (pk >= 0) return this.setPickupGoal(pk);
+    }
+    // Losing a straight fight in the open: break line of sight instead of trading.
+    if (tgt && seen && this.losing(tgt) && this.rng.chance(this.profile.tactics)) {
+      const c = this.findCover(tgt);
+      if (c) {
+        this.coverUntil = w.time + 0.8 + this.rng.next() * 0.8;
+        return this.setGoal('cover', c);
+      }
     }
     // 2. Power weapon and overshield: contested, worth a detour.
     if (!me.has[W.Hydra] || me.ammo[W.Hydra] < 4) {
@@ -261,16 +290,16 @@ export class Bot {
       if (pk >= 0) return this.setPickupGoal(pk);
     }
     if (me.shield < 30 && (a > 0.45 || !seen)) {
-      const pk = this.bestPickup(['shield'], 40, 6);
+      const pk = this.bestPickup(['shield'], 40, 2 + this.profile.tactics * 6);
       if (pk >= 0) return this.setPickupGoal(pk);
     }
-    if (me.ammo[W.Carbine] < 40 && me.ammo[W.Scatter] < 6) {
+    if (me.ammo[W.Carbine] < 40 && me.ammo[W.Scatter] < 6 && !seen) {
       const pk = this.bestPickup(['ammo'], 40);
       if (pk >= 0) return this.setPickupGoal(pk);
     }
     // Topping up armour on the way is always nice.
     if (me.armour < 50 && !seen) {
-      const pk = this.bestPickup(['armour', 'plating'], 18);
+      const pk = this.bestPickup(['armour', 'plating'], 18, this.profile.tactics * 4);
       if (pk >= 0) return this.setPickupGoal(pk);
     }
     // 3. Fight.
@@ -282,9 +311,18 @@ export class Bot {
       else this.goal = null; // hold and strafe
       return;
     }
-    // 4. Hunt the last place an enemy was seen or heard.
+    // 4. Hunt the last place an enemy was seen or heard (until we've been there and found nothing).
     if (this.lastKnown && w.time - this.lastKnownT < 6) {
-      this.setGoal('hunt', this.lastKnown);
+      if (distXZ(me.pos, this.lastKnown) > 2.5) {
+        this.setGoal('hunt', this.lastKnown);
+        return;
+      }
+      this.lastKnownT = -99;
+    }
+    // ...or go and help where a teammate is fighting (smarter bots listen to callouts).
+    const call = this.board.sighting;
+    if (call && call.by !== this.id && w.time - call.t < 3 && distXZ(me.pos, call.pos) > 4 && distXZ(me.pos, call.pos) < 35 && this.rng.chance(this.profile.tactics)) {
+      this.setGoal('hunt', call.pos);
       return;
     }
     // 5. Roam towards something useful.
@@ -304,7 +342,41 @@ export class Bot {
     const me = this.me;
     if (me.weapon === W.Scatter) return 6;
     if (me.weapon === W.Hydra) return 14;
+    if (me.weapon === W.Blade) return 1.2;
+    if (me.weapon === W.Pistol) return 20 - this.profile.aggression * 6;
     return 16 - this.profile.aggression * 6;
+  }
+
+  /** Clearly worse off than the target (and it's facing us). */
+  private losing(tgt: Player): boolean {
+    const me = this.me;
+    const mine = me.health + me.armour * 0.66 + me.shield;
+    const theirs = tgt.health + tgt.armour * 0.66 + tgt.shield;
+    return mine < 45 && mine < theirs * 0.7;
+  }
+
+  /** A nearby nav node the target can't see, preferably away from it. */
+  private findCover(tgt: Player): V3 | null {
+    const w = this.world;
+    const me = this.me;
+    const from = w.eye(tgt);
+    let best: V3 | null = null;
+    let bestScore = Infinity;
+    let checks = 0;
+    for (const n of this.nav.nodes) {
+      if (n.dead) continue;
+      const d = distXZ(n.pos, me.pos);
+      if (d < 1.5 || d > 11 || Math.abs(n.pos.y - me.pos.y) > 1.5) continue;
+      const away = distXZ(n.pos, tgt.pos) - distXZ(me.pos, tgt.pos);
+      if (away < -2) continue; // not towards them
+      const score = d - away * 0.5;
+      if (score >= bestScore) continue;
+      if (++checks > 24) break;
+      if (w.col.clear(from, { x: n.pos.x, y: n.pos.y + 1.2, z: n.pos.z })) continue;
+      best = n.pos;
+      bestScore = score;
+    }
+    return best;
   }
 
   /** Best available pickup of these kinds within maxDist (path-ish distance). */
@@ -362,22 +434,43 @@ export class Bot {
     if (this.weaponT <= 0 && me.load === 0) {
       this.weaponT = 0.3 + this.rng.next() * 0.2;
       const has = (i: number) => me.has[i] && me.ammo[i] > 0;
+      const t = this.profile.tactics;
       if (tgt && seen) {
         const d = dist(me.pos, tgt.pos);
-        const score = [0, 0, 0];
-        score[W.Carbine] = has(W.Carbine) ? (d > 8 && d < 40 ? 0.85 : 0.6) : -1;
+        const score = [0, 0, 0, 0, 0];
+        score[W.Carbine] = has(W.Carbine) ? (d < 8 ? 0.6 : d < 30 ? 0.85 : d < 45 ? 0.65 : 0.45) - (me.ammo[W.Carbine] < 25 ? 0.15 : 0) : -1;
         score[W.Scatter] = has(W.Scatter) ? (d < 9 ? 1.1 : d < 12 ? 0.8 : d < 28 && me.ammo[W.Scatter] >= 2 ? 0.55 : 0.1) : -1;
         const below = tgt.pos.y <= me.pos.y + 1;
         score[W.Hydra] = has(W.Hydra) ? (d < 4.5 ? 0 : d < 25 ? (below ? 1.0 : 0.75) : 0.5) : -1;
+        // Coil Pistol: the fallback when dry, and the accurate choice far out.
+        score[W.Pistol] = d > 30 ? 0.75 : d > 20 ? 0.5 : 0.3;
+        if (me.weapon === W.Pistol && me.reloadT > 0 && d < 30) score[W.Pistol] -= 0.3;
+        // Arc Blade: in their face, out of everything else, or a back turned to us.
+        const primaries = has(W.Carbine) || has(W.Scatter) || has(W.Hydra);
+        score[W.Blade] = d < 2.2 ? 0.85 + this.profile.aggression * 0.4 : !primaries && d < 7 ? 1.0 : -1;
+        if (d < 9 && this.backTurned(tgt) && (t > 0.35 || this.profile.aggression > 0.8)) score[W.Blade] = 1.25;
         score[me.weapon] += 0.1;
         let best = 0;
-        for (let i = 1; i < 3; i++) if (score[i] > score[best]) best = i;
+        for (let i = 1; i < score.length; i++) if (score[i] > score[best]) best = i;
         this.wantWeapon = best;
       } else {
-        this.wantWeapon = has(W.Hydra) ? W.Hydra : has(W.Carbine) ? W.Carbine : W.Scatter;
+        this.wantWeapon = has(W.Hydra) ? W.Hydra : has(W.Carbine) ? W.Carbine : has(W.Scatter) ? W.Scatter : W.Pistol;
       }
     }
     if (this.wantWeapon !== me.weapon) inp.weapon = this.wantWeapon;
+    // Top the pistol up between fights.
+    if (me.weapon === W.Pistol && !seen && me.ammo[W.Pistol] < PISTOL.mag) inp.reload = true;
+  }
+
+  /** Target is looking away from us (its uplink spine is exposed). */
+  private backTurned(tgt: Player): boolean {
+    const me = this.me;
+    const fx = -Math.sin(tgt.yaw);
+    const fz = -Math.cos(tgt.yaw);
+    const dx = me.pos.x - tgt.pos.x;
+    const dz = me.pos.z - tgt.pos.z;
+    const d = Math.hypot(dx, dz) || 1;
+    return (fx * dx + fz * dz) / d < -0.3;
   }
 
   // -------------------------------------------------------------------- aim
@@ -387,13 +480,28 @@ export class Bot {
     const me = this.me;
     const top = tgt.pos.y + tgt.height;
     if (me.weapon === W.Hydra) {
-      // Lead the target; aim at the feet when it's on the ground (splash).
-      const t = dist(w.eye(me), tgt.pos) / HYDRA.speed;
-      const p = add(tgt.pos, scale(tgt.vel, t * 0.9));
-      p.y = tgt.onGround ? tgt.pos.y + 0.15 : p.y + tgt.height * 0.5;
+      // Lead the target (better bots lead better); aim at the feet when it's on
+      // the ground (splash), and at where it will come down when it's in the air.
+      const eye = w.eye(me);
+      let t = dist(eye, tgt.pos) / HYDRA.speed;
+      let p = tgt.pos;
+      for (let i = 0; i < 2; i++) {
+        const lt = t * this.profile.lead;
+        p = add(tgt.pos, { x: tgt.vel.x * lt, y: 0, z: tgt.vel.z * lt });
+        t = dist(eye, p) / HYDRA.speed;
+      }
+      const lt = t * this.profile.lead;
+      if (tgt.onGround) p.y = tgt.pos.y + 0.15;
+      else {
+        p.y = tgt.pos.y + tgt.vel.y * lt - 0.5 * GRAVITY * lt * lt + tgt.height * 0.4;
+        if (this.profile.tactics > 0.4) {
+          const floor = w.col.groundBelow({ x: p.x, y: tgt.pos.y + 0.5, z: p.z }, 8);
+          if (floor !== null && p.y < floor + 0.15) p.y = floor + 0.15;
+        }
+      }
       return p;
     }
-    const y = this.aimHead && me.weapon === W.Carbine ? top - 0.2 : tgt.pos.y + tgt.height * 0.6;
+    const y = this.aimHead && (me.weapon === W.Carbine || me.weapon === W.Pistol) ? top - 0.2 : tgt.pos.y + tgt.height * 0.6;
     return { x: tgt.pos.x, y, z: tgt.pos.z };
   }
 
@@ -489,11 +597,23 @@ export class Bot {
       if (off < Math.atan2(1.5, d) + 0.02 && safe) inp.fire = true;
       return;
     }
-    const tol = Math.atan2(me.weapon === W.Scatter && d < 12 ? 1.4 : 0.6, d) + 0.01;
+    if (me.weapon === W.Blade) {
+      const off = Math.acos(clamp(dot(view, norm(sub(w.center(tgt), eye))), -1, 1));
+      if (off > Math.atan2(1.0, d) + 0.12) return;
+      const flat = distXZ(me.pos, tgt.pos);
+      if (flat < BLADE.range + 0.2) inp.fire = true;
+      else if (flat < 4.8 && me.lungeCd <= 0 && Math.abs(tgt.pos.y - me.pos.y) < 1.2) inp.alt = true;
+      return;
+    }
+    const tol = Math.atan2(me.weapon === W.Scatter && d < 12 ? 1.4 : me.weapon === W.Pistol && me.fanning ? 1.2 : 0.6, d) + 0.01;
     const off = Math.acos(clamp(dot(view, norm(sub(w.center(tgt), eye))), -1, 1));
     if (off > tol) return;
     if (me.weapon === W.Scatter) {
       if (d > 11) inp.alt = true; // breach slug at range
+      else inp.fire = true;
+    } else if (me.weapon === W.Pistol) {
+      // Fan fire point blank with a decent magazine, careful shots otherwise.
+      if (d < 7 && me.ammo[W.Pistol] >= 4 && !me.fanning) inp.alt = true;
       else inp.fire = true;
     } else {
       inp.fire = true;
@@ -547,20 +667,39 @@ export class Bot {
     if (this.pathI >= this.path.length && this.goalKind === 'pickup') this.goalT = Math.min(this.goalT, 0.1);
 
     // In a fight: strafe around the target.
-    if (tgt && seen) {
+    if (tgt && seen && me.weapon === W.Blade && this.goalKind !== 'cover') {
+      // Blade: close straight in, swinging round to its back when it isn't looking.
+      let aim = tgt.pos;
+      const d = distXZ(me.pos, tgt.pos);
+      if (this.profile.tactics > 0.35 && this.backTurned(tgt) && d > 2.5) {
+        aim = { x: tgt.pos.x + Math.sin(tgt.yaw) * 1.5, y: tgt.pos.y, z: tgt.pos.z + Math.cos(tgt.yaw) * 1.5 };
+      }
+      const to = norm(sub(aim, me.pos));
       this.strafeT -= dt;
       if (this.strafeT <= 0) {
-        this.strafeT = 0.35 + this.rng.next() * 0.8;
+        this.strafeT = 0.3 + this.rng.next() * 0.5;
+        if (this.rng.chance(0.5)) this.strafe = -this.strafe;
+      }
+      const weave = d > 3 ? 0.35 * this.profile.tactics : 0;
+      wishX = to.x - to.z * this.strafe * weave;
+      wishZ = to.z + to.x * this.strafe * weave;
+    } else if (tgt && seen) {
+      this.strafeT -= dt;
+      if (this.strafeT <= 0) {
+        // Smarter bots vary the rhythm more, so their strafe is harder to track.
+        const t = this.profile.tactics;
+        this.strafeT = 0.35 + this.rng.next() * (0.8 - t * 0.35) + (this.rng.chance(t * 0.3) ? 0.6 : 0);
         if (this.rng.chance(0.6)) this.strafe = -this.strafe;
       }
       const to = norm(sub(tgt.pos, me.pos));
-      const side = { x: -to.z * this.strafe, z: to.x * this.strafe };
+      const sideW = 0.55 + this.profile.tactics * 0.45;
+      const side = { x: -to.z * this.strafe * sideW, z: to.x * this.strafe * sideW };
       const d = distXZ(me.pos, tgt.pos);
       const want = this.preferredRange();
       const push = d > want + 3 ? 0.6 : d < want - 3 ? -0.7 : 0;
-      const pathW = this.goalKind === 'pickup' || this.goalKind === 'engage' ? 0.8 : 0.3;
-      wishX = wishX * pathW + side.x + to.x * push * (1 - pathW);
-      wishZ = wishZ * pathW + side.z + to.z * push * (1 - pathW);
+      const pathW = this.goalKind === 'pickup' || this.goalKind === 'engage' ? 0.8 : this.goalKind === 'cover' ? 1.6 : 0.3;
+      wishX = wishX * pathW + side.x + to.x * push * (1 - Math.min(1, pathW));
+      wishZ = wishZ * pathW + side.z + to.z * push * (1 - Math.min(1, pathW));
       // Don't strafe off a ledge by accident.
       const l = Math.hypot(wishX, wishZ) || 1;
       const ahead = { x: me.pos.x + (wishX / l) * 1.2, y: me.pos.y + 0.2, z: me.pos.z + (wishZ / l) * 1.2 };
@@ -625,6 +764,17 @@ export class Bot {
       inp.dodge = this.dodgeToward(side.x * away, side.z * away);
       return;
     }
+    // A blade lunging at us: get out of the way.
+    if (tgt && seen && tgt.alive && tgt.lungeT > 0 && distXZ(tgt.pos, me.pos) < 6 && !this.dodged.has(-1 - tgt.id)) {
+      this.dodged.add(-1 - tgt.id);
+      if (this.rng.chance(this.profile.evasion * 0.8)) {
+        const to = norm(sub(me.pos, tgt.pos));
+        const s = this.rng.chance(0.5) ? 1 : -1;
+        inp.dodge = this.dodgeToward(-to.z * s, to.x * s);
+        return;
+      }
+    }
+    if (tgt && tgt.lungeT <= 0) this.dodged.delete(-1 - tgt.id);
     // Under fire from a visible enemy who's lined up on us: sometimes dodge.
     if (tgt && seen && tgt.alive) {
       const view = dirFromAngles(tgt.yaw, tgt.pitch);

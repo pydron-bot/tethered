@@ -9,7 +9,7 @@ import type { GameEvent, KillWeapon, World } from './world.ts';
  * Something a frame just did. `n` = multi-kill count, spree length, or the
  * victim's ended spree length; `other` = the victim for endSpree / payback.
  */
-export type FeatKind = 'firstBlood' | 'headshot' | 'multi' | 'spree' | 'endSpree' | 'payback' | 'gravity';
+export type FeatKind = 'firstBlood' | 'headshot' | 'multi' | 'spree' | 'endSpree' | 'payback' | 'gravity' | 'spine';
 /** Match-wide moments for the announcer. `team` = the team concerned (-1 none). */
 export type AnnounceKind = 'lead' | 'finalMinute' | 'nearLimit' | 'matchPoint';
 
@@ -163,6 +163,7 @@ export class MatchStats {
         feat('headshot');
       }
       if (weapon === 'fall') feat('gravity');
+      if (weapon === 'spine') feat('spine');
       k.multi = w.time - k.lastKillT <= MULTI_WINDOW ? k.multi + 1 : 1;
       k.lastKillT = w.time;
       k.bestMulti = Math.max(k.bestMulti, k.multi);

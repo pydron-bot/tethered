@@ -1,7 +1,9 @@
 // The prototype arsenal. Numbers are first guesses (docs/DESIGN.md) to tune in play.
 
-// Weapon slots (plain constants: Node's type stripping has no enums).
-export const W = { Carbine: 0, Scatter: 1, Hydra: 2 } as const;
+// Weapon slots (plain constants: Node's type stripping has no enums). The slot
+// index is also the number key (minus one): 1 Carbine, 2 Scatter, 3 Hydra,
+// 4 Coil Pistol, 5 Arc Blade. Pistol and blade are always carried.
+export const W = { Carbine: 0, Scatter: 1, Hydra: 2, Pistol: 3, Blade: 4 } as const;
 
 export interface WeaponDef {
   id: string;
@@ -10,14 +12,20 @@ export interface WeaponDef {
   short: string;
   maxAmmo: number;
   spawnAmmo: number;
-  /** Ammo given by a pickup of this weapon or an ammo crate. */
+  /** Ammo given by a pickup of this weapon or an ammo crate (0: never needs ammo pickups). */
   pickupAmmo: number;
+  /** Time to bring it up, if not SWITCH_TIME. */
+  draw?: number;
 }
 
 export const WEAPONS: WeaponDef[] = [
   { id: 'carbine', name: 'Pulse Carbine', short: 'CARBINE', maxAmmo: 200, spawnAmmo: 120, pickupAmmo: 60 },
   { id: 'scatter', name: 'Scatter Cannon', short: 'SCATTER', maxAmmo: 40, spawnAmmo: 20, pickupAmmo: 12 },
   { id: 'hydra', name: 'Hydra Launcher', short: 'HYDRA', maxAmmo: 30, spawnAmmo: 0, pickupAmmo: 12 },
+  // Pistol "ammo" is the magazine: it reloads itself forever, so it's the fallback when everything else is dry.
+  { id: 'pistol', name: 'Coil Pistol', short: 'PISTOL', maxAmmo: 8, spawnAmmo: 8, pickupAmmo: 0, draw: 0.16 },
+  // The blade never runs out (its ammo is a constant 1).
+  { id: 'blade', name: 'Arc Blade', short: 'BLADE', maxAmmo: 1, spawnAmmo: 1, pickupAmmo: 0, draw: 0.12 },
 ];
 
 export const SWITCH_TIME = 0.22;
@@ -67,6 +75,43 @@ export const HYDRA = {
   maxLoad: 3,
   spreadWide: 0.09,
   spreadTight: 0.025,
+};
+
+/**
+ * Coil Pistol: accurate semi-auto slug, 8-round magazine that reloads itself
+ * (also in the holster). Alt: fan fire dumps what's left of the magazine fast
+ * with a wide spread.
+ */
+export const PISTOL = {
+  mag: 8,
+  reload: 1.1,
+  refire: 0.28,
+  damage: 22,
+  spread: 0.004,
+  headMult: 2,
+  range: 200,
+  fan: { refire: 0.065, damage: 16, spread: 0.08, headMult: 1.5 },
+};
+
+/**
+ * Arc Blade: fast slash in front of you. Alt: lunge, a short dash-stab; from
+ * behind it cuts the uplink spine (instant kill).
+ */
+export const BLADE = {
+  refire: 0.42,
+  damage: 40,
+  /** Reach from the eye, and how much the target's box is fattened (aim forgiveness). */
+  range: 2.4,
+  fat: 0.35,
+  lunge: {
+    cooldown: 1.4,
+    speed: 16,
+    time: 0.24,
+    damage: 65,
+    range: 1.9,
+    /** Behind = the attacker is in the victim's rear arc: dot(victim facing, to attacker) below -this. */
+    backDot: 0.4,
+  },
 };
 
 /** Your own explosives hurt you this much (no self-knockback: no rocket jumping). */
