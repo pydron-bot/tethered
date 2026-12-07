@@ -2,7 +2,7 @@
 // Runs headless (tests, tools/botmatch.ts) or under the renderer.
 
 import { Bot, COMPANY_NAMES, makeProfile, TeamBoard, UNION_NAMES, type Difficulty } from './bot.ts';
-import { refineryYard, type GameMap } from './map.ts';
+import { DEFAULT_MAP, makeMap, MAPS, type GameMap } from './map.ts';
 import { buildNav, type NavGraph } from './nav.ts';
 import { Rng } from './rng.ts';
 import { TICK, World, type Input, type MatchSettings } from './world.ts';
@@ -12,9 +12,28 @@ export interface MatchOptions extends Partial<MatchSettings> {
   /** Team the human plays on, or -1 for an all-bot match (spectate / attract mode). */
   humanTeam: number;
   humanName?: string;
+  /** Map id (see MAPS); defaults to the one set with setDefaultMap. */
+  map?: string;
 }
 
-let cachedNav: { map: GameMap; nav: NavGraph } | null = null;
+// Maps and their nav graphs are built once per id and shared by every match.
+const cache = new Map<string, { map: GameMap; nav: NavGraph }>();
+let defaultMap = DEFAULT_MAP;
+
+/** Pick the map new matches use when they don't name one (e.g. from ?map=). Unknown ids are ignored. */
+export function setDefaultMap(id: string | null | undefined): void {
+  if (id && MAPS[id]) defaultMap = id;
+}
+
+function mapAndNav(id: string): { map: GameMap; nav: NavGraph } {
+  let c = cache.get(id);
+  if (!c) {
+    const map = makeMap(id);
+    c = { map, nav: buildNav(map) };
+    cache.set(id, c);
+  }
+  return c;
+}
 
 export class Match {
   readonly world: World;
@@ -23,10 +42,9 @@ export class Match {
   readonly nav: NavGraph;
 
   constructor(opts: MatchOptions) {
-    const map = cachedNav?.map ?? refineryYard();
-    if (!cachedNav) cachedNav = { map, nav: buildNav(map) };
-    this.nav = cachedNav.nav;
-    this.world = new World(map, opts);
+    const { map, nav } = mapAndNav(opts.map && MAPS[opts.map] ? opts.map : defaultMap);
+    this.nav = nav;
+    this.world = new World(map, { teamSize: map.teamSize, ...opts });
     const rng = new Rng((opts.seed ?? 1) * 7919 + 17);
     const boards = [new TeamBoard(), new TeamBoard()];
     const size = this.world.settings.teamSize;

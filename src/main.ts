@@ -4,7 +4,7 @@ import { Hud } from './client/hud.ts';
 import { InputState } from './client/input.ts';
 import { Renderer, type ViewSpec } from './client/render.ts';
 import type { Difficulty } from './sim/bot.ts';
-import { Match } from './sim/match.ts';
+import { Match, setDefaultMap } from './sim/match.ts';
 import { TICK, type Input } from './sim/world.ts';
 
 declare const __BUILD__: string;
@@ -32,6 +32,8 @@ const params = new URLSearchParams(location.search);
 // ?autoplay: watch a bot's first-person view (no menu). Used for screenshots and as a demo.
 const autoplay = params.has('autoplay');
 const seed = Number(params.get('seed') ?? Math.floor(Math.random() * 1e9));
+// ?map=yard: the original small arena (default: Ore Terminal).
+setDefaultMap(params.get('map'));
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const ui = document.getElementById('ui')!;
@@ -41,6 +43,10 @@ type State = 'menu' | 'playing' | 'paused' | 'watch';
 let state: State = 'menu';
 let match = new Match({ difficulty: settings.difficulty, humanTeam: -1, seed });
 const renderer = new Renderer(canvas, match.world);
+// Menu text follows the map (?map=).
+const teamFormat = `${match.world.settings.teamSize}v${match.world.settings.teamSize}`;
+$('mode-note').textContent = `${teamFormat} Team Deathmatch · ${match.world.map.name} · bots fill every slot`;
+$('btn-watch').querySelector('span')!.textContent = `spectate a live ${teamFormat} bot match`;
 const hud = new Hud(ui);
 const input = new InputState(canvas);
 const audio = new Audio();

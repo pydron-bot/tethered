@@ -1,7 +1,7 @@
 // three.js view of a World. Reads sim state and per-tick events; never changes the sim.
 
 import * as THREE from 'three';
-import type { MapBox } from '../sim/map.ts';
+import type { GameMap, MapBox } from '../sim/map.ts';
 import { lerp } from '../sim/math.ts';
 import { W } from '../sim/weapons.ts';
 import { HEIGHT } from '../sim/physics.ts';
@@ -179,42 +179,56 @@ export class Renderer {
     planet.position.set(-230, 170, -380);
     planet.rotation.z = 0.35;
     this.scene.add(planet);
-    this.scene.fog = new THREE.Fog(0x15161b, 70, 190);
+    const mb = mapBounds(this.world.map);
+    this.scene.fog = new THREE.Fog(0x15161b, 70, Math.max(190, Math.hypot(mb.maxX - mb.minX, mb.maxZ - mb.minZ) * 1.4));
   }
 
   private buildLights(): void {
     this.scene.add(new THREE.HemisphereLight(0x8c9cc8, 0x3a3027, 1.1));
     // Light from the gas giant's direction, warm.
     const sun = new THREE.DirectionalLight(0xffdcb4, 2.4);
-    sun.position.set(-30, 45, -40);
+    const mb = mapBounds(this.world.map);
+    const cx = (mb.minX + mb.maxX) / 2;
+    const cz = (mb.minZ + mb.maxZ) / 2;
+    sun.position.set(cx - 30, 45, cz - 40);
+    sun.target.position.set(cx, 0, cz);
     sun.castShadow = true;
     sun.shadow.mapSize.set(TOUCH ? 1024 : 2048, TOUCH ? 1024 : 2048);
+    // Fit the shadow camera around the whole map, as seen from the sun.
     const c = sun.shadow.camera;
-    c.left = -50;
-    c.right = 50;
-    c.top = 40;
-    c.bottom = -40;
-    c.near = 1;
-    c.far = 140;
+    c.position.copy(sun.position);
+    c.lookAt(sun.target.position);
+    c.updateMatrixWorld();
+    const lo = new THREE.Vector3(Infinity, Infinity, Infinity);
+    const hi = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+    for (const x of [mb.minX, mb.maxX])
+      for (const y of [0, mb.top])
+        for (const z of [mb.minZ, mb.maxZ]) {
+          tmpV.set(x, y, z).applyMatrix4(c.matrixWorldInverse);
+          lo.min(tmpV);
+          hi.max(tmpV);
+        }
+    c.left = lo.x - 1;
+    c.right = hi.x + 1;
+    c.bottom = lo.y - 1;
+    c.top = hi.y + 1;
+    c.near = Math.max(0.5, -hi.z - 5);
+    c.far = -lo.z + 5;
+    c.updateProjectionMatrix();
     sun.shadow.bias = -0.0005;
     sun.shadow.normalBias = 0.03;
-    this.scene.add(sun);
+    this.scene.add(sun, sun.target);
     // Base lights in team colours.
     for (const team of [0, 1]) {
-      const x = team === 0 ? -31 : 31;
+      const x = team === 0 ? mb.minX + 5 : mb.maxX - 5;
       const l = new THREE.PointLight(TEAM_COLORS[team].light, 60, 35, 1.6);
       l.position.set(x, 7, 0);
       this.scene.add(l);
     }
-    // Sodium work lights over the middle.
-    for (const [x, z] of [
-      [-12, 0],
-      [12, 0],
-      [0, 14],
-      [0, -14],
-    ]) {
+    // Sodium work lights.
+    for (const p of this.world.map.lamps) {
       const l = new THREE.PointLight(0xffb060, 35, 26, 1.6);
-      l.position.set(x, 8, z);
+      l.position.set(p.x, p.y, p.z);
       this.scene.add(l);
     }
   }
@@ -233,7 +247,12 @@ export class Renderer {
       (c, i) => new THREE.MeshStandardMaterial({ map: container(c, 9 + i), roughness: 0.75, metalness: 0.35 }),
     );
     const pillarMat = new THREE.MeshStandardMaterial({ map: steelPanels('#3a3d42', 8), roughness: 0.6, metalness: 0.7 });
+    const haulerMat = new THREE.MeshStandardMaterial({ map: steelPanels('#7a4e26', 12), roughness: 0.8, metalness: 0.4 });
+    const oreMat = new THREE.MeshStandardMaterial({ map: concrete(), color: 0x5a4c40, roughness: 1, metalness: 0 });
+    const tankMat = new THREE.MeshStandardMaterial({ map: steelPanels('#6c7074', 13), roughness: 0.55, metalness: 0.65 });
     let crateI = 0;
+    // Static boxes are merged into one mesh per material (a few draw calls instead of hundreds).
+    const buckets = new Map<string, { mat: THREE.Material; cast: boolean; parts: THREE.BufferGeometry[] }>();
 
     for (const b of this.world.map.boxes) {
       let mats: THREE.Material | THREE.Material[];
@@ -267,9 +286,32 @@ export class Renderer {
         case 'cover':
           mats = side(haz, conc);
           break;
+        case 'hauler':
+          mats = side(oreMat, haulerMat);
+          break;
+        case 'tank':
+          mats = side(towerMat, tankMat);
+          break;
+        case 'roof':
+          mats = side(towerMat, wallMat);
+          break;
+        case 'door':
+          mats = haz;
+          break;
       }
-      const mesh = new THREE.Mesh(boxGeometry(b), mats);
-      mesh.castShadow = b.kind !== 'floor' && b.kind !== 'wall';
+      const cast = b.kind !== 'floor' && b.kind !== 'wall';
+      const geo = boxGeometry(b).toNonIndexed();
+      for (const g of geo.groups) {
+        const mat = Array.isArray(mats) ? mats[g.materialIndex ?? 0] : mats;
+        const k = `${mat.uuid}:${cast}`;
+        let bucket = buckets.get(k);
+        if (!bucket) buckets.set(k, (bucket = { mat, cast, parts: [] }));
+        bucket.parts.push(sliceGeometry(geo, g.start, g.count));
+      }
+    }
+    for (const bk of buckets.values()) {
+      const mesh = new THREE.Mesh(mergeParts(bk.parts), bk.mat);
+      mesh.castShadow = bk.cast;
       mesh.receiveShadow = true;
       this.scene.add(mesh);
     }
@@ -283,14 +325,23 @@ export class Renderer {
       m.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
       this.scene.add(m);
     };
-    strip(0xff9a40, -20, 7, -21.9, 20, -21.9);
-    strip(0xff9a40, -20, 7, 21.9, 20, 21.9);
-    strip(TEAM_COLORS[0].light, -35.9, 9, -18, -35.9, 18);
-    strip(TEAM_COLORS[1].light, 35.9, 9, -18, 35.9, 18);
-    strip(TEAM_COLORS[0].light, -26, 3.05, -10, -26, 10, 0.12);
-    strip(TEAM_COLORS[1].light, 26, 3.05, -10, 26, 10, 0.12);
-    strip(0xd9a400, -5, 4.05, -5, -5, 5, 0.12);
-    strip(0xd9a400, 5, 4.05, -5, 5, 5, 0.12);
+    const mb = mapBounds(this.world.map);
+    const sx = (mb.maxX - mb.minX) * 0.28;
+    strip(0xff9a40, -sx, 7, mb.minZ + 0.1, sx, mb.minZ + 0.1);
+    strip(0xff9a40, -sx, 7, mb.maxZ - 0.1, sx, mb.maxZ - 0.1);
+    const sz = (mb.maxZ - mb.minZ) * 0.41;
+    strip(TEAM_COLORS[0].light, mb.minX + 0.1, mb.top - 1, -sz, mb.minX + 0.1, sz);
+    strip(TEAM_COLORS[1].light, mb.maxX - 0.1, mb.top - 1, -sz, mb.maxX - 0.1, sz);
+    for (const b of this.world.map.boxes) {
+      // Team-lit front edge on base decks, hazard-yellow edges on towers.
+      if (b.kind === 'deck' && b.team >= 0) {
+        const x = Math.abs(b.min.x) < Math.abs(b.max.x) ? b.min.x : b.max.x;
+        strip(TEAM_COLORS[b.team].light, x, b.max.y + 0.05, b.min.z, x, b.max.z, 0.12);
+      } else if (b.kind === 'tower' && b.min.y === 0) {
+        strip(0xd9a400, b.min.x, b.max.y + 0.05, b.min.z, b.min.x, b.max.z, 0.12);
+        strip(0xd9a400, b.max.x, b.max.y + 0.05, b.min.z, b.max.x, b.max.z, 0.12);
+      }
+    }
 
     this.addSign(0, 'LOCAL 9', 'WE KEEP IT RUNNING');
     this.addSign(1, 'CASSIUS ORE', 'SAFETY · OUTPUT · COMPLIANCE');
@@ -346,8 +397,9 @@ export class Renderer {
       new THREE.PlaneGeometry(14, 3.5),
       new THREE.MeshStandardMaterial({ map: t, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.35, roughness: 0.8 }),
     );
-    const x = team === 0 ? -35.95 : 35.95;
-    m.position.set(x, 6.2, 0);
+    const mb = mapBounds(this.world.map);
+    const x = team === 0 ? mb.minX + 0.05 : mb.maxX - 0.05;
+    m.position.set(x, mb.top - 3.8, 0);
     m.rotation.y = team === 0 ? Math.PI / 2 : -Math.PI / 2;
     this.scene.add(m);
     void tc;
@@ -763,7 +815,9 @@ export class Renderer {
       }
     } else {
       this.orbitA += dt * 0.06;
-      cam.position.set(Math.sin(this.orbitA) * 38, 16 + Math.sin(this.orbitA * 0.7) * 3, Math.cos(this.orbitA) * 26);
+      const mb = mapBounds(w.map);
+      const rx = mb.maxX * 1.05;
+      cam.position.set(Math.sin(this.orbitA) * rx, 16 + (rx - 38) * 0.25 + Math.sin(this.orbitA * 0.7) * 3, Math.cos(this.orbitA) * mb.maxZ * 1.18);
       cam.lookAt(0, 2, 0);
     }
     if (this.shake > 0) {
@@ -893,6 +947,58 @@ function wrapA(a: number): number {
 }
 
 /** Box geometry with UVs in world metres, so textures tile evenly across boxes. */
+/** Floor extent and wall top of a map (cached per map). */
+const boundsCache = new WeakMap<GameMap, { minX: number; maxX: number; minZ: number; maxZ: number; top: number }>();
+function mapBounds(map: GameMap): { minX: number; maxX: number; minZ: number; maxZ: number; top: number } {
+  let r = boundsCache.get(map);
+  if (!r) {
+    r = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity, top: 0 };
+    for (const b of map.boxes) {
+      if (b.kind === 'floor') {
+        r.minX = Math.min(r.minX, b.min.x);
+        r.maxX = Math.max(r.maxX, b.max.x);
+        r.minZ = Math.min(r.minZ, b.min.z);
+        r.maxZ = Math.max(r.maxZ, b.max.z);
+      } else if (b.kind === 'wall') r.top = Math.max(r.top, b.max.y);
+    }
+    boundsCache.set(map, r);
+  }
+  return r;
+}
+
+/** Vertices start..start+count of a non-indexed geometry (position, normal, uv). */
+function sliceGeometry(g: THREE.BufferGeometry, start: number, count: number): THREE.BufferGeometry {
+  const out = new THREE.BufferGeometry();
+  for (const name of ['position', 'normal', 'uv']) {
+    const a = g.getAttribute(name) as THREE.BufferAttribute;
+    out.setAttribute(name, new THREE.BufferAttribute((a.array as Float32Array).slice(start * a.itemSize, (start + count) * a.itemSize), a.itemSize));
+  }
+  return out;
+}
+
+/** Concatenate non-indexed geometries with position, normal and uv. */
+function mergeParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const out = new THREE.BufferGeometry();
+  for (const [name, size] of [
+    ['position', 3],
+    ['normal', 3],
+    ['uv', 2],
+  ] as const) {
+    let n = 0;
+    for (const p of parts) n += p.getAttribute(name).array.length;
+    const arr = new Float32Array(n);
+    let o = 0;
+    for (const p of parts) {
+      const a = p.getAttribute(name).array as Float32Array;
+      arr.set(a, o);
+      o += a.length;
+    }
+    out.setAttribute(name, new THREE.BufferAttribute(arr, size));
+  }
+  out.computeBoundingSphere();
+  return out;
+}
+
 function boxGeometry(b: MapBox): THREE.BoxGeometry {
   const sx = b.max.x - b.min.x;
   const sy = b.max.y - b.min.y;
