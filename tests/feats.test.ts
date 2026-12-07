@@ -117,7 +117,7 @@ describe('debrief', () => {
   });
 
   it('tracks shots, accuracy and damage over a real bot match', () => {
-    const m = new Match({ difficulty: 'normal', humanTeam: -1, seed: 3 });
+    const m = new Match({ difficulty: 'normal', humanTeam: -1, seed: 3, map: 'yard' });
     for (let i = 0; i < 60 / TICK; i++) m.step();
     const all = m.world.players.map((p) => m.world.stats.of(p.id));
     expect(all.reduce((n, s) => n + s.shots, 0)).toBeGreaterThan(100);
@@ -131,7 +131,7 @@ describe('debrief', () => {
 
 describe('radio', () => {
   const run = (seed: number, secs: number) => {
-    const m = new Match({ difficulty: 'normal', humanTeam: -1, seed });
+    const m = new Match({ difficulty: 'normal', humanTeam: -1, seed, map: 'yard' });
     const lines: { t: number; p: number; text: string }[] = [];
     const feat: string[] = [];
     for (let i = 0; i < secs / TICK; i++) {

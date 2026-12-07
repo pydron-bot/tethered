@@ -193,7 +193,7 @@ export interface MatchSettings {
   seed: number;
 }
 
-export const DEFAULT_SETTINGS: MatchSettings = { teamSize: 4, scoreLimit: 40, timeLimit: 600, seed: 1 };
+export const DEFAULT_SETTINGS: MatchSettings = { teamSize: 8, scoreLimit: 80, timeLimit: 600, seed: 1 };
 
 export class World {
   readonly map: GameMap;

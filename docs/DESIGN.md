@@ -5,7 +5,7 @@ original Unreal Tournament; squads, base assaults, vehicles and ranks in the
 spirit of the original Planetside. Multiplayer only, and the bots are the
 centrepiece: most matches are one human plus bots.
 
-Status: **Milestone 1 (arena prototype) playable** — 4v4 team deathmatch on Refinery Yard, live at deeek.org/tethered/. Started 2026-12-06. Everything here is a starting
+Status: **Milestone 1 (arena prototype) playable** — 8v8 team deathmatch on Ore Terminal, live at deeek.org/tethered/. Started 2026-12-06. Everything here is a starting
 point, and the numbers are first guesses to tune in play.
 
 ## Pillars
@@ -252,6 +252,20 @@ Fundamentals pass (2026-12-07):
   (help where a teammate is fighting), pickup timing, Hydra leads scale with
   skill and predict landings. New per-difficulty `tactics` and `lead`:
   hard beats normal ~1.8:1 and normal beats easy ~1.4:1 in mixed matches.
+
+Ore Terminal (2026-12-07): the default map, built for 8v8 (default team size
+8, first to 80). 128 × 84 m (3.4× Refinery Yard), mirrored in x, three lanes
+between the bases: the **Crane Dock** (north; long sightline, loading quay
+along the wall, ore haulers as cover, a docking crane each side whose 7 m cab
+is reached by jump pad), the **Refinery Core** (middle; overshield on the
+centre tower's reactor cap, 4 m gantry bridges to a pipe rack each side, a tank
+farm between it and the dock) and the **Pump House** (south; enclosed hall with
+pressure doors, pumps and pipe runs, Hydra inside, walkable roof reached by jump
+pads and end stairs, skylights to drop in). Hydras on both flanks, armour on
+the crane cabs and in the hall, 11 spawns a side spread over the base deck,
+gallery and both yards. Headless 8v8 bot matches run ~110 kills in 3 minutes
+with even scores; bots rarely climb to the crane-cab armour. Refinery Yard
+(4v4) stays available with `?map=yard` (and `npm run botmatch -- 180 normal 1 yard`).
 
 Next: Derek plays it; tune feel (movement speeds, damage, bot difficulty);
 then Milestone 2 (one base with an objective chain, roles, squads).

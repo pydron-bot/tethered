@@ -1,4 +1,4 @@
-// Headless all-bot match: `npm run botmatch -- [seconds] [difficulty] [seed]`.
+// Headless all-bot match: `npm run botmatch -- [seconds] [difficulty] [seed] [map]`.
 // Prints the score, per-bot stats and how kills were made: a quick balance and
 // bot-behaviour check without a browser.
 
@@ -11,9 +11,10 @@ import { TEAM_NAMES, TICK } from '../src/sim/world.ts';
 const secs = Number(process.argv[2] ?? 180);
 const diff = (process.argv[3] ?? 'normal') as Difficulty;
 const seed = Number(process.argv[4] ?? 1);
+const map = process.argv[5]; // e.g. yard (default: the default map)
 
 const t0 = performance.now();
-const m = new Match({ difficulty: diff, humanTeam: -1, seed, timeLimit: secs + 10, scoreLimit: 999 });
+const m = new Match({ difficulty: diff, humanTeam: -1, seed, timeLimit: secs + 10, scoreLimit: 999, map });
 const w = m.world;
 const byWeapon: Record<string, number> = {};
 let heads = 0;
@@ -58,7 +59,7 @@ for (let i = 0; i < ticks; i++) {
   }
 }
 const ms = performance.now() - t0;
-console.log(`${secs}s ${diff} seed ${seed}: ${TEAM_NAMES[0]} ${w.score[0]} - ${w.score[1]} ${TEAM_NAMES[1]}  (sim ${ms.toFixed(0)} ms, ${((ms / ticks) * 1000).toFixed(0)} µs/tick)`);
+console.log(`${w.map.name} ${w.settings.teamSize}v${w.settings.teamSize} ${secs}s ${diff} seed ${seed}: ${TEAM_NAMES[0]} ${w.score[0]} - ${w.score[1]} ${TEAM_NAMES[1]}  (sim ${ms.toFixed(0)} ms, ${((ms / ticks) * 1000).toFixed(0)} µs/tick)`);
 for (const p of w.players) {
   const s = w.stats.of(p.id);
   const extra = `best spree ${String(s.bestStreak).padStart(2)}  acc ${String(Math.round(accuracy(s) * 100)).padStart(2)}%  dmg ${String(Math.round(s.damage)).padStart(5)}  fav ${favouriteWeapon(s)}`;

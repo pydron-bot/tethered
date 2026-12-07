@@ -19,11 +19,15 @@ export function walledFlat(half: number, walls: boolean, ...blocks: Box[]): Game
   for (const b of blocks) boxes.push({ ...b, kind: 'crate', team: -1 });
   const sx = half / 2;
   return {
+    id: 'test',
     name: 'test',
     boxes,
     spawns: [[{ pos: { x: -sx, y: 0, z: 0 }, yaw: -Math.PI / 2 }], [{ pos: { x: sx, y: 0, z: 0 }, yaw: Math.PI / 2 }]],
     pads: [],
     pickups: [],
     killY: -20,
+    roamX: sx,
+    lamps: [],
+    teamSize: 4,
   };
 }

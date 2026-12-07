@@ -332,7 +332,7 @@ export class Bot {
       else {
         // Middle of the map, where fights happen.
         let n = this.rng.int(this.nav.nodes.length);
-        for (let i = 0; i < 20 && (this.nav.nodes[n].dead || Math.abs(this.nav.nodes[n].pos.x) > 22); i++) n = this.rng.int(this.nav.nodes.length);
+        for (let i = 0; i < 20 && (this.nav.nodes[n].dead || Math.abs(this.nav.nodes[n].pos.x) > w.map.roamX); i++) n = this.rng.int(this.nav.nodes.length);
         this.setGoal('roam', this.nav.nodes[n].pos);
       }
     }
