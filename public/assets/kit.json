@@ -68,5 +68,20 @@
   "length": 1.2,
   "stretch": null,
   "note": "roof/wall vent fan housing"
+ },
+ "roof_hatch": {
+  "length": 1.2,
+  "stretch": null,
+  "note": "roof/tank hatch, lies flat (place with outward = up)"
+ },
+ "tank_valve": {
+  "length": 0.8,
+  "stretch": null,
+  "note": "pipe stub with a hand wheel, lies flat on tank tops (outward = up)"
+ },
+ "ladder": {
+  "length": 1.0,
+  "stretch": "y",
+  "note": "wall ladder, 1 m tall unit: scale Y to the climb (visual only)"
  }
 }

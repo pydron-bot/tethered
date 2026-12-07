@@ -27,8 +27,16 @@ export interface Kit {
   pieces: Record<string, { geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[]; info: PieceInfo }>;
 }
 
+export interface LoadOptions {
+  /** Half-resolution surface textures (tex/half/: ~0.8 MB instead of ~2.2 MB), for phones / slow GPUs. */
+  half?: boolean;
+  base?: string;
+}
+
 /** Load surfaces.json + textures and kit.glb (+ kit.json) from public/assets/. */
-export async function loadKit(base = import.meta.env.BASE_URL + 'assets/'): Promise<Kit> {
+export async function loadKit(opts: LoadOptions = {}): Promise<Kit> {
+  const base = opts.base ?? import.meta.env.BASE_URL + 'assets/';
+  const texDir = opts.half ? 'tex/half/' : 'tex/';
   const [surfMeta, pieceMeta, gltf] = await Promise.all([
     fetch(base + 'tex/surfaces.json').then((r) => r.json() as Promise<Record<string, SurfaceInfo>>),
     fetch(base + 'kit.json').then((r) => r.json() as Promise<Record<string, PieceInfo>>),
@@ -36,7 +44,7 @@ export async function loadKit(base = import.meta.env.BASE_URL + 'assets/'): Prom
   ]);
   const loader = new THREE.TextureLoader();
   const tex = async (name: string, srgb: boolean, tile: number) => {
-    const t = await loader.loadAsync(`${base}tex/${name}.jpg`);
+    const t = await loader.loadAsync(`${base}${texDir}${name}.jpg`);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.repeat.set(1 / tile, 1 / tile);
     t.anisotropy = 8;
@@ -116,9 +124,44 @@ function surfaceMaterial(kit: Kit, look: Look, cache: Map<string, THREE.MeshStan
       color: look.tint !== undefined && s.info.tint ? look.tint : 0xffffff,
     });
     if (look.tint !== undefined && !s.info.tint) m.color.setHex(look.tint).lerp(new THREE.Color(1, 1, 1), 0.4);
+    addMacroVariation(m);
     cache.set(key, m);
   }
   return m;
+}
+
+/**
+ * Large-scale variation so tiled surfaces don't repeat visibly: slow world-space
+ * value noise (two octaves, ~9 m and ~31 m) darkens and warms the albedo by up to
+ * ~20% and roughens grimy patches. Same shader for every kit material.
+ */
+function addMacroVariation(m: THREE.MeshStandardMaterial): void {
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vKitWorld;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvKitWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vKitWorld;
+float kitHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float kitNoise(vec3 x) {
+  vec3 i = floor(x); vec3 f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(kitHash(i), kitHash(i + vec3(1,0,0)), f.x), mix(kitHash(i + vec3(0,1,0)), kitHash(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(kitHash(i + vec3(0,0,1)), kitHash(i + vec3(1,0,1)), f.x), mix(kitHash(i + vec3(0,1,1)), kitHash(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+float kitMacro() { return kitNoise(vKitWorld / 9.0) * 0.6 + kitNoise(vKitWorld / 31.0 + 7.3) * 0.4; }`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+float kitM = kitMacro();
+diffuseColor.rgb *= mix(vec3(0.78, 0.76, 0.74), vec3(1.06, 1.05, 1.03), smoothstep(0.2, 0.8, kitM));`,
+      )
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor + (0.5 - kitM) * 0.15, 0.04, 1.0);');
+  };
+  m.customProgramCacheKey = () => 'kit-macro';
 }
 
 /** Box geometry with world-metre UVs, the same mapping as render.ts boxGeometry(). */
@@ -201,6 +244,8 @@ function rimEdges(b: MapBox, y: number): { a: THREE.Vector3; b: THREE.Vector3; n
 export interface DressOptions {
   /** Skip trims (surfaces only). */
   trims?: boolean;
+  /** Boxes to leave out entirely (e.g. haulers drawn as ore-cart props). They still block trims. */
+  skip?: (b: MapBox) => boolean;
 }
 
 /** Build the dressed map: merged surface meshes + instanced trims. */
@@ -212,6 +257,7 @@ export function dressMap(map: GameMap, kit: Kit, opts: DressOptions = {}): THREE
   let crateI = 0;
 
   for (const b of map.boxes) {
+    if (opts.skip?.(b)) continue;
     const L = LOOKS[b.kind];
     let side = L.side;
     if (b.kind === 'crate') side = { surface: 'corrugated', tint: CRATE_TINTS[crateI++ % CRATE_TINTS.length] };
@@ -245,8 +291,15 @@ export function dressMap(map: GameMap, kit: Kit, opts: DressOptions = {}): THREE
   const P = new Placer(map.boxes);
   const open = (p: THREE.Vector3, n: THREE.Vector3, dist = 0.3) => !P.solid(p.clone().addScaledVector(n, dist));
 
+  const up = V(0, 1, 0);
+  const ex = V(1, 0, 0);
   for (const b of map.boxes) {
+    if (opts.skip?.(b)) continue;
     const top = b.max.y;
+    const sx = b.max.x - b.min.x;
+    const sz = b.max.z - b.min.z;
+    /** Free headroom above a point on this box's top. */
+    const clearAbove = (x: number, z: number, h = 1.2) => !P.solid(V(x, top + 0.1, z)) && !P.solid(V(x, top + h, z));
     switch (b.kind) {
       case 'deck':
       case 'tower':
@@ -307,8 +360,38 @@ export function dressMap(map: GameMap, kit: Kit, opts: DressOptions = {}): THREE
         }
         break;
       }
-      case 'roof':
+      case 'tank': {
+        // Hatch in the middle of the top, a valve stub towards one corner, a ladder up an open side.
+        const cx = (b.min.x + b.max.x) / 2;
+        const cz = (b.min.z + b.max.z) / 2;
+        if (sx >= 2 && sz >= 2 && clearAbove(cx, cz)) P.put('roof_hatch', V(cx - 0.6, top, cz + 0.6), ex, up);
+        if (sx >= 3 && sz >= 3 && clearAbove(b.max.x - 0.9, b.min.z + 0.9)) P.put('tank_valve', V(b.max.x - 1.3, top, b.min.z + 1.3), ex, up);
+        for (const e of rimEdges(b, b.min.y)) {
+          const mid = e.a.clone().lerp(e.b, 0.5).setY(b.min.y + 1);
+          if (open(mid, e.n, 0.8) && P.solid(mid.clone().addScaledVector(e.n, 0.8).setY(b.min.y - 0.1))) {
+            P.put('ladder', mid.setY(b.min.y), e.b.clone().sub(e.a).normalize(), e.n, 1, b.max.y - b.min.y);
+            break;
+          }
+        }
         break;
+      }
+    }
+    if (b.kind === 'roof' && sx >= 4 && sz >= 4) {
+      // Vents on a ~9 m grid (kept off the edges and anything standing on the roof), one hatch.
+      const nx = Math.max(1, Math.floor(sx / 9));
+      const nz = Math.max(1, Math.floor(sz / 9));
+      let hatch = false;
+      for (let i = 0; i < nx; i++) {
+        for (let j = 0; j < nz; j++) {
+          const x = b.min.x + ((i + 0.5) * sx) / nx;
+          const z = b.min.z + ((j + 0.5) * sz) / nz;
+          if (!clearAbove(x, z) || !clearAbove(x + 0.8, z + 0.8)) continue;
+          if (!hatch && (i + j) % 2 === 1) {
+            P.put('roof_hatch', V(x - 0.6, top, z + 0.6), ex, up);
+            hatch = true;
+          } else P.put('vent', V(x - 0.6, top, z + 0.6), ex, up);
+        }
+      }
     }
   }
 

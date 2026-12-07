@@ -348,6 +348,11 @@ def _save(path, rgb):
     bpy.context.scene.render.image_settings.quality = 90
     img.save()
     bpy.data.images.remove(img)
+    # Half resolution for phones / slow GPUs: tex/half/<same name>.
+    if path.parent.name != "half" and h >= 512:
+        half = rgb.reshape(h // 2, 2, w // 2, 2, 3).mean(axis=(1, 3))
+        (path.parent / "half").mkdir(exist_ok=True)
+        _save(path.parent / "half" / path.name, half)
 
 
 def bake_all(out_dir, only=None):

@@ -6,6 +6,7 @@
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadKit, type Kit } from '../kit/dress.ts';
 
 /** Every GLB the game uses (file names in public/assets/ without .glb). */
 export const ART_FILES = [
@@ -35,6 +36,7 @@ export const ART_FILES = [
 export type ArtName = (typeof ART_FILES)[number];
 
 const scenes = new Map<string, THREE.Object3D>();
+let kit: Kit | null = null;
 let loading: Promise<void> | null = null;
 let ready = false;
 
@@ -56,8 +58,19 @@ export function loadArt(): Promise<void> {
   }
   const loader = new GLTFLoader();
   const base = `${import.meta.env.BASE_URL}assets/`;
-  loading = Promise.all(
-    ART_FILES.map((n) =>
+  // The map kit (baked surfaces + edge trims, src/kit/dress.ts): half-resolution
+  // textures on touch devices. `?kit=0` keeps the old box textures.
+  const kitOff = new URLSearchParams(location.search).get('kit') === '0';
+  const coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+  const kitLoad = kitOff
+    ? Promise.resolve()
+    : loadKit({ half: coarse }).then(
+        (k) => void (kit = k),
+        (e) => console.warn('art: map kit failed to load, using the box textures', e),
+      );
+  loading = Promise.all([
+    kitLoad,
+    ...ART_FILES.map((n) =>
       loader.loadAsync(`${base}${n}.glb`).then(
         (g) => {
           g.scene.traverse((o) => {
@@ -74,10 +87,15 @@ export function loadArt(): Promise<void> {
         (e) => console.warn(`art: ${n}.glb failed to load, using the grey-box stand-in`, e),
       ),
     ),
-  ).then(() => {
+  ]).then(() => {
     ready = true;
   });
   return loading;
+}
+
+/** The loaded map kit (null before loadArt() finishes, with `?art=box` / `?kit=0`, or if it failed). */
+export function mapKit(): Kit | null {
+  return kit;
 }
 
 /**

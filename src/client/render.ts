@@ -7,7 +7,8 @@ import { lerp } from '../sim/math.ts';
 import { PISTOL, W } from '../sim/weapons.ts';
 import { HEIGHT } from '../sim/physics.ts';
 import type { GameEvent, Player, World } from '../sim/world.ts';
-import { art, artReady, loadArt, materialsNamed, type ArtName } from './assets.ts';
+import { dressMap } from '../kit/dress.ts';
+import { art, artReady, loadArt, mapKit, materialsNamed, type ArtName } from './assets.ts';
 import { buildFrame, buildPickup, buildViewWeapons, PICKUP_GLOW, TEAM_COLORS, type FrameModel, type ViewWeapon } from './models.ts';
 import { concrete, container, gasGiant, grating, hazard, softDot, steelPanels } from './textures.ts';
 
@@ -464,7 +465,19 @@ export class Renderer {
     const buckets = new Map<string, { mat: THREE.Material; cast: boolean; parts: THREE.BufferGeometry[] }>();
 
     const carts = artReady() && art('prop_ore_cart') !== null;
-    for (const b of this.world.map.boxes) {
+    // With the map kit loaded, every box is skinned by dressMap (baked surfaces +
+    // edge trims, docs/ASSETS.md) and the box loop below is skipped.
+    const kit = mapKit();
+    if (kit) {
+      const dressed = dressMap(this.world.map, kit, { skip: (b) => b.kind === 'hauler' && carts });
+      dressed.traverse((c) => {
+        // Trim geometry and every kit texture are shared: don't let buildLevel dispose them.
+        if ((c as THREE.InstancedMesh).isInstancedMesh) c.userData.art = true;
+        else c.userData.sharedMaterial = true;
+      });
+      this.addLevel(dressed);
+    }
+    for (const b of kit ? [] : this.world.map.boxes) {
       if (b.kind === 'hauler' && carts) continue; // drawn as ore carts (buildDressing)
       let mats: THREE.Material | THREE.Material[];
       const side = (top: THREE.Material, sides: THREE.Material, bottom = sides) => [sides, sides, top, bottom, sides, sides];

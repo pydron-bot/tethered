@@ -176,6 +176,44 @@ def vent(M):
     return b
 
 
+# ---- top-surface pieces: "outward" is up, so they lie flat on roofs and tank tops
+# (place with n = +Y; local +Y then points along -Z, which doesn't matter for these).
+
+@piece(1.2, note="roof/tank hatch, lies flat (place with outward = up)")
+def roof_hatch(M):
+    b = Build()
+    b.box((1.2, 0.12, 1.2), (0.6, -0.06, 0.6), M["steel"], 0.02)               # coaming
+    b.box((1.0, 0.06, 1.0), (0.6, -0.14, 0.6), M["yellow"], 0.015)             # lid
+    b.box((0.06, 0.08, 0.5), (0.95, -0.2, 0.6), M["dark"], 0.01)                 # handle
+    for z in (0.25, 0.95):
+        b.cyl(0.04, 0.12, (0.12, -0.15, z), M["dark"], axis="Z", segs=8)        # hinges
+    b.box((1.0, 0.012, 0.08), (0.6, -0.171, 0.2), M["hazard"], 0.002)
+    return b
+
+
+@piece(0.8, note="pipe stub with a hand wheel, lies flat on tank tops (outward = up)")
+def tank_valve(M):
+    b = Build()
+    b.box((0.5, 0.06, 0.5), (0.4, -0.03, 0.4), M["dark"], 0.01)
+    b.cyl(0.1, 0.5, (0.4, -0.3, 0.4), M["steel"], axis="Y", segs=12)
+    b.cyl(0.14, 0.05, (0.4, -0.3, 0.4), M["dark"], axis="Y", segs=12)            # flange
+    b.cyl(0.04, 0.2, (0.4, -0.6, 0.4), M["steel"], axis="Y", segs=8)             # stem
+    b.cyl(0.2, 0.025, (0.4, -0.7, 0.4), M["yellow"], axis="Y", segs=16)          # hand wheel
+    return b
+
+
+@piece(1.0, stretch="y", note="wall ladder, 1 m tall unit: scale Y to the climb (visual only)")
+def ladder(M):
+    b = Build()
+    for x in (-0.22, 0.22):
+        b.box((0.05, 0.05, 1.0), (x, -0.18, 0.5), M["yellow"], 0)                # stiles
+    for z in (0.15, 0.45, 0.75):
+        b.cyl(0.016, 0.44, (0, -0.18, z), M["steel"], axis="X", segs=6)          # rungs
+    for x in (-0.22, 0.22):
+        b.box((0.04, 0.16, 0.04), (x, -0.09, 0.5), M["dark"], 0)                 # stand-offs
+    return b
+
+
 def build_all():
     M = mats()
     root = empty("kit")
