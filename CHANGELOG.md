@@ -7,6 +7,10 @@ that the top entry matches `package.json`.
 
 Entry format: `## x.y.z — YYYY-MM-DD — Title`, then `- ` bullet lines (plain text, `**bold**` allowed).
 
+## 0.7.1 — 2026-12-07 — Frame art fix
+
+- Fixed frames sometimes showing up as **grey-box stand-ins** right after an update, when the browser still had the previous version's frame models cached. Models now always come fresh with each release.
+
 ## 0.7.0 — 2026-12-07 — Frames that move like machines, not statues
 
 - **New animation for every frame**: knees bend through each stride, the feet stay planted and the body bobs as it runs.

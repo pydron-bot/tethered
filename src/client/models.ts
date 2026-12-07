@@ -89,11 +89,26 @@ function frameFromArt(team: number): FrameModel | null {
   if (!model) return null;
   const get = (n: string) => model.getObjectByName(n);
   const j = {} as Joints;
-  for (const n of JOINTS) {
+  for (const n of ['body', 'hipL', 'hipR', 'armL', 'armR', 'head'] as const) {
     const o = get(n);
-    if (!o) return null; // an older GLB without the joint: use the stand-in
+    if (!o) return null; // not a frame we understand: use the stand-in
     j[n] = o;
   }
+  // Joints added later (an older GLB lacks them): an empty pivot keeps the art
+  // and the animation working, that part just doesn't bend.
+  const extra = (n: 'chest' | 'kneeL' | 'kneeR' | 'elbowL' | 'elbowR', parent: THREE.Object3D) => {
+    const o = get(n);
+    if (o) return o;
+    const g = new THREE.Group();
+    g.name = n;
+    parent.add(g);
+    return g;
+  };
+  j.chest = extra('chest', j.body);
+  j.kneeL = extra('kneeL', j.hipL);
+  j.kneeR = extra('kneeR', j.hipR);
+  j.elbowL = extra('elbowL', j.armL);
+  j.elbowR = extra('elbowR', j.armR);
   const spineLight = get('spineLight') as THREE.Mesh | undefined;
   if (!spineLight) return null;
   // Shadows from the bulky shell only: the trim, lights and stripes add ~20 shadow draws per frame for nothing visible.
