@@ -37,6 +37,12 @@ All 8 weapons + 4 throwables are in (see docs/DESIGN.md "Arsenal status"). `W` s
 ## Menu
 Map picker (stored as `map` in `tethered.settings`; `?map=` overrides it) lists every map in `MAPS` including custom ones; the mode note says Team Deathmatch or Attack/Defend.
 
+## Firing Range (practice mode)
+- Menu **FIRING RANGE** (desktop): you alone (team 0) against training dummies (team 1). `src/sim/practice.ts` `Practice extends Match`: drills `lanes` / `cqb` / `duel` / `course` / `free` (`DRILLS`), scripted dummies (`dummyInput`: still / strafe / crouch-peek / jump / dodge; face you / away / spin; kits bare / plated / overshield; stand-up delay; heal when left alone), live `Bot`s for the Duel (1–3, chosen skill; tally in `Practice.duel`), stats per weapon row (`ATTACK_ROW`: shots, hits, headshots, damage, kills, time-to-kill) and per attack, and the course clock (`course`, `pevents`). Settings via `apply()`; `toStart()`, `restartDrill()`, `resetStats()`.
+- Map: `firingRange()` in map.ts, registered in `PRACTICE_MAPS` (not `MAPS`: never in the map picker, lab or editor); `GameMap.practice` holds the stations (lane posts, kill house posts, duel start, course zones, distance boards). Sim hooks it uses: `World.spawnHook` (where a frame spawns), `World.invulnerable`, `MatchOptions.teamSizes`.
+- Client: `src/client/practicemenu.ts` (**P** menu, frees the mouse like the dev panel; prefs in localStorage `tethered.practice`, incl. best course time), `src/client/practicehud.ts` (stats card in place of the score bar, rangefinder, damage numbers, course clock/splits, distance boards and course zones in 3D). main.ts: `startPractice`, `setPracticeMenu`, `syncPractice`.
+- Tests: tests/practice.test.ts (map nav, pad flight, drills, stats, duel, course). Browser: `npx -y -p playwright@1.63.0 node tools/range-smoke.mjs` (needs dev server; leaves shots/range-*.png).
+
 ## Player options
 New options are **in-game UI toggles only** (menu settings, saved in `tethered.settings`), never URL parameters. The existing `?map=` / `?autoplay` / `?dev` / `?overlay=` / `?art=` stay, but don't add more.
 

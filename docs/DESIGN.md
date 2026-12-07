@@ -347,6 +347,17 @@ over the grey-box stand-ins (still the fallback, and `?art=box`).
 Next: Derek plays it; tune feel (movement speeds, damage, bot difficulty);
 then Milestone 2 (one base with an objective chain, roles, squads).
 
+## Firing Range (practice mode, 2026-12-07)
+
+A practice map with drills rather than a match: target lanes (10–100 m), a
+close-quarters kill house, duels against 1–3 live bots, a timed movement
+course and free roam. Training dummies are scripted frames (strafe, crouch-peek,
+jump, dodge; face you / away / spin; bare / plated / overshield) so every
+weapon, alt-fire, attack (lunge, spine cut, slug, sticky...) and move can be
+tried and measured: accuracy, headshots and time-to-kill per weapon and attack.
+Code: `src/sim/practice.ts`, `firingRange()` in map.ts, client
+`practicemenu.ts` / `practicehud.ts`.
+
 ## Milestone 2 plan: attack / defend (decided 2026-12-07)
 
 Big Planetside-style maps vs. a box-built, arena-speed game: grow the maps

@@ -7,6 +7,19 @@ that the top entry matches `package.json`.
 
 Entry format: `## x.y.z — YYYY-MM-DD — Title`, then `- ` bullet lines (plain text, `**bold**` allowed).
 
+## 0.15.0 — 2026-12-07 — The Firing Range
+
+- **New: the Firing Range**, a practice mode. Press **FIRING RANGE** on the main menu to try every weapon, attack and move without a match going on. You carry all eight weapons, with infinite ammo if you want it.
+- **Five drills.** Press **P** for the practice menu and pick one:
+  - **Target lanes:** dummies at 10, 20, 35, 50, 75 and 100 m, with distance boards down the sides. Good for range, recoil, headshots, rail charge and mortar arcs.
+  - **Close quarters:** a three-room kill house to clear with the blade, Scatter, SMG or grenades round corners.
+  - **Duel:** 1 to 3 live bots (easy, normal or hard) that fight back, in an arena with cover and pickups. The tally is at the top of the screen.
+  - **Movement course:** slalom, crate climb, a gap jump, a jump pad up a tower, then a sprint to the finish. It times you with splits and keeps your best time.
+  - **Free roam:** the whole range, with no targets.
+- **Set the dummies up how you like.** They can stand still, strafe, crouch-peek, jump or dodge. They can face you, face away (practise spine cuts with the Arc Blade) or turn slowly. Give them no armour, plating or an overshield. You also choose how quickly they stand back up, and whether they heal when you leave them alone.
+- **Numbers for everything.** Damage numbers float off your targets (gold for headshots). A rangefinder under the crosshair shows the distance to what you're aiming at. The HUD and the practice menu show your shots, hits, accuracy, headshot rate, damage, kills and time-to-kill (average and best) for each weapon, plus how many hits and kills you got with each attack (lunges, spine cuts, slugs, stickies and so on).
+- You can choose your throwable, and turn on **Invulnerable** so you can spam mortars at your feet. Back to start, Restart drill and Reset stats are all in the practice menu.
+
 ## 0.14.0 — 2026-12-07 — A new look
 
 - **The world has real lighting now.** Metal plating reflects the night sky and the floodlights instead of going flat and dark, and shadows get soft fill light, so you can see into them.
