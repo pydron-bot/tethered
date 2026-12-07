@@ -10,6 +10,7 @@ Browser FPS (UT99 speed + Planetside bases/squads later). Design: `docs/DESIGN.m
   - `bot.ts` bot brains: produce `Input`s like a human; perception = FOV + line of sight + hearing. Better bots decide better, never aim-bot.
   - `match.ts` World + bots.
 - `src/client/` — three.js renderer, DOM HUD, Web Audio synth sfx, keyboard/mouse input. Reads sim state; never mutates it.
+  - Art: Blender GLBs in `public/assets/` (built by `blender/`, see `docs/ASSETS.md`), loaded by `assets.ts` and swapped in over the grey-box stand-ins in `models.ts` once loaded. `?art=box` keeps the stand-ins.
 - `src/editor/` — the map designer (`editor.html`, a second Vite page). `src/sim/mapio.ts` — map JSON (de)serializer.
 - Imports use explicit `.ts` extensions (Node type-stripping runs the sim directly).
 

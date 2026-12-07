@@ -1,11 +1,13 @@
 // three.js view of a World. Reads sim state and per-tick events; never changes the sim.
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { GameMap, MapBox } from '../sim/map.ts';
 import { lerp } from '../sim/math.ts';
 import { PISTOL, W } from '../sim/weapons.ts';
 import { HEIGHT } from '../sim/physics.ts';
 import type { GameEvent, Player, World } from '../sim/world.ts';
+import { art, artReady, loadArt, materialsNamed, type ArtName } from './assets.ts';
 import { buildFrame, buildPickup, buildViewWeapons, PICKUP_GLOW, TEAM_COLORS, type FrameModel, type ViewWeapon } from './models.ts';
 import { concrete, container, gasGiant, grating, hazard, softDot, steelPanels } from './textures.ts';
 
@@ -78,6 +80,10 @@ export class Renderer {
   private vmCam: THREE.PerspectiveCamera;
   private world: World;
   private frames: FrameModel[] = [];
+  /** Map meshes, dressing and pickups: rebuilt once when the GLB art arrives. */
+  private levelObjs: THREE.Object3D[] = [];
+  /** Jump-pad glow materials (pulsed). */
+  private padGlows: THREE.MeshStandardMaterial[] = [];
   private pickups: { item: THREE.Group; ring: THREE.Mesh; base: number }[] = [];
   private projMeshes = new Map<number, THREE.Object3D>();
   private particles: Particle[] = [];
@@ -127,15 +133,11 @@ export class Renderer {
 
     this.buildSky();
     this.buildLights();
-    this.buildMap();
-    this.buildPickups();
+    this.buildLevel();
     for (const p of world.players) this.addFrame(p);
 
-    this.viewWeapons = buildViewWeapons();
-    for (const vw of this.viewWeapons) {
-      vw.group.visible = false;
-      this.vmRoot.add(vw.group);
-    }
+    this.viewWeapons = [];
+    this.buildViewmodels();
     this.vmRoot.scale.setScalar(0.55);
     this.vmScene.add(this.vmRoot);
     this.vmScene.add(new THREE.HemisphereLight(0xc8d4ff, 0x40352a, 1.6));
@@ -154,6 +156,185 @@ export class Renderer {
       this.scene.add(light);
       this.flashLights.push({ light, life: 0, max: 1, peak: 0 });
     }
+    // The GLB art streams in after the first frames: swap it in when it lands.
+    if (!artReady()) void loadArt().then(() => this.refreshArt());
+  }
+
+  /** Rebuild everything that has GLB art (the level, frames, viewmodels). */
+  private refreshArt(): void {
+    if (this.gl.getContext().isContextLost()) return; // a renderer that was thrown away (map designer preview)
+    this.buildLevel();
+    for (const f of this.frames) if (f) this.scene.remove(f.root);
+    this.frames = [];
+    for (const p of this.world.players) this.addFrame(p);
+    this.buildViewmodels();
+  }
+
+  private buildViewmodels(): void {
+    for (const vw of this.viewWeapons) this.vmRoot.remove(vw.group);
+    this.viewWeapons = buildViewWeapons();
+    for (const vw of this.viewWeapons) {
+      vw.group.visible = false;
+      this.vmRoot.add(vw.group);
+    }
+    this.lastWeapon = -1;
+  }
+
+  private addLevel(o: THREE.Object3D): void {
+    this.scene.add(o);
+    this.levelObjs.push(o);
+  }
+
+  /** The map's meshes, decor and pickups (replacing any built before). */
+  private buildLevel(): void {
+    for (const o of this.levelObjs) {
+      this.scene.remove(o);
+      // Free what this renderer made; GLB geometry and textures are shared, so leave those.
+      o.traverse((c) => {
+        const m = c as THREE.Mesh;
+        if (!m.isMesh || m.userData.art) return;
+        m.geometry.dispose();
+        if (m.userData.sharedMaterial) return;
+        for (const mat of Array.isArray(m.material) ? m.material : [m.material]) {
+          (mat as THREE.MeshStandardMaterial).map?.dispose();
+          mat.dispose();
+        }
+      });
+    }
+    this.levelObjs = [];
+    this.pickups = [];
+    this.padGlows = [];
+    this.buildMap();
+    this.buildDressing();
+    this.buildPickups();
+  }
+
+  /** A GLB prop (null if not loaded), flagged so buildLevel doesn't dispose its shared data. */
+  private prop(name: ArtName, ownMaterials = false): THREE.Object3D | null {
+    const m = art(name, ownMaterials);
+    m?.traverse((c) => (c.userData.art = true));
+    return m;
+  }
+
+  /** Height of the first surface below (x, y, z), or null. */
+  private groundBelow(x: number, y: number, z: number): number | null {
+    const hit = this.world.col.ray({ x, y, z }, { x: 0, y: -1, z: 0 }, 60);
+    return hit ? y - hit.t : null;
+  }
+
+  /** Open, flat ground of at least `w` × `d` with `h` of headroom at (x, z), searched from y downward. */
+  private clearSpot(x: number, y: number, z: number, w: number, d: number, h: number): number | null {
+    const g = this.groundBelow(x, y, z);
+    if (g === null) return null;
+    for (const [dx, dz] of [
+      [-w / 2, -d / 2],
+      [w / 2, -d / 2],
+      [-w / 2, d / 2],
+      [w / 2, d / 2],
+    ]) {
+      const gg = this.groundBelow(x + dx, y, z + dz);
+      if (gg === null || Math.abs(gg - g) > 0.05) return null;
+    }
+    const up = this.world.col.ray({ x, y: g + 0.05, z }, { x: 0, y: 1, z: 0 }, h);
+    return up ? null : g;
+  }
+
+  /**
+   * Non-colliding set dressing from the GLB art: jump pads, a tether pod on
+   * every spawn, base banners / company signs and floodlights along the back
+   * walls, ore carts for the hauler blocks. Placed only where it can't
+   * mislead (open flat ground, or exactly over a collision box).
+   */
+  private buildDressing(): void {
+    const map = this.world.map;
+    // Props that never move are merged into one mesh per material at the end (draw calls).
+    const still = new THREE.Group();
+    for (const pd of map.pads) {
+      const cx = (pd.zone.min.x + pd.zone.max.x) / 2;
+      const cz = (pd.zone.min.z + pd.zone.max.z) / 2;
+      const y = pd.zone.min.y + 0.1;
+      const model = this.prop('prop_jump_pad', true);
+      if (model) {
+        model.position.set(cx, y, cz);
+        model.traverse((c) => (c.castShadow = false));
+        this.padGlows.push(...materialsNamed(model, 'glow'));
+        this.addLevel(model);
+      } else {
+        const ring = new THREE.Mesh(
+          new THREE.CylinderGeometry(1.1, 1.2, 0.12, 24),
+          new THREE.MeshStandardMaterial({ color: 0x222428, emissive: 0x3fe0ff, emissiveIntensity: 0.5, metalness: 0.6, roughness: 0.4 }),
+        );
+        ring.position.set(cx, y - 0.04, cz);
+        ring.receiveShadow = true;
+        this.addLevel(ring);
+      }
+      const glow = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.9, 0.9, 2.5, 24, 1, true),
+        new THREE.MeshBasicMaterial({ color: 0x3fe0ff, transparent: true, opacity: 0.12, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+      );
+      glow.position.set(cx, y + 1.25, cz);
+      this.addLevel(glow);
+    }
+
+    // Tether pods: frames re-tether inside them.
+    map.spawns.forEach((list, team) => {
+      for (const sp of list) {
+        const pod = this.prop(team === 0 ? 'prop_tether_pod_union' : 'prop_tether_pod_company');
+        if (!pod) return;
+        pod.position.set(sp.pos.x, sp.pos.y, sp.pos.z);
+        pod.rotation.y = sp.yaw;
+        still.add(pod);
+      }
+    });
+
+    // Back walls: faction banners / signs either side of the big wall sign, floodlights further out.
+    const mb = mapBounds(map);
+    const top = mb.top - 0.3;
+    for (const team of [0, 1]) {
+      const inward = team === 0 ? 1 : -1;
+      const wallX = team === 0 ? mb.minX : mb.maxX;
+      const yaw = -inward * (Math.PI / 2); // model -z faces into the base
+      const place = (name: ArtName, depth: number, width: number, height: number, zs: number[], max: number) => {
+        let n = 0;
+        for (const z of zs) {
+          if (n >= max) break;
+          const x = wallX + inward * (depth / 2 + 0.15);
+          const g = this.clearSpot(x, top, z, depth, width, height);
+          if (g === null) continue;
+          const m = this.prop(name);
+          if (!m) return;
+          m.position.set(x, g, z);
+          m.rotation.y = yaw;
+          still.add(m);
+          n++;
+        }
+      };
+      const side = (from: number, to: number) => {
+        const out: number[] = [];
+        for (let d = from; d <= to; d += 1) out.push(d, -d);
+        return out;
+      };
+      place(team === 0 ? 'prop_banner_union' : 'prop_sign_company', 0.4, 3.8, 3.6, side(9.5, 20), 2);
+      place('prop_floodlight', 0.8, 1.4, 5.2, side(14, 30), 2);
+    }
+
+    // Ore haulers: rail cars fitted exactly over their collision boxes.
+    for (const b of map.boxes) {
+      if (b.kind !== 'hauler') continue;
+      const alongX = b.max.x - b.min.x >= b.max.z - b.min.z;
+      const len = alongX ? b.max.x - b.min.x : b.max.z - b.min.z;
+      const n = Math.max(1, Math.round(len / 4.6));
+      for (let i = 0; i < n; i++) {
+        const m = this.prop('prop_ore_cart');
+        if (!m) break;
+        const a = (len * i) / n;
+        const c = (len * (i + 1)) / n;
+        const min = alongX ? { x: b.min.x + a, y: b.min.y, z: b.min.z } : { x: b.min.x, y: b.min.y, z: b.min.z + a };
+        const max = alongX ? { x: b.min.x + c, y: b.max.y, z: b.max.z } : { x: b.max.x, y: b.max.y, z: b.min.z + c };
+        still.add(fitInto(m, min, max, alongX ? Math.PI / 2 : 0));
+      }
+    }
+    for (const m of mergeByMaterial(still)) this.addLevel(m);
   }
 
   /** Point at a new World (new match) without rebuilding the static scene. */
@@ -282,7 +463,9 @@ export class Renderer {
     // Static boxes are merged into one mesh per material (a few draw calls instead of hundreds).
     const buckets = new Map<string, { mat: THREE.Material; cast: boolean; parts: THREE.BufferGeometry[] }>();
 
+    const carts = artReady() && art('prop_ore_cart') !== null;
     for (const b of this.world.map.boxes) {
+      if (b.kind === 'hauler' && carts) continue; // drawn as ore carts (buildDressing)
       let mats: THREE.Material | THREE.Material[];
       const side = (top: THREE.Material, sides: THREE.Material, bottom = sides) => [sides, sides, top, bottom, sides, sides];
       const team = b.team >= 0 ? teamSteel[b.team] : towerMat;
@@ -341,7 +524,7 @@ export class Renderer {
       const mesh = new THREE.Mesh(mergeParts(bk.parts), bk.mat);
       mesh.castShadow = bk.cast;
       mesh.receiveShadow = true;
-      this.scene.add(mesh);
+      this.addLevel(mesh);
     }
 
     // Decor (no collision): light strips along the walls, team signs, jump pads.
@@ -351,7 +534,7 @@ export class Renderer {
         new THREE.MeshStandardMaterial({ color: 0x111111, emissive: color, emissiveIntensity: 2.2 }),
       );
       m.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
-      this.scene.add(m);
+      this.addLevel(m);
     };
     const mb = mapBounds(this.world.map);
     const sx = (mb.maxX - mb.minX) * 0.28;
@@ -373,24 +556,6 @@ export class Renderer {
 
     this.addSign(0, 'LOCAL 9', 'WE KEEP IT RUNNING');
     this.addSign(1, 'CASSIUS ORE', 'SAFETY · OUTPUT · COMPLIANCE');
-
-    for (const pd of this.world.map.pads) {
-      const cx = (pd.zone.min.x + pd.zone.max.x) / 2;
-      const cz = (pd.zone.min.z + pd.zone.max.z) / 2;
-      const ring = new THREE.Mesh(
-        new THREE.CylinderGeometry(1.1, 1.2, 0.12, 24),
-        new THREE.MeshStandardMaterial({ color: 0x222428, emissive: 0x3fe0ff, emissiveIntensity: 0.5, metalness: 0.6, roughness: 0.4 }),
-      );
-      ring.position.set(cx, 0.06, cz);
-      ring.receiveShadow = true;
-      this.scene.add(ring);
-      const glow = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.9, 0.9, 2.5, 24, 1, true),
-        new THREE.MeshBasicMaterial({ color: 0x3fe0ff, transparent: true, opacity: 0.12, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
-      );
-      glow.position.set(cx, 1.3, cz);
-      this.scene.add(glow);
-    }
   }
 
   private addSign(team: number, title: string, sub: string): void {
@@ -429,23 +594,24 @@ export class Renderer {
     const x = team === 0 ? mb.minX + 0.05 : mb.maxX - 0.05;
     m.position.set(x, mb.top - 3.8, 0);
     m.rotation.y = team === 0 ? Math.PI / 2 : -Math.PI / 2;
-    this.scene.add(m);
+    this.addLevel(m);
     void tc;
   }
 
   private buildPickups(): void {
     for (const pk of this.world.pickups) {
       const item = buildPickup(pk.def.kind);
+      item.traverse((o) => (o.castShadow = false)); // small and floating: not worth a shadow draw each
       const base = pk.def.pos.y;
       item.position.set(pk.def.pos.x, base + 0.7, pk.def.pos.z);
-      this.scene.add(item);
+      this.addLevel(item);
       const ring = new THREE.Mesh(
         new THREE.CylinderGeometry(0.65, 0.7, 0.08, 20),
         new THREE.MeshStandardMaterial({ color: 0x1c1d20, emissive: PICKUP_GLOW[pk.def.kind], emissiveIntensity: 1, metalness: 0.6, roughness: 0.4 }),
       );
       ring.position.set(pk.def.pos.x, base + 0.04, pk.def.pos.z);
       ring.receiveShadow = true;
-      this.scene.add(ring);
+      this.addLevel(ring);
       this.pickups.push({ item, ring, base });
     }
   }
@@ -550,6 +716,9 @@ export class Renderer {
   }
 
   private gunTip(p: Player): THREE.Vector3 {
+    // The GLB frame's arm-cannon muzzle, as posed in the last rendered frame.
+    const f = this.frames[p.id];
+    if (f?.muzzle && f.root.visible) return f.muzzle.getWorldPosition(new THREE.Vector3());
     const sy = Math.sin(p.yaw);
     const cy = Math.cos(p.yaw);
     const eyeY = p.pos.y + p.height - 0.35;
@@ -779,6 +948,7 @@ export class Renderer {
       (v.ring.material as THREE.MeshStandardMaterial).emissiveIntensity = pk.available ? 1.2 : 0.15;
     });
 
+    for (const g of this.padGlows) g.emissiveIntensity = 1.6 + Math.sin(this.time * 4) * 0.6;
     this.stepEffects(dt);
 
     // Camera.
@@ -941,6 +1111,15 @@ export class Renderer {
       vw.glow.forEach((r, i) => ((r.material as THREE.MeshStandardMaterial).emissiveIntensity = me.reloadT > 0 ? 0.15 : i < Math.ceil((me.ammo[W.Pistol] / PISTOL.mag) * 4) ? 1.4 : 0.15));
     } else if (vw.glow) {
       vw.glow[0].scale.y = 1 + (me.lungeT > 0 ? 0.6 : 0) + Math.sin(this.time * 40) * 0.08;
+    } else if (vw.glowMat) {
+      // GLB art: one glow material. Pistol: dims with the magazine, dark while reloading. Blade: hums, flares on a lunge.
+      const base = vw.glowBase ?? 1;
+      vw.glowMat.emissiveIntensity =
+        me.weapon === W.Pistol
+          ? me.reloadT > 0
+            ? base * 0.1
+            : base * (0.25 + 0.75 * (me.ammo[W.Pistol] / PISTOL.mag))
+          : Math.min(3, base * ((me.lungeT > 0 ? 1.8 : 1) + Math.sin(this.time * 40) * 0.1));
     }
     if (vw.loadLights) vw.loadLights.forEach((l, i) => ((l.material as THREE.MeshStandardMaterial).emissiveIntensity = i < me.load ? 3 : 0.1));
     this.muzzleT -= dt;
@@ -1027,6 +1206,55 @@ export class Renderer {
 
 function wrapA(a: number): number {
   return Math.atan2(Math.sin(a), Math.cos(a));
+}
+
+/**
+ * Bake a group of static models into one mesh per material (and shadow
+ * setting), in world space. Geometry is copied, so the result owns it.
+ */
+function mergeByMaterial(group: THREE.Object3D): THREE.Mesh[] {
+  group.updateMatrixWorld(true);
+  const buckets = new Map<string, { mat: THREE.Material; cast: boolean; geos: THREE.BufferGeometry[] }>();
+  group.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || Array.isArray(m.material)) return;
+    const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+    for (const name of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(name)) g.deleteAttribute(name);
+    if (!g.getAttribute('uv')) return;
+    g.applyMatrix4(m.matrixWorld);
+    const key = `${m.material.uuid}:${m.castShadow}`;
+    let b = buckets.get(key);
+    if (!b) buckets.set(key, (b = { mat: m.material, cast: m.castShadow, geos: [] }));
+    b.geos.push(g);
+  });
+  const out: THREE.Mesh[] = [];
+  for (const b of buckets.values()) {
+    const geo = mergeGeometries(b.geos);
+    for (const g of b.geos) g.dispose();
+    if (!geo) continue;
+    const mesh = new THREE.Mesh(geo, b.mat);
+    mesh.castShadow = b.cast;
+    mesh.receiveShadow = true;
+    mesh.userData.sharedMaterial = true; // the GLB's: dispose the merged geometry only
+    out.push(mesh);
+  }
+  return out;
+}
+
+/**
+ * Wrap a model (turned by `yaw`, a multiple of 90°) in a group scaled and moved
+ * so its bounding box fills min..max exactly: dressing that matches a collision box.
+ */
+function fitInto(model: THREE.Object3D, min: { x: number; y: number; z: number }, max: { x: number; y: number; z: number }, yaw: number): THREE.Group {
+  const holder = new THREE.Group();
+  model.rotation.y = yaw;
+  holder.add(model);
+  holder.updateMatrixWorld(true);
+  const bb = new THREE.Box3().setFromObject(model);
+  const size = bb.getSize(new THREE.Vector3());
+  holder.scale.set((max.x - min.x) / size.x, (max.y - min.y) / size.y, (max.z - min.z) / size.z);
+  holder.position.set(min.x - bb.min.x * holder.scale.x, min.y - bb.min.y * holder.scale.y, min.z - bb.min.z * holder.scale.z);
+  return holder;
 }
 
 /** Box geometry with UVs in world metres, so textures tile evenly across boxes. */

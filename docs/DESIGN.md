@@ -303,6 +303,13 @@ Balance pass (2026-12-07, measured with `npm run batch`, 8v8 normal bots):
 - **Fairness:** Refinery Yard's apparent lean to Cassius Ore was noise (64
   matches on fresh seeds: 73.4–73.1); Ore Terminal 24 matches: 154–155.
 
+Art pass (2026-12-07): the Blender-built GLBs (docs/ASSETS.md) are in the
+game: Union and Company frames (welded patches and a hand-painted 9 against
+clean white plates and CO logos), the five viewmodels, every pickup, jump
+pads, a tether pod on every spawn point, faction banners / company signs and
+floodlights at each base, and ore carts over the hauler blocks. They stream in
+over the grey-box stand-ins (still the fallback, and `?art=box`).
+
 Next: Derek plays it; tune feel (movement speeds, damage, bot difficulty);
 then Milestone 2 (one base with an objective chain, roles, squads).
 

@@ -1,8 +1,11 @@
-// Blocky stand-in models built from boxes: combat frames (chunky industrial
-// machines), weapons and pickups. Real art comes later; these read clearly at speed.
+// Frames, viewmodels and pickups. Each builder uses the Blender art
+// (public/assets/*.glb via assets.ts) once it has loaded, and otherwise the
+// blocky stand-ins built from boxes here (same pivots, so animation code
+// doesn't care which it gets).
 
 import * as THREE from 'three';
 import type { PickupKind } from '../sim/map.ts';
+import { art, materialsNamed, type ArtName } from './assets.ts';
 
 export const TEAM_COLORS = [
   // Local 9 (Union): blue-collar blue plates, amber work-light visor.
@@ -26,16 +29,19 @@ const B = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
 
 export interface FrameModel {
   root: THREE.Group;
-  body: THREE.Group;
-  hipL: THREE.Group;
-  hipR: THREE.Group;
-  armL: THREE.Group;
-  armR: THREE.Group;
-  head: THREE.Group;
+  body: THREE.Object3D;
+  hipL: THREE.Object3D;
+  hipR: THREE.Object3D;
+  armL: THREE.Object3D;
+  armR: THREE.Object3D;
+  head: THREE.Object3D;
   shield: THREE.Mesh;
   spineLight: THREE.Mesh;
   /** Arc Blade on the right arm, shown while it's the frame's weapon. */
   blade: THREE.Group;
+  /** Arm-cannon muzzle (GLB frames only): where third-person shots start. */
+  muzzle?: THREE.Object3D;
+  /** Flashed white on a hit. */
   mats: THREE.MeshStandardMaterial[];
   phase: number;
   flash: number;
@@ -51,6 +57,61 @@ const hazardMat = std(0xd9a400, 0.6, 0.2);
  * and the uplink spine on its back.
  */
 export function buildFrame(team: number): FrameModel {
+  return frameFromArt(team) ?? boxFrame(team);
+}
+
+function frameFromArt(team: number): FrameModel | null {
+  const model = art(team === 0 ? 'frame_union' : 'frame_company', true);
+  if (!model) return null;
+  const get = (n: string) => model.getObjectByName(n);
+  const body = get('body');
+  const hipL = get('hipL');
+  const hipR = get('hipR');
+  const armL = get('armL');
+  const armR = get('armR');
+  const head = get('head');
+  const spineLight = get('spineLight') as THREE.Mesh | undefined;
+  if (!body || !hipL || !hipR || !armL || !armR || !head || !spineLight) return null;
+  // Shadows from the bulky shell only: the trim, lights and stripes add ~20 shadow draws per frame for nothing visible.
+  model.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (m.isMesh) m.castShadow = ['plate', 'dark', 'metal'].includes((m.material as THREE.Material).name);
+  });
+  const root = new THREE.Group();
+  root.add(model);
+  const blade = bladeGroup();
+  armR.add(blade);
+  armL.rotation.x = 1.3;
+  armR.rotation.x = 1.5;
+  armL.rotation.z = 0.5;
+  const shield = shieldBubble();
+  root.add(shield);
+  const mats = [...materialsNamed(model, 'plate'), ...materialsNamed(model, 'trim')];
+  return { root, body, hipL, hipR, armL, armR, head, shield, spineLight, blade, muzzle: get('muzzleR'), mats, phase: 0, flash: 0 };
+}
+
+/** The Arc Blade along the right arm (built along -y; the arm swings forward to aim). */
+function bladeGroup(): THREE.Group {
+  const blade = new THREE.Group();
+  part(B(0.05, 0.12, 0.08), darkMetal, -0.05, -0.68, -0.05, blade);
+  part(B(0.025, 0.7, 0.1), std(0x111111, 0.3, 0.2, 0x7fe8ff), -0.05, -1.08, -0.07, blade);
+  blade.visible = false;
+  return blade;
+}
+
+/** Overshield: an additive bubble round the frame. */
+function shieldBubble(): THREE.Mesh {
+  const shield = new THREE.Mesh(
+    new THREE.SphereGeometry(1.15, 18, 12),
+    new THREE.MeshBasicMaterial({ color: 0xb070ff, transparent: true, opacity: 0.18, blending: THREE.AdditiveBlending, depthWrite: false }),
+  );
+  shield.position.y = 1.0;
+  shield.scale.set(0.7, 1, 0.7);
+  shield.visible = false;
+  return shield;
+}
+
+function boxFrame(team: number): FrameModel {
   const tc = TEAM_COLORS[team];
   const plate = std(tc.plate, 0.5, 0.35);
   const trim = std(tc.trim, 0.55, 0.4);
@@ -111,22 +172,12 @@ export function buildFrame(team: number): FrameModel {
   };
   const armL = mkArm(-0.48, false);
   const armR = mkArm(0.48, true);
-  const blade = new THREE.Group();
-  part(B(0.05, 0.12, 0.08), darkMetal, -0.05, -0.68, -0.05, blade);
-  part(B(0.025, 0.7, 0.1), std(0x111111, 0.3, 0.2, 0x7fe8ff), -0.05, -1.08, -0.07, blade);
-  blade.visible = false;
+  const blade = bladeGroup();
   armR.add(blade);
   armL.rotation.x = 1.3;
   armR.rotation.x = 1.5;
   armL.rotation.z = 0.5;
-
-  const shield = new THREE.Mesh(
-    new THREE.SphereGeometry(1.15, 18, 12),
-    new THREE.MeshBasicMaterial({ color: 0xb070ff, transparent: true, opacity: 0.18, blending: THREE.AdditiveBlending, depthWrite: false }),
-  );
-  shield.position.y = 1.0;
-  shield.scale.set(0.7, 1, 0.7);
-  shield.visible = false;
+  const shield = shieldBubble();
   root.add(shield);
 
   return { root, body, hipL, hipR, armL, armR, head, shield, spineLight, blade, mats: [plate, trim], phase: 0, flash: 0 };
@@ -140,10 +191,45 @@ export interface ViewWeapon {
   loadLights?: THREE.Mesh[];
   /** Coil Pistol: the coil rings (glow shows the magazine). Arc Blade: the energy edge. */
   glow?: THREE.Mesh[];
+  /** GLB art: the same glow as one material (coil rings + sights / blade edge), and its authored strength. */
+  glowMat?: THREE.MeshStandardMaterial;
+  glowBase?: number;
 }
+
+/** Viewmodel GLB per weapon (W order), its glow material and the stand-in's placement. */
+const VM_ART: { file: ArtName; tip?: string; glow?: string; pos?: [number, number, number]; rot?: [number, number, number]; scale?: number }[] = [
+  { file: 'vm_pulse_carbine' },
+  { file: 'vm_scatter_cannon' },
+  { file: 'vm_hydra_launcher' },
+  { file: 'vm_coil_pistol', glow: 'glow_teal', pos: [-0.02, -0.03, -0.16], rot: [0.04, 0.16, 0], scale: 0.85 },
+  { file: 'vm_arc_blade', tip: 'tip', glow: 'glow_arc', pos: [0, -0.02, -0.08], rot: [0.12, 0.28, -0.35] },
+];
 
 /** First-person weapon models (in view space: -z forward, right-hand side). */
 export function buildViewWeapons(): ViewWeapon[] {
+  let boxes: ViewWeapon[] | null = null;
+  return VM_ART.map((a, i) => {
+    const model = art(a.file, true);
+    const muzzle = model?.getObjectByName(a.tip ?? 'muzzle');
+    if (!model || !muzzle) return (boxes ??= boxViewWeapons())[i];
+    const group = new THREE.Group();
+    group.add(model);
+    if (a.pos) group.position.set(...a.pos);
+    if (a.rot) group.rotation.set(...a.rot);
+    if (a.scale) group.scale.setScalar(a.scale);
+    model.traverse((o) => (o.castShadow = o.receiveShadow = false));
+    const vw: ViewWeapon = { group, muzzle };
+    const loads = ['load0', 'load1', 'load2'].map((n) => model.getObjectByName(n) as THREE.Mesh | undefined);
+    if (loads.every((l) => l?.isMesh)) vw.loadLights = loads as THREE.Mesh[];
+    if (a.glow) {
+      vw.glowMat = materialsNamed(model, a.glow)[0];
+      vw.glowBase = vw.glowMat?.emissiveIntensity ?? 1;
+    }
+    return vw;
+  });
+}
+
+function boxViewWeapons(): ViewWeapon[] {
   const out: ViewWeapon[] = [];
   const glowCyan = std(0x111111, 0.3, 0.2, 0x37d6ff);
   const glowOrange = std(0x111111, 0.3, 0.2, 0xff8a1f);
@@ -253,7 +339,19 @@ export function buildViewWeapons(): ViewWeapon[] {
 
 // ------------------------------------------------------------------ pickups
 
+/** A pickup model, centred on its origin (spun and bobbed by the renderer). */
 export function buildPickup(kind: PickupKind): THREE.Group {
+  const model = art(`pickup_${kind}`);
+  if (model) {
+    for (const m of materialsNamed(model, 'glow')) m.emissive.setHex(PICKUP_GLOW[kind]);
+    const g = new THREE.Group();
+    g.add(model);
+    return g;
+  }
+  return boxPickup(kind);
+}
+
+function boxPickup(kind: PickupKind): THREE.Group {
   const g = new THREE.Group();
   switch (kind) {
     case 'health': {

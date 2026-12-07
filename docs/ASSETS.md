@@ -52,17 +52,14 @@ Layout: `blender/lib/kit.py` holds the hard-surface kit: bevelled boxes, cylinde
 - No shield bubble is included: keep the code's additive sphere.
 - Liveries differ in geometry as well as colour. The Union frame has welded patches, a cable bundle, a bolted-on lamp and a hand-painted "9". The Company frame has a clean dorsal panel, a status strip, a head beacon and "CO" logos.
 
-### Hooking them up (for the code side)
+### In the game (`src/client/assets.ts`)
 
-Sketch only; nothing in `src/` uses these yet.
-
-```ts
-const gltf = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}assets/frame_union.glb`);
-const root = SkeletonUtils.clone(gltf.scene);          // or gltf.scene.clone(true) (no skinning)
-root.traverse((o) => { if ((o as THREE.Mesh).isMesh) { const m = o as THREE.Mesh; m.castShadow = true; m.material = (m.material as THREE.Material).clone(); } });
-const f = { root, body: root.getObjectByName('body')!, hipL: root.getObjectByName('hipL')!, /* ... */ };
-const mats = []; root.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial; if (m && (m.name === 'plate' || m.name === 'trim')) mats.push(m); });
-```
+- `loadArt()` fetches every file in `ART_FILES` once (about 3 MB). The Renderer builds with the grey-box stand-ins from `models.ts` straight away, then swaps the art in when it lands (`refreshArt`: level, frames, viewmodels). A file that fails to load keeps its stand-in. `?art=box` keeps all the stand-ins (comparisons, slow devices).
+- `art(name, ownMaterials)` clones a loaded scene. Geometry and textures are shared; pass `ownMaterials` to get materials you can flash, tint or pulse for that copy (frames, viewmodels, jump pads). `materialsNamed(root, name)` finds them.
+- **Frames:** the pivots drive the walk cycle and aim as before. `plate` + `trim` flash on a hit, `spineLight` pulses, `muzzleR` is where third-person tracers start. Only `plate`, `dark` and `metal` cast shadows (the rest is ~20 extra shadow draws per frame for nothing visible). The Arc Blade and the overshield bubble are still code-built.
+- **Viewmodels:** carbine, scatter, Hydra (`load0..2` light per loaded missile), Coil Pistol (`glow_teal` dims with the magazine, dark while reloading), Arc Blade (`glow_arc` hums and flares on a lunge). The pistol and blade use the stand-ins' placement (`VM_ART` in models.ts).
+- **Pickups:** `pickup_<kind>`, `glow` tinted to `PICKUP_GLOW`; the renderer keeps the glowing floor ring under each one.
+- **Dressing** (`Renderer.buildDressing`, no collision): `prop_jump_pad` on every pad (its `glow` pulses), a tether pod on every spawn point (frames re-tether inside them), two banners or company signs and two floodlights against each base's back wall (only on open, flat ground with headroom, found with collision rays), and ore carts fitted exactly over every `hauler` box (which then isn't drawn as a box). Static props are merged into one mesh per material.
 
 ## Next up (art backlog)
 
