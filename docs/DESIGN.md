@@ -165,9 +165,19 @@ cosmetics, implant slots). Separate command rank unlocks squad leader, then comm
 4. Campaign map, persistence, ranks.
 5. Commander role, more sectors, polish.
 
+## Decided 2026-12-06
+
+- **Prototype weapons:** Pulse Carbine (mid-range hitscan), Scatter Cannon
+  (spread), Hydra Launcher (projectile + splash). Arc Blade and Coil Pistol can
+  come along cheaply if time allows.
+- **Two factions** (corporations), each fielding 8 frames per match.
+- **Art direction: chunky industrial.** Frames look like mining machinery
+  repurposed for war: heavy plating, exposed pistons and hydraulics, hazard
+  striping, bolted armour, worn paint, work lights. Maps are working colony
+  infrastructure: refineries, ore haulers, docking cranes, pressure doors.
+  Faction colour lives on plating and lights so teams read at a glance.
+
 ## Open questions
 
-- Which 3 weapons go in the prototype? (Suggest Pulse Carbine, Scatter Cannon, Hydra.)
-- Art direction for frames and maps.
-- Faction names and identities (two corporations? three?).
+- Faction names and identities.
 - Where friends' matches are hosted and how they join.
