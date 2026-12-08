@@ -7,7 +7,7 @@ that the top entry matches `package.json`.
 
 Entry format: `## x.y.z — YYYY-MM-DD — Title`, then `- ` bullet lines (plain text, `**bold**` allowed).
 
-## 0.15.0 — 2026-12-07 — The Firing Range
+## 0.15.0 — 2026-12-08 — The Firing Range
 
 - **New: the Firing Range**, a practice mode. Press **FIRING RANGE** on the main menu to try every weapon, attack and move without a match going on. You carry all eight weapons, with infinite ammo if you want it.
 - **Five drills.** Press **P** for the practice menu and pick one:
