@@ -1,7 +1,7 @@
 # TETHER — Design
 
-A fast multiplayer browser FPS. Arena speed and weapon feel in the spirit of the
-original Unreal Tournament; squads, base assaults, vehicles and ranks in the
+A fast multiplayer browser FPS. Arena movement and weapon feel in the spirit of the
+original Unreal Tournament (a notch calmer than UT's speed since 0.16); squads, base assaults, vehicles and ranks in the
 spirit of the original Planetside. Multiplayer only, and the bots are the
 centrepiece: most matches are one human plus bots.
 
@@ -320,7 +320,7 @@ headless bot matches in Web Workers, A/B tuning comparisons, heatmaps).
 
 Balance pass (2026-12-07, measured with `npm run batch`, 8v8 normal bots):
 - **Match length:** score limits come from the map (`GameMap.scoreLimit`): Ore
-  Terminal 160, Refinery Yard 120, so a match runs ~8 minutes at bot pace
+  Terminal 160, Refinery Yard 120 (135 / 105 since the 0.16 pace pass), so a match runs ~8 minutes at bot pace
   (was 80 on Ore Terminal: over in ~3.5). More spawn plating barely changed the
   pace (50→100 plating moved kills/min by under 3%): lives are mostly spent
   finding a fight, so length is set by the score limit, not by gutting damage.
@@ -448,6 +448,32 @@ tuning in `PERCEPTION`, dev panel group **perception**, plus `bots.*.notice`).
   after): 36.2 → 36.3 kills/min, TTK 3.25 → 3.23 s, scores even; hard vs
   normal 124–70 → 125–69; Deepcut stage 1 taken in 41% → 47% of 32 rounds,
   stage 2 in 9% → 9%. Weapon shares moved slightly: carbine +2 points, scatter −2 (ADS at range).
+
+## Pace pass (0.16, 2026-12-08)
+
+UT99 speed felt too fast in play, so the whole game is about 10–15% calmer,
+picked as a gentle step (movement, lethality and downtime; weapons, projectiles
+and jump heights unchanged):
+- **Movement:** run 9 → 7.8 m/s, crouch 4 → 3.5, ground accel 70 → 60 (same
+  time to top speed), dodge 13 → 11.3, wall dodge 12 → 10.4, dodge recovery
+  0.25 → 0.3 s, slide 11.5 → 10 (needs 6 m/s, was 7). Jump, gravity and the
+  dodges' lift are unchanged, so every ledge and gap stays reachable (the map
+  tests and the nav graph agree).
+- **Lethality:** `RULES.damageScale` 0.85 scales every hit on a frame (after
+  headshot and falloff), not objectives (generators); the spine cut still
+  kills outright. A full-charge Rail headshot still kills through full plating.
+- **Downtime:** respawn 2.5 → 3 s.
+- **Matches:** score limits Ore Terminal 160 → 135, Refinery Yard 120 → 105 to
+  keep ~8-minute matches; Deepcut stage clocks 300/240 → 345/275 s for the
+  longer walk.
+- **Bots:** the cover hold (0.8–1.6 s) now starts when the bot gets there, not
+  when it sets off, so slower legs don't cut it short.
+- **Measured** (`npm run batch`, same seeds, before → after): Ore Terminal 12×600 s
+  37.5 → 32.0 kills/min, time-to-kill 3.29 → 3.63 s, average life 22.4 → 26.0 s;
+  Refinery Yard 16×600 s 28.9 → 25.0 kills/min, 3.10 → 3.37 s, 13.8 → 15.8 s;
+  scores even on both. Deepcut over 80 rounds: stage 1 taken 52% → 46% (noise
+  band ±11), stage 2 11 → 10 rounds. Weapon kill shares moved under 3 points.
+- The Firing Range course best time resets once (it was set at the old speed).
 
 ## Open questions
 

@@ -206,7 +206,7 @@ describe('tuning presets', () => {
     const code = copyAsCode({ 'carbine.damage': 14, 'move.run': 9.5, 'weapons.scatter.maxAmmo': 50, 'move.jump': getValue('move.jump')! });
     expect(code.split('\n')).toEqual([
       '// TETHER tuning: 3 changes to make in src/sim/',
-      'physics.ts MOVE.run: 9 → 9.5',
+      'physics.ts MOVE.run: 7.8 → 9.5',
       'weapons.ts CARBINE.damage: 10 → 14',
       "weapons.ts WEAPONS[id 'scatter'].maxAmmo: 40 → 50",
     ]);

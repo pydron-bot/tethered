@@ -16,21 +16,23 @@ export const STEP = 0.55;
  * Movement tuning. One mutable object so the dev tuning panel (src/sim/tuning.ts)
  * can change it live; read the fields at use, never copy them into module consts.
  */
+// Pace (0.16): about 13% calmer than the UT-speed original (run 9, dodge 13, slide 11.5).
+// Jump height and gravity are unchanged, so every ledge and gap that was reachable still is.
 export const MOVE = {
   gravity: 20,
-  run: 9,
-  crouchSpeed: 4,
-  groundAccel: 70,
+  run: 7.8,
+  crouchSpeed: 3.5,
+  groundAccel: 60,
   airControl: 2,
   jump: 7.2,
-  dodge: 13,
+  dodge: 11.3,
   dodgeUp: 5.5,
-  wallDodge: 12,
+  wallDodge: 10.4,
   wallDodgeUp: 6.5,
-  dodgeRecover: 0.25,
+  dodgeRecover: 0.3,
   slideTime: 0.7,
-  slideMinSpeed: 7,
-  slideSpeed: 11.5,
+  slideMinSpeed: 6,
+  slideSpeed: 10,
   /** Slide friction (1/s): a slide carries most of its speed to the end. */
   slideFriction: 0.6,
   /** Slides steer a little towards the stick (rad/s) without gaining speed. */

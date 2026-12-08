@@ -54,7 +54,7 @@ describe('movement', () => {
     p.pos = { x: -20, y: 0, z: 6 };
     p.yaw = -Math.PI / 2;
     run({ yaw: -Math.PI / 2, dodge: Dodge.Forward }, 1);
-    expect(Math.hypot(p.vel.x, p.vel.z)).toBeGreaterThan(12);
+    expect(Math.hypot(p.vel.x, p.vel.z)).toBeGreaterThan(MOVE.run + 2);
     run({ yaw: -Math.PI / 2 }, 60);
     expect(p.onGround).toBe(true);
   });
@@ -201,7 +201,7 @@ describe('tuning', () => {
     expect(CARBINE.damage).toBe(14);
     expect(t.diffTuning()).toEqual({ 'move.run': 12, 'carbine.damage': 14 });
     t.resetTuning();
-    expect(MOVE.run).toBe(9);
+    expect(MOVE.run).toBe(7.8);
     expect(t.diffTuning()).toEqual({});
   });
 });

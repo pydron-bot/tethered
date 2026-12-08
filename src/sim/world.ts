@@ -1313,6 +1313,7 @@ export class World {
     if (!victim.alive || amount <= 0) return;
     if (attacker && attacker !== victim && attacker.team === victim.team) return;
     if (victim.cheat?.god || this.invulnerable.has(victim.id)) return;
+    if (!pierce) amount *= RULES.damageScale;
     let a = amount;
     if (pierce) {
       // skip the layers

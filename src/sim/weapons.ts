@@ -238,11 +238,17 @@ export const ADS = {
 
 export const RULES = {
   /** Seconds from LINK SEVERED to re-tethering. */
-  respawnTime: 2.5,
+  respawnTime: 3,
   /** Fresh frames come out of the bay with some plating on. */
   spawnArmour: 50,
   /** Weapon switch time (weapons with their own `draw` are faster). */
   switchTime: 0.22,
+  /**
+   * Every hit's damage is multiplied by this (after headshot and falloff), so
+   * fights last a little longer without retuning each weapon. The spine cut
+   * still kills outright. 1 = the per-weapon numbers as written.
+   */
+  damageScale: 0.85,
   /** Your own explosives hurt you this much (no self-knockback: no rocket jumping). */
   selfDamage: 0.5,
 };

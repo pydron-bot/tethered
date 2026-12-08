@@ -244,7 +244,7 @@ export function refineryYard(): GameMap {
     { x: 0, y: 8, z: 14 },
     { x: 0, y: 8, z: -14 },
   ];
-  return { id: 'yard', name: 'Refinery Yard', boxes, spawns, pads, pickups, killY: -20, roamX: 22, lamps, teamSize: 4, scoreLimit: 120 };
+  return { id: 'yard', name: 'Refinery Yard', boxes, spawns, pads, pickups, killY: -20, roamX: 22, lamps, teamSize: 4, scoreLimit: 105 };
 }
 
 /**
@@ -484,7 +484,7 @@ export function oreTerminal(): GameMap {
     { x: -20, y: 5, z: -29 },
     { x: 20, y: 5, z: -29 },
   ];
-  return { id: 'terminal', name: 'Ore Terminal', boxes, spawns, pads, pickups, killY: -20, roamX: 40, lamps, teamSize: 8, scoreLimit: 160 };
+  return { id: 'terminal', name: 'Ore Terminal', boxes, spawns, pads, pickups, killY: -20, roamX: 40, lamps, teamSize: 8, scoreLimit: 135 };
 }
 
 
@@ -675,14 +675,14 @@ export function deepcutStation(): GameMap {
     stages: [
       {
         name: 'Courtyard',
-        time: 300,
+        time: 345,
         objective: { kind: 'generator', name: 'Shield generator', box: gen, pos: { x: 8, y: 0, z: 3.5 } },
         attackSpawns: staging,
         defendSpawns: yardDef,
       },
       {
         name: 'Control hall',
-        time: 240,
+        time: 275,
         objective: { kind: 'console', name: 'Control console', box: con, pos: { x: 53.5, y: 1, z: 0 } },
         attackSpawns: relay,
         defendSpawns: rearDef,

@@ -1,6 +1,6 @@
 // Coil Pistol and Arc Blade: the always-carried loadout.
 import { describe, expect, it } from 'vitest';
-import { BLADE, CARBINE, PISTOL, W, WEAPONS } from '../src/sim/weapons.ts';
+import { BLADE, CARBINE, PISTOL, RULES, W, WEAPONS } from '../src/sim/weapons.ts';
 import { idleInput, World, type GameEvent, type Input, type KillWeapon } from '../src/sim/world.ts';
 
 import { flatMap } from './flatmap.ts';
@@ -65,12 +65,12 @@ describe('coil pistol', () => {
     for (let i = 0; i < 20; i++) step({ pitch: chest(30) });
     expect(a.weapon).toBe(W.Pistol);
     step({ pitch: chest(30), fire: true });
-    expect(100 - b.health).toBeCloseTo(PISTOL.damage, 5);
+    expect(100 - b.health).toBeCloseTo(PISTOL.damage * RULES.damageScale, 5);
     const { b: b2, step: step2 } = duel(30);
     step2({ weapon: W.Pistol });
     for (let i = 0; i < 20; i++) step2({ pitch: Math.atan2(1.62 - 1.6, 30) });
     step2({ pitch: Math.atan2(1.62 - 1.6, 30), fire: true });
-    expect(100 - b2.health).toBeCloseTo(PISTOL.damage * PISTOL.headMult, 5);
+    expect(100 - b2.health).toBeCloseTo(PISTOL.damage * PISTOL.headMult * RULES.damageScale, 5);
   });
 
   it('semi-auto refire, then reloads itself when the magazine runs out', () => {
@@ -106,7 +106,7 @@ describe('arc blade', () => {
     step({ weapon: W.Blade });
     for (let i = 0; i < 12; i++) step({});
     step({ fire: true });
-    expect(100 - b.health).toBeCloseTo(BLADE.damage, 5);
+    expect(100 - b.health).toBeCloseTo(BLADE.damage * RULES.damageScale, 5);
     const far = duel(6);
     far.step({ weapon: W.Blade });
     for (let i = 0; i < 12; i++) far.step({});
@@ -123,7 +123,7 @@ describe('arc blade', () => {
     step({ alt: true }, { yaw: Math.PI / 2 });
     for (let i = 0; i < 20; i++) step({}, { yaw: Math.PI / 2 });
     expect(a.pos.x - x0).toBeGreaterThan(1.5);
-    expect(100 - b.health).toBeCloseTo(BLADE.lunge.damage, 5);
+    expect(100 - b.health).toBeCloseTo(BLADE.lunge.damage * RULES.damageScale, 5);
     expect(kills(events).length).toBe(0);
   });
 
@@ -183,8 +183,8 @@ describe('pulse carbine', () => {
     const far = bodyHits(CARBINE.falloff.end + 5);
     expect(near.length).toBeGreaterThan(5);
     expect(far.length).toBeGreaterThan(2);
-    for (const h of near) expect(h.damage).toBeCloseTo(CARBINE.damage);
-    for (const h of far) expect(h.damage).toBeCloseTo(CARBINE.damage * CARBINE.falloff.min);
+    for (const h of near) expect(h.damage).toBeCloseTo(CARBINE.damage * RULES.damageScale);
+    for (const h of far) expect(h.damage).toBeCloseTo(CARBINE.damage * CARBINE.falloff.min * RULES.damageScale);
   });
 
   it('blooms under sustained fire and settles when you let go', () => {

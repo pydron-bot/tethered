@@ -28,15 +28,20 @@ export interface PracticePrefs {
   settings: PracticeSettings;
   damageNumbers: boolean;
   courseBest: number | null;
+  /** Movement pace the best time was set at (`COURSE_PACE`); a best from another pace is dropped. */
+  coursePace?: number;
 }
 
+/** Bump when movement speeds change, so an old course record doesn't stand forever. 2 = the 0.16 calmer pace. */
+const COURSE_PACE = 2;
+
 export function loadPrefs(): PracticePrefs {
-  const out: PracticePrefs = { settings: { ...DEFAULT_PRACTICE }, damageNumbers: true, courseBest: null };
+  const out: PracticePrefs = { settings: { ...DEFAULT_PRACTICE }, damageNumbers: true, courseBest: null, coursePace: COURSE_PACE };
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<PracticePrefs>;
     if (s.settings) Object.assign(out.settings, s.settings);
     if (typeof s.damageNumbers === 'boolean') out.damageNumbers = s.damageNumbers;
-    if (typeof s.courseBest === 'number') out.courseBest = s.courseBest;
+    if (typeof s.courseBest === 'number' && s.coursePace === COURSE_PACE) out.courseBest = s.courseBest;
   } catch {
     // ignore bad saved prefs
   }

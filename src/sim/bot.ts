@@ -647,7 +647,8 @@ export class Bot {
     if (tgt && seen && this.losing(tgt) && this.rng.chance(this.profile.tactics)) {
       const c = this.findCover(tgt);
       if (c) {
-        this.coverUntil = w.time + 0.8 + this.rng.next() * 0.8;
+        // Hold it a moment after getting there (the run to it counts on top).
+        this.coverUntil = w.time + distXZ(me.pos, c) / MOVE.run + 0.8 + this.rng.next() * 0.8;
         return this.setGoal('cover', c);
       }
     }

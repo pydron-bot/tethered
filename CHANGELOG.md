@@ -7,6 +7,15 @@ that the top entry matches `package.json`.
 
 Entry format: `## x.y.z — YYYY-MM-DD — Title`, then `- ` bullet lines (plain text, `**bold**` allowed).
 
+## 0.16.0 — 2026-12-08 — A calmer pace
+
+- **Everything is a notch calmer.** Frames run, dodge and slide about 13% slower, so fights are easier to follow and targets easier to track. Jumps are unchanged: every ledge and gap you could reach before, you still can.
+- **Fights last a little longer.** Every hit does 15% less damage, so you have a moment to react, break away or turn a fight around. A spine cut from behind still kills outright.
+- **A breather after dying:** respawning takes 3 seconds instead of 2.5.
+- **Matches keep their length:** Ore Terminal now plays to 135 and Refinery Yard to 105, and Deepcut Station's stage clocks are longer (5:45 and 4:35) to make up for the slower walk.
+- **Smarter cover:** bots ducking behind cover now hold it for a moment after they get there, instead of popping straight back out.
+- The Firing Range movement course best time starts fresh, since it was set at the old speed.
+
 ## 0.15.0 — 2026-12-08 — The Firing Range
 
 - **New: the Firing Range**, a practice mode. Press **FIRING RANGE** on the main menu to try every weapon, attack and move without a match going on. You carry all eight weapons, with infinite ammo if you want it.

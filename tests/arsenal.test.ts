@@ -2,7 +2,7 @@
 // Overload, Haze, Tripmine) and their pickups.
 import { describe, expect, it } from 'vitest';
 import { box } from '../src/sim/math.ts';
-import { MORTAR, RAIL, SMG, T, THROW, THROWABLES, W, WEAPONS } from '../src/sim/weapons.ts';
+import { MORTAR, RAIL, RULES, SMG, T, THROW, THROWABLES, W, WEAPONS } from '../src/sim/weapons.ts';
 import { idleInput, World, type GameEvent, type Input } from '../src/sim/world.ts';
 
 import { flatMap } from './flatmap.ts';
@@ -96,7 +96,7 @@ describe('rail rifle', () => {
     step({ pitch: chest(30), ads: true, fire: true });
     expect(a.railCharge).toBeGreaterThan(0);
     step({ pitch: chest(30), ads: true });
-    expect(100 - b.health).toBeCloseTo(RAIL.minDamage + (RAIL.maxDamage - RAIL.minDamage) * (1 / 60 / RAIL.chargeTime) * 1, 0);
+    expect(100 - b.health).toBeCloseTo((RAIL.minDamage + (RAIL.maxDamage - RAIL.minDamage) * (1 / 60 / RAIL.chargeTime) * 1) * RULES.damageScale, 0);
   });
 
   it('a full-charge headshot severs a fresh frame', () => {
