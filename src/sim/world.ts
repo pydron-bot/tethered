@@ -1760,7 +1760,7 @@ export class World {
     let best: Player | null = null;
     let bestD = range;
     for (const q of this.players) {
-      if (!q.alive || q.team !== this.assault!.attackers || q.cheat?.ignored) continue;
+      if (!q.alive || q.team !== this.assault!.attackers || q.cheat?.ignored || !this.hittable(q)) continue;
       const c = this.center(q);
       const d = dist(s.head, c);
       if (d > bestD || this.cloakedTo(q, s.head)) continue;
@@ -1790,7 +1790,7 @@ export class World {
     let victim: Player | null = null;
     let isHead = false;
     for (const q of this.players) {
-      if (!q.alive || q.team !== tgt.team) continue;
+      if (!q.alive || q.team !== tgt.team || !this.hittable(q)) continue;
       const h1 = rayBox(head, dir, headBox(q), maxT);
       if (h1) {
         maxT = h1.t;
