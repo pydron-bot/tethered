@@ -18,7 +18,8 @@ const state = () =>
   page.evaluate(() => {
     const m = window.__tether.match;
     const p = m.world.players[m.human];
-    return { team: p.team, x: p.pos.x, z: p.pos.z, ammo: p.ammo[0], alive: p.alive, time: m.world.time };
+    // The held weapon's ammo (a role can spawn you with something other than the Carbine).
+    return { team: p.team, x: p.pos.x, z: p.pos.z, weapon: p.weapon, ammo: p.ammo[p.weapon], alive: p.alive, time: m.world.time };
   });
 const s0 = await state();
 await page.keyboard.down('KeyW');
@@ -33,7 +34,7 @@ await page.keyboard.up('Tab');
 const s1 = await state();
 await browser.close();
 const moved = Math.hypot(s1.x - s0.x, s1.z - s0.z);
-const fired = s0.ammo - s1.ammo;
+const fired = s1.weapon === s0.weapon ? s0.ammo - s1.ammo : 1; // switched (ran dry): it fired
 console.log(JSON.stringify({ s0, s1, moved: moved.toFixed(1), fired }));
 const ok = s0.team === 1 && s1.time > s0.time && (moved > 3 || !s1.alive) && (fired > 0 || !s1.alive) && errors.length === 0;
 if (!ok) {
