@@ -347,6 +347,28 @@ over the grey-box stand-ins (still the fallback, and `?art=box`).
 Next: Derek plays it; tune feel (movement speeds, damage, bot difficulty);
 then Milestone 2 (one base with an objective chain, roles, squads).
 
+## New arenas (2026-12-08, v0.17.0)
+
+- **Smelter Nine** (`smelter`, 6v6, 88 × 56 m, first to 120): a foundry hall
+  around a **slag pit** (new box kind `slag`: drawn as a glowing pool, sits
+  below the map's `killY`, so falling in kills; knock-ins are credited to the
+  last attacker within 4 s). Pour bridge across the pit, the ladle over it
+  (overshield, jump pads from the lip), guard rails open at the bridge mouths
+  and pads, casting floor + north gallery (Rail), rolling mill + south gallery
+  (Mortar, Hydras on the mill beds). Converter vessels and hall columns break the
+  long sightlines (without them, bots fought pistol duels down the hall). Bot
+  batch: even, ~31 kills/min, ~4% of kills are falls.
+- **Railhead** (`railhead`, 8v8, 140 × 80 m, first to 150): open rail yard,
+  tracks north-south so every push crosses two hauler lines; a 6 m signal
+  footbridge down the middle (Rail at its centre, overshield under it), engine
+  sheds (Hydras) south, fuel depot north, loading platforms before each base.
+  Bot batch: even, ~38 kills/min, broad weapon mix.
+- Bots: `Bot.dodgeIsSafe` (no dodging off a ledge into a pit / out of the world)
+  and `padFlight` (no steering while a jump pad carries them).
+- Map-building gotcha: nav nodes sit on odd coordinates, so a seam between two
+  floor boxes (or a narrow stair) on an odd line can leave no node and cut the
+  graph. Keep seams on even coordinates and give narrow parts an odd line inside.
+
 ## Firing Range (practice mode, 2026-12-07)
 
 A practice map with drills rather than a match: target lanes (10–100 m), a

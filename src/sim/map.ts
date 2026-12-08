@@ -6,6 +6,8 @@
 //   lanes and upper routes.
 // - "Refinery Yard" (?map=yard, the original 4v4 prototype arena): 72 x 44 m.
 // - "Deepcut Station" (?map=deepcut): attack/defend (assault.ts), not mirrored.
+// - "Smelter Nine" (?map=smelter, 6v6): foundry hall around a deadly slag pit.
+// - "Railhead" (?map=railhead, 8v8): open rail yard, hauler lines, a high footbridge.
 
 import type { AssaultDef } from './assault.ts';
 import { box, type Box, type V3 } from './math.ts';
@@ -32,7 +34,9 @@ export type BoxKind =
   | 'rock'
   /** Attack/defend objectives: the shield generator and the control console (solid; see assault.ts). */
   | 'generator'
-  | 'console';
+  | 'console'
+  /** Molten slag at the bottom of a pit: sits below `killY`, so falling in is fatal. Never walkable (nav skips it). */
+  | 'slag';
 
 export interface MapBox extends Box {
   kind: BoxKind;
@@ -489,6 +493,363 @@ export function oreTerminal(): GameMap {
 
 
 /**
+ * "Smelter Nine" (6v6): a foundry hall, 88 x 56 m, mirrored in x. The middle is
+ * a **slag pit** (x -10..10, z -6..6): anything that falls in is lost, and a kill
+ * by knock-in (breach slug, blasts) counts for whoever hit the frame last.
+ *
+ * - Guard rails round the lip, open at the bridge mouths and the ladle pads.
+ * - The pour bridge: a 3 m catwalk across the pit (north-south, floor level). The
+ *   fastest way between the two halves of the hall, and the most exposed.
+ * - The ladle: a platform hanging over the pit at 6.5 m with the overshield,
+ *   reached by jump pads on the east and west lips; drop off its ends onto the bridge.
+ * - North, the casting floor: rows of ingot stacks (cover at every height), a
+ *   gallery along the north wall at 5 m (Rail Rifle in its middle).
+ * - South, the rolling mill: two raised mill beds (1 m, jump up) with gaps, furnaces, the
+ *   Mortar between them, a south gallery reached by stairs.
+ * - Bases (x ±36..44): spawn deck (3 m) with stairs, side yards.
+ *
+ * The hall floor is 4 m thick so the pit has walls; `killY` sits just above the slag.
+ */
+export function smelterNine(): GameMap {
+  const boxes: MapBox[] = [];
+  const add = (...bs: MapBox[]) => boxes.push(...bs);
+  const both = (...bs: MapBox[]) => {
+    for (const b of bs) add(b, mx(b));
+  };
+  const HX = 44;
+  const HZ = 28;
+  const WALL = 12;
+  // Even numbers: the nav grid samples odd coordinates, so a seam between floor
+  // boxes on an odd line would leave a gap in the graph.
+  const PX = 10; // pit half-width (x)
+  const PZ = 6; // pit half-depth (z)
+  const G = 5; // gallery top
+
+  // Floor around the pit; the pit itself.
+  add(mb('floor', -1, box(-HX, -4, PZ, HX, 0, HZ)), mb('floor', -1, box(-HX, -4, -HZ, HX, 0, -PZ)));
+  both(mb('floor', -1, box(PX, -4, -PZ, HX, 0, PZ)));
+  add(mb('slag', -1, box(-PX, -7, -PZ, PX, -3.6, PZ)));
+  add(
+    mb('wall', -1, box(-HX - 1, -4, -HZ - 1, -HX, WALL, HZ + 1)),
+    mb('wall', -1, box(HX, -4, -HZ - 1, HX + 1, WALL, HZ + 1)),
+    mb('wall', -1, box(-HX - 1, -4, -HZ - 1, HX + 1, WALL, -HZ)),
+    mb('wall', -1, box(-HX - 1, -4, HZ, HX + 1, WALL, HZ + 1)),
+  );
+
+  // ---- The pit: pour bridge (north-south) and the ladle above it.
+  add(mb('catwalk', -1, box(-1.5, -0.4, -PZ, 1.5, 0, PZ)));
+  add(mb('catwalk', -1, box(-3, 6.1, -5, 3, 6.5, 5)));
+  // Ladle hangers up to the crane beam.
+  for (const z of [-4.6, 3.8]) both(mb('pillar', -1, box(2.2, 6.5, z, 3, WALL - 1, z + 0.8)));
+  add(mb('pillar', -1, box(-HX, WALL - 1, -0.6, HX, WALL - 0.2, 0.6)));
+  // Guard rails round the lip (1.1 m: a knock-back over them still drops you in),
+  // open at the bridge mouths and in front of the ladle pads.
+  for (const r of [mb('cover', -1, box(3, 0, PZ, PX, 1.1, PZ + 0.3)), mb('cover', -1, box(PX, 0, 2, PX + 0.3, 1.1, PZ + 0.3))]) both(r, mz(r));
+  // Lip cover at the bridge ends.
+  add(mb('cover', -1, box(-4, 0, PZ + 1.5, -2.5, 1.2, PZ + 3.5)), mb('cover', -1, box(2.5, 0, PZ + 1.5, 4, 1.2, PZ + 3.5)));
+  add(mb('cover', -1, box(-4, 0, -PZ - 3.5, -2.5, 1.2, -PZ - 1.5)), mb('cover', -1, box(2.5, 0, -PZ - 3.5, 4, 1.2, -PZ - 1.5)));
+
+  // ---- Bases: spawn deck, stairs front and sides, cover on the lip.
+  both(mb('deck', 1, box(36, 0, -9, HX, 3, 9)));
+  both(...stairs(1, 'x', 36, -1, -2, 2, 6, 0.5, 0.8));
+  both(...stairs(1, 'z', 9, 1, 39, 42, 6, 0.5, 0.8));
+  both(...stairs(1, 'z', -9, -1, 39, 42, 6, 0.5, 0.8));
+  both(mb('cover', 1, box(36.4, 3, -6.5, 37.4, 4.2, -3.5)), mb('cover', 1, box(36.4, 3, 3.5, 37.4, 4.2, 6.5)));
+  both(mb('crate', -1, box(31, 0, -4, 33, 1.6, -2)), mb('crate', -1, box(30, 0, 3, 32.5, 2.4, 5.5)));
+
+  // ---- Converter vessels and hall columns: break the long sightlines down the
+  // hall (without them, fights across the whole hall turned into pistol duels).
+  both(
+    mb('tank', -1, box(18, 0, -5.5, 21.5, 6, -2)),
+    mb('tank', -1, box(18, 0, 2.5, 21.5, 6, 6)),
+    mb('pillar', -1, box(24, 0, -1, 25.6, WALL, 0.6)),
+    mb('pillar', -1, box(15, 0, 18, 16.6, WALL, 19.6)),
+    mb('pillar', -1, box(30, 0, 20, 31.6, WALL, 21.6)),
+    mb('pillar', -1, box(8, 0, -20, 9.6, WALL, -18.4)),
+  );
+
+  // ---- North: the casting floor. Ingot stacks in rows, low to high.
+  both(
+    mb('crate', -1, box(5, 0, 11, 7.5, 1.0, 13.5)),
+    mb('crate', -1, box(11, 0, 10, 13, 2.2, 12)),
+    mb('crate', -1, box(16, 0, 13, 19, 1.4, 15.5)),
+    mb('crate', -1, box(22, 0, 10, 24.5, 2.6, 12.5)),
+    mb('crate', -1, box(27, 0, 14, 29, 1.2, 16)),
+    mb('crate', -1, box(9, 0, 17, 12, 2.6, 19)),
+    mb('crate', -1, box(20, 0, 18, 22.5, 1.6, 20.5)),
+    mb('crate', -1, box(33, 0, 16, 35.5, 2.4, 18.5)),
+    mb('cover', -1, box(14, 0, 21, 18, 1.2, 22)),
+  );
+  add(mb('crate', -1, box(-1.5, 0, 14, 1.5, 1.6, 17)));
+  // North gallery along the wall, stairs down at each end (towards the bases).
+  add(mb('catwalk', -1, box(-30, G - 0.4, 24, 30, G, HZ)));
+  both(...stairs(-1, 'x', 30, 1, 24.5, 27.5, 10, 0.5, 0.8));
+  both(mb('cover', -1, box(7, G, 24, 9, G + 1.1, 24.5)), mb('cover', -1, box(19, G, 24, 21, G + 1.1, 24.5)));
+  add(mb('cover', -1, box(-2, G, 24, 2, G + 1.1, 24.5)));
+  for (const x of [5, 15, 25]) both(mb('pillar', -1, box(x, 0, 23.4, x + 0.8, G - 0.4, 24.2)));
+
+  // ---- South: the rolling mill. Raised mill beds with gaps, furnaces, a gallery.
+  // Mill beds are 1 m: a jump up, no stairs.
+  both(mb('deck', -1, box(12, 0, -17, 20, 1, -13)), mb('deck', -1, box(23, 0, -17, 31, 1, -13)));
+  both(mb('cover', -1, box(14, 1, -16.5, 14.8, 2.1, -13.5)), mb('cover', -1, box(28, 1, -16.5, 28.8, 2.1, -13.5)));
+  both(mb('tank', -1, box(16, 0, -26, 20, 5, -21)), mb('tank', -1, box(28, 0, -26, 32, 5, -21)));
+  both(
+    mb('crate', -1, box(5, 0, -13.5, 7, 1.4, -11.5)),
+    mb('crate', -1, box(7, 0, -22, 9.5, 2.4, -19.5)),
+    mb('crate', -1, box(23.5, 0, -22, 25.5, 1.2, -20)),
+    mb('cover', -1, box(34, 0, -15, 35, 1.2, -11)),
+  );
+  add(mb('hauler', -1, box(-3, 0, -19, 3, 2.4, -16)));
+  // South gallery along the wall from the furnaces in; stairs up beside the furnaces.
+  add(mb('catwalk', -1, box(-14, G - 0.4, -HZ, 14, G, -24)));
+  both(...stairs(-1, 'x', 14, 1, -27.5, -24.5, 10, 0.5, 0.8));
+  add(mb('cover', -1, box(-1.5, G, -24.5, 1.5, G + 1.1, -24)));
+
+  const pads: JumpPad[] = [];
+  const padBoth = (x0: number, z0: number, x1: number, z1: number, launch: V3) => {
+    pads.push({ zone: box(x0, -0.1, z0, x1, 0.3, z1), launch });
+    pads.push({ zone: box(-x1, -0.1, z0, -x0, 0.3, z1), launch: { x: -launch.x, y: launch.y, z: launch.z } });
+  };
+  padBoth(11, -1, 13, 1, { x: -10.5, y: 17, z: 0 }); // pit lip → the middle of the ladle
+
+  const pickups: PickupDef[] = [
+    { kind: 'shield', pos: { x: 0, y: 6.5, z: 0 }, respawn: 45 },
+    { kind: 'rail', pos: { x: 0, y: G, z: 26 }, respawn: 30 },
+    { kind: 'mortar', pos: { x: 0, y: 0, z: -22 }, respawn: 25 },
+  ];
+  const pick = (kind: PickupKind, x: number, y: number, z: number, respawn: number) => {
+    pickups.push({ kind, pos: { x, y, z }, respawn }, { kind, pos: { x: -x, y, z }, respawn });
+  };
+  pick('hydra', 18, 1, -15, 20); // mill bed
+  pick('armour', 25, G, 26, 25); // north gallery
+  pick('armour', 10, G, -26, 25); // south gallery
+  pick('plating', 6.25, 1, 12.25, 20); // on a low ingot stack
+  pick('plating', 41, 3, 0, 20); // base deck
+  pick('health', 15, 0, 4, 15); // pit lip
+  pick('health', 25, 0, 21, 15);
+  pick('health', 22, 0, -10, 15);
+  pick('ammo', 30, 0, 9, 15);
+  pick('ammo', 11, 0, -24, 15);
+  pick('ammo', 7, 0, 9, 15); // pit lips
+  pick('ammo', 7, 0, -9, 15);
+  pick('ammo', 37, 0, -12, 15); // base side yards
+  pick('ammo', 37, 0, 12, 15);
+  pick('shard', 6, 0, 16, 20);
+  pick('overload', 26, 0, -19, 25);
+  pick('haze', 18, 0, 24, 25);
+  pick('mine', 33, 0, -24, 30);
+
+  const companySpawns: V3[] = [
+    { x: 40, y: 3, z: -6 },
+    { x: 40, y: 3, z: 0 },
+    { x: 40, y: 3, z: 6 },
+    { x: 42, y: 0, z: 16 },
+    { x: 38, y: 0, z: 24 },
+    { x: 42, y: 0, z: -16 },
+    { x: 38, y: 0, z: -24 },
+    { x: 34, y: 0, z: 7 },
+  ];
+  const spawns: SpawnPoint[][] = [
+    companySpawns.map((p) => ({ pos: { x: -p.x, y: p.y, z: p.z }, yaw: -Math.PI / 2 })),
+    companySpawns.map((p) => ({ pos: { ...p }, yaw: Math.PI / 2 })),
+  ];
+  const lamps: V3[] = [
+    { x: -20, y: 9, z: 15 },
+    { x: 20, y: 9, z: 15 },
+    { x: -20, y: 9, z: -18 },
+    { x: 20, y: 9, z: -18 },
+  ];
+  return { id: 'smelter', name: 'Smelter Nine', boxes, spawns, pads, pickups, killY: -3, roamX: 26, lamps, teamSize: 6, scoreLimit: 120 };
+}
+
+/**
+ * "Railhead" (8v8): an ore marshalling yard, 140 x 80 m, mirrored in x. Open sky,
+ * long sightlines: the Rail Rifle's map. Tracks run north-south, so to reach the
+ * other base you cross them:
+ *
+ * - The signal footbridge (x -2..2, 6 m) spans the yard north-south down the
+ *   middle, with the Rail Rifle at its centre. Stairs at both ends, jump pads up
+ *   from the ground either side. Under it: the overshield behind a relay cabinet.
+ * - Two lines of parked hauler cars each side (inner x ±11..14, outer x ±27..30),
+ *   gaps between the cars to run through. Step crates climb onto one outer car
+ *   each side (armour on top).
+ * - Loading platforms (1 m, jump up) in front of each base.
+ * - South, the engine sheds (x ±20..36): enclosed, a wide track door and a side
+ *   door; Hydra inside. North, the fuel depot: storage tanks and pipe runs.
+ * - Bases (x ±58..70): spawn deck (3 m) and yards.
+ */
+export function railhead(): GameMap {
+  const boxes: MapBox[] = [];
+  const add = (...bs: MapBox[]) => boxes.push(...bs);
+  const both = (...bs: MapBox[]) => {
+    for (const b of bs) add(b, mx(b));
+  };
+  const HX = 70;
+  const HZ = 40;
+  const WALL = 14;
+  const B = 6; // footbridge top
+
+  add(mb('floor', -1, box(-HX, -1, -HZ, HX, 0, HZ)));
+  add(
+    mb('wall', -1, box(-HX - 1, 0, -HZ - 1, -HX, WALL, HZ + 1)),
+    mb('wall', -1, box(HX, 0, -HZ - 1, HX + 1, WALL, HZ + 1)),
+    mb('wall', -1, box(-HX - 1, 0, -HZ - 1, HX + 1, WALL, -HZ)),
+    mb('wall', -1, box(-HX - 1, 0, HZ, HX + 1, WALL, HZ + 1)),
+  );
+
+  // ---- Bases: spawn deck with stairs front and sides, cover on the lip, yard crates.
+  both(mb('deck', 1, box(58, 0, -12, HX, 3, 12)));
+  both(...stairs(1, 'x', 58, -1, -2, 2, 6, 0.5, 0.8));
+  both(...stairs(1, 'z', 12, 1, 61, 64, 6, 0.5, 0.8));
+  both(...stairs(1, 'z', -12, -1, 61, 64, 6, 0.5, 0.8));
+  both(mb('cover', 1, box(58.4, 3, -8, 59.4, 4.2, -4)), mb('cover', 1, box(58.4, 3, 4, 59.4, 4.2, 8)));
+  both(
+    mb('crate', -1, box(55, 0, 22, 58, 2.6, 25)),
+    mb('crate', -1, box(63, 0, 29, 66, 1.4, 32)),
+    mb('crate', -1, box(55, 0, -25, 58, 2.6, -22)),
+    mb('crate', -1, box(63, 0, -32, 66, 1.4, -29)),
+    mb('cover', -1, box(52, 0, -3, 53, 1.2, 3)),
+  );
+
+  // ---- Loading platforms (1 m) with crates on them.
+  both(mb('deck', -1, box(40, 0, -30, 44, 1, -6)), mb('deck', -1, box(40, 0, 6, 44, 1, 30)));
+  both(
+    mb('crate', -1, box(40.5, 1, -22, 43, 2.6, -19.5)),
+    mb('crate', -1, box(40.5, 1, 14, 43, 2.2, 16.5)),
+    mb('crate', -1, box(41, 1, 25, 43.5, 2.4, 27.5)),
+  );
+
+  // ---- Hauler lines. Outer x 27..30, inner x 11..14; gaps to run through.
+  for (const [z0, z1] of [
+    [-26, -16],
+    [-11, -1],
+    [4, 14],
+    [19, 29],
+  ])
+    both(mb('hauler', -1, box(27, 0, z0, 30, 3.2, z1)));
+  for (const [z0, z1] of [
+    [-34, -24],
+    [-19, -9],
+    [-4, 6],
+    [11, 21],
+    [26, 34],
+  ])
+    both(mb('hauler', -1, box(11, 0, z0, 14, 3, z1)));
+  // Step crates up onto the outer car at z 4..14 (from the base side).
+  both(mb('crate', -1, box(30, 0, 6, 33, 1.1, 8)), mb('crate', -1, box(30, 0, 8, 33, 2.2, 10)));
+  // Cover between the lines.
+  both(
+    mb('crate', -1, box(19, 0, -21, 21.5, 1.4, -18.5)),
+    mb('crate', -1, box(20, 0, 2, 22.5, 2.4, 4.5)),
+    mb('cover', -1, box(18, 0, 17, 22, 1.2, 18)),
+    mb('crate', -1, box(35, 0, -12, 37.5, 2.2, -9.5)),
+    mb('crate', -1, box(34, 0, 17, 36, 1.3, 19)),
+    mb('cover', -1, box(6, 0, -14, 7, 1.2, -10)),
+    mb('cover', -1, box(6, 0, 14, 7, 1.2, 18)),
+  );
+
+  // ---- The signal footbridge down the middle, stairs at both ends, piers.
+  add(mb('catwalk', -1, box(-2, B - 0.4, -26, 2, B, 26)));
+  const bridgeStairs = stairs(-1, 'z', 26, 1, -1.5, 1.5, 12, 0.5, 0.8);
+  add(...bridgeStairs, ...bridgeStairs.map(mz));
+  for (const z of [-20, -8, 7, 19]) add(mb('pillar', -1, box(-0.5, 0, z, 0.5, B - 0.4, z + 1)));
+  // Low parapets along the bridge edges.
+  both(mb('cover', -1, box(1.6, B, -14, 2, B + 1.1, -10)), mb('cover', -1, box(1.6, B, 10, 2, B + 1.1, 14)), mb('cover', -1, box(1.6, B, -2, 2, B + 1.1, 2)));
+  // Relay cabinet under the bridge: the overshield sits behind it.
+  add(mb('cover', -1, box(-3, 0, 2.5, 3, 1.4, 3.5)));
+
+  // ---- South: engine sheds. North wall with a wide track door; side door west; roof.
+  const R0 = 5.5;
+  both(
+    mb('wall', -1, box(20, 0, -31, 25, R0, -30)),
+    mb('wall', -1, box(31, 0, -31, 36, R0, -30)),
+    mb('door', -1, box(25, 4, -31, 31, R0, -30)),
+    mb('wall', -1, box(20, 0, -HZ, 21, R0, -38)),
+    mb('wall', -1, box(20, 0, -34, 21, R0, -31)),
+    mb('door', -1, box(20, 3.5, -38, 21, R0, -34)),
+    mb('wall', -1, box(35, 0, -HZ, 36, R0, -31)),
+    mb('roof', -1, box(20, R0, -HZ, 36, R0 + 0.5, -30)),
+  );
+  both(
+    mb('hauler', -1, box(27, 0, -38, 30, 3, -33)),
+    mb('crate', -1, box(22.5, 0, -33.5, 24.5, 1.6, -31.5)),
+    mb('tank', -1, box(32, 0, -39, 34.5, 3.5, -36.5)),
+  );
+
+  // ---- North: the fuel depot. Storage tanks and an overhead pipe run.
+  both(
+    mb('tank', -1, box(16, 0, 32, 21, 8, 37)),
+    mb('tank', -1, box(34, 0, 31, 38, 6, 35)),
+    mb('pillar', -1, box(21, 5, 34, 34, 5.8, 34.8)),
+    mb('crate', -1, box(5, 0, 30, 7.5, 1.6, 32.5)),
+    mb('cover', -1, box(24, 0, 25, 25, 1.2, 29)),
+  );
+
+  const pads: JumpPad[] = [];
+  const padBoth = (x0: number, z0: number, x1: number, z1: number, launch: V3) => {
+    pads.push({ zone: box(x0, -0.1, z0, x1, 0.3, z1), launch });
+    pads.push({ zone: box(-x1, -0.1, z0, -x0, 0.3, z1), launch: { x: -launch.x, y: launch.y, z: launch.z } });
+  };
+  padBoth(5, -23, 7, -21, { x: -5, y: 17, z: 0 }); // up onto the footbridge
+  padBoth(5, 21, 7, 23, { x: -5, y: 17, z: 0 });
+
+  const pickups: PickupDef[] = [
+    { kind: 'rail', pos: { x: 0, y: B, z: 0 }, respawn: 30 },
+    { kind: 'shield', pos: { x: 0, y: 0, z: 6 }, respawn: 45 },
+    { kind: 'mortar', pos: { x: 0, y: 0, z: 36 }, respawn: 25 },
+  ];
+  const pick = (kind: PickupKind, x: number, y: number, z: number, respawn: number) => {
+    pickups.push({ kind, pos: { x, y, z }, respawn }, { kind, pos: { x: -x, y, z }, respawn });
+  };
+  pick('hydra', 26, 0, -35, 20); // engine shed
+  pick('armour', 28.5, 3.2, 12, 25); // outer car top
+  pick('armour', 36, 0, 37, 25); // fuel depot
+  pick('plating', 42, 1, -16, 20); // loading platform
+  pick('plating', 66, 3, 0, 20); // base deck
+  pick('plating', 8, 0, 0, 20);
+  pick('health', 20, 0, -8, 15);
+  pick('health', 20, 0, 10, 15);
+  pick('health', 33, 0, -27, 15);
+  pick('health', 12.5, 0, 37, 15);
+  pick('ammo', 36, 0, 0, 15);
+  pick('ammo', 18, 0, -27, 15);
+  pick('ammo', 26, 0, 31, 15);
+  pick('ammo', 50, 0, 14, 15);
+  pick('ammo', 50, 0, -14, 15);
+  pick('shard', 22, 0, 23, 20);
+  pick('overload', 24, 0, -14, 25);
+  pick('haze', 34, 0, 23, 25);
+  pick('mine', 8, 0, -32, 30);
+
+  const companySpawns: V3[] = [
+    { x: 64, y: 3, z: -8 },
+    { x: 64, y: 3, z: 0 },
+    { x: 64, y: 3, z: 8 },
+    { x: 68, y: 3, z: -4 },
+    { x: 68, y: 3, z: 4 },
+    { x: 62, y: 0, z: 20 },
+    { x: 60, y: 0, z: 30 },
+    { x: 67, y: 0, z: 37 },
+    { x: 62, y: 0, z: -20 },
+    { x: 60, y: 0, z: -30 },
+    { x: 67, y: 0, z: -37 },
+  ];
+  const spawns: SpawnPoint[][] = [
+    companySpawns.map((p) => ({ pos: { x: -p.x, y: p.y, z: p.z }, yaw: -Math.PI / 2 })),
+    companySpawns.map((p) => ({ pos: { ...p }, yaw: Math.PI / 2 })),
+  ];
+  const lamps: V3[] = [
+    { x: -20, y: 10, z: 0 },
+    { x: 20, y: 10, z: 0 },
+    { x: 0, y: 10, z: 30 },
+    { x: 0, y: 10, z: -30 },
+    { x: -28, y: 5, z: -35 },
+    { x: 28, y: 5, z: -35 },
+  ];
+  return { id: 'railhead', name: 'Railhead', boxes, spawns, pads, pickups, killY: -20, roamX: 40, lamps, teamSize: 8, scoreLimit: 150 };
+}
+
+/**
  * "Deepcut Station" (attack/defend, 8v8): a relay station on the lip of an open
  * quarry. Not mirrored: the attackers come from the quarry floor at -x, the
  * defenders hold the station at +x. 204 x 80 m.
@@ -931,6 +1292,8 @@ export const MAPS: Record<string, () => GameMap> = {
   terminal: oreTerminal,
   yard: refineryYard,
   deepcut: deepcutStation,
+  smelter: smelterNine,
+  railhead: railhead,
 };
 export const DEFAULT_MAP = 'terminal';
 

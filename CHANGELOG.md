@@ -7,6 +7,13 @@ that the top entry matches `package.json`.
 
 Entry format: `## x.y.z — YYYY-MM-DD — Title`, then `- ` bullet lines (plain text, `**bold**` allowed).
 
+## 0.17.0 — 2026-12-08 — Two new arenas
+
+- **New arena: Smelter Nine** (6v6). A foundry hall built around a **slag pit**. Fall in and you're gone, and if someone knocked you in (a breach slug, a rocket, a grenade) the kill is theirs. A narrow pour bridge crosses the pit. A ladle hangs above it with the overshield, reached by jump pads from the lip. Drop off its ends onto the bridge, carefully. Around the pit: ingot stacks and a gallery on the casting floor (Rail Rifle up top), and mill beds, furnaces and the Arc Mortar in the rolling mill.
+- **New arena: Railhead** (8v8). An open ore yard under the sky, with long sightlines. Two lines of parked hauler cars each side, and you have to cross them to reach the other base. A signal footbridge runs down the middle 6 m up with the Rail Rifle at its centre, reached by stairs at both ends and jump pads. The overshield hides under the bridge. Engine sheds in the south hold the Hydras, and there's a fuel depot in the north. Climb the step crates onto a hauler car for armour and a view.
+- Pick them from the **Map** list on the menu. They're in the map designer, balance lab and dev panel too.
+- Bots no longer dodge off ledges into pits, and they don't steer off course in mid-air after a jump pad.
+
 ## 0.16.0 — 2026-12-08 — A calmer pace
 
 - **Everything is a notch calmer.** Frames run, dodge and slide about 13% slower, so fights are easier to follow and targets easier to track. Jumps are unchanged: every ledge and gap you could reach before, you still can.

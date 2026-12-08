@@ -78,7 +78,7 @@ export function buildNav(map: GameMap, col = new Collider(map)): NavGraph {
 
   for (const b of map.boxes) {
     const y = b.max.y;
-    if (b.kind === 'wall') continue;
+    if (b.kind === 'wall' || b.kind === 'slag') continue;
     const x0 = Math.ceil((b.min.x + 0.15 - 1) / SPACING) * SPACING + 1;
     const z0 = Math.ceil((b.min.z + 0.15 - 1) / SPACING) * SPACING + 1;
     for (let x = x0; x <= b.max.x - 0.15; x += SPACING) {

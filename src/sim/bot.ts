@@ -341,6 +341,8 @@ export class Bot {
   private weaponT = 0;
   private wantWeapon: number = W.Carbine;
   private dodged = new Set<number>();
+  /** In the air off a jump pad (move() stops steering until we land). */
+  private padFlight = false;
   private wasAlive = false;
   private coverUntil = 0;
   /** Attack/defend: works the objective ('obj') or roams/hunts around it ('flex'). */
@@ -436,6 +438,7 @@ export class Bot {
     this.throwables(tgt, seen, inp);
     this.move(dt, tgt, seen, inp);
     this.evade(tgt, seen, inp);
+    if (inp.dodge && !this.dodgeIsSafe(inp.dodge)) inp.dodge = 0;
     this.wasFiring = inp.fire;
     return inp;
   }
@@ -1507,6 +1510,16 @@ export class Bot {
       wishZ = sz + wishZ * 0.25;
     }
 
+    // Riding a jump pad: let the launch carry us. Pads are aimed at their landing
+    // spot; steering (strafing at a target, or towards a path node the launch
+    // skipped) can pull a frame short, into a slag pit or off a perch.
+    if (!me.onGround && me.vel.y > MOVE.jump + 2) this.padFlight = true;
+    else if (me.onGround) this.padFlight = false;
+    if (this.padFlight) {
+      wishX = 0;
+      wishZ = 0;
+    }
+
     // World direction → stick (relative to where the bot is looking).
     const l = Math.hypot(wishX, wishZ);
     if (l > 0.05) {
@@ -1596,6 +1609,26 @@ export class Bot {
         inp.dodge = this.rng.chance(0.5) ? Dodge.Left : Dodge.Right;
       }
     }
+  }
+
+  /**
+   * Would this dodge land on something? A dodge carries ~6 m; bots don't dodge
+   * off a ledge into a slag pit or out of the world (a drop to a lower floor is fine).
+   */
+  private dodgeIsSafe(code: number): boolean {
+    const me = this.me;
+    const w = this.world;
+    const sy = Math.sin(this.yaw);
+    const cy = Math.cos(this.yaw);
+    const lz = code === Dodge.Forward ? 1 : code === Dodge.Back ? -1 : 0;
+    const lx = code === Dodge.Left ? -1 : code === Dodge.Right ? 1 : 0;
+    const dx = -sy * lz + cy * lx;
+    const dz = -cy * lz - sy * lx;
+    for (const r of [2.5, 4.5, 6.5]) {
+      const g = w.col.groundBelow({ x: me.pos.x + dx * r, y: me.pos.y + 1, z: me.pos.z + dz * r }, me.pos.y + 1 - w.map.killY + 4);
+      if (g === null || g < w.map.killY + 0.5) return false;
+    }
+    return true;
   }
 
   /** Dodge code for a world direction, relative to the bot's facing. */

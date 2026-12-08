@@ -104,6 +104,8 @@ const LOOKS: Record<BoxKind, Partial<Record<Face, Look>> & { side: Look }> = {
   rock: { top: { surface: 'concrete', tint: 0x7a6a5a }, side: { surface: 'concrete', tint: 0x5e5046 } },
   generator: { top: { surface: 'plate', tint: 0x4a5058 }, side: { surface: 'tank', tint: 0x5a6068 } },
   console: { top: { surface: 'plate', tint: 0x2e3136 }, side: { surface: 'plate', tint: 0x3a3d42 } },
+  // Drawn by the renderer as a glowing pool (render.ts buildSlag); dressMap skips it.
+  slag: { side: { surface: 'concrete', tint: 0x302018 } },
 };
 const CRATE_TINTS = [0x9c4a24, 0x2f6b6b, 0xa8861e, 0x5b6b2a, 0x8a8d90];
 /** Team plate tints (Local 9 blue, Cassius Ore white): a bit darker than the frames' plates. */
@@ -263,7 +265,7 @@ export function dressMap(map: GameMap, kit: Kit, opts: DressOptions = {}): THREE
   let crateI = 0;
 
   for (const b of map.boxes) {
-    if (opts.skip?.(b)) continue;
+    if (opts.skip?.(b) || b.kind === 'slag') continue;
     const L = LOOKS[b.kind];
     let side = L.side;
     if (b.kind === 'crate') side = { surface: 'corrugated', tint: CRATE_TINTS[crateI++ % CRATE_TINTS.length] };

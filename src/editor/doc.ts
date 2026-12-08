@@ -627,6 +627,7 @@ export const KIND_HEIGHTS: Record<BoxKind, [number | null, number]> = {
   rock: [null, 3],
   generator: [null, 3.2],
   console: [null, 1.3],
+  slag: [-6, 2.4],
 };
 
 export const PICKUP_RESPAWN: Record<PickupKind, number> = {

@@ -29,10 +29,14 @@ Browser FPS (UT99 speed + Planetside bases/squads later). Design: `docs/DESIGN.m
 - `npx -y -p playwright@1.63.0 node tools/editor-smoke.mjs` — map designer smoke test: draw/move/resize a box, validate, bot match, save, Play / Watch, export/import (needs dev server; leaves shots/editor-*.png).
 - `npx -y -p playwright@1.63.0 node tools/watch-shot.mjs 25` — phone (touch, landscape) screenshots of the menu and watch mode.
 - `npx -y -p playwright@1.63.0 node tools/shot.mjs shots/x.png "/?autoplay&seed=3" 30` — screenshot a bot's first-person view (SwiftShader, slow).
+- `npx -y -p playwright@1.63.0 node tools/map-shot.mjs <mapId> shots [x,y,z,yawDeg,pitchDeg ...]` — overview shots of an arena from the dev free camera while bots play (default: four high corners + one from above).
 
 ## Arsenal
 All 8 weapons + 4 throwables are in (see docs/DESIGN.md "Arsenal status"). `W` slots in weapons.ts are append-only (slot = number key − 1); `SPAWN_HAS` / `FALLBACK_ORDER` there. Throwables: `T`, `THROWABLES`, `THROW`; `Player.nade/nades/cookT`; `World.mines`, `World.clouds`, `World.hazeBlocks()` (bot sight). All blasts go through `World.blast(pos, kind, owner)` with numbers from `blastOf(kind)`. Pickup kind → weapon / throwable: `PICKUP_WEAPON` / `PICKUP_THROWABLE` in map.ts.
 - `npx -y -p playwright@1.63.0 node tools/arsenal-shot.mjs shots 14` — first-person screenshots of the new viewmodels, rail optics, cooking grenade, Overload white-out, a Haze cloud and Tripmines (pauses the sim and poses the watched frame).
+
+## Maps
+Arenas in `MAPS` (map.ts): Ore Terminal (default), Refinery Yard, Deepcut Station (attack/defend), Smelter Nine (slag pit: box kind `slag`, below `killY`, never a nav node), Railhead. Nav nodes sit on odd coordinates: keep floor-box seams on even lines and give narrow stairs/ledges an odd line inside, or the graph splits (tests/map.test.ts catches it).
 
 ## Menu
 Map picker (stored as `map` in `tethered.settings`; `?map=` overrides it) lists every map in `MAPS` including custom ones; the mode note says Team Deathmatch or Attack/Defend.
