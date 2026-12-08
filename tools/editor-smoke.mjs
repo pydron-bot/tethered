@@ -173,7 +173,7 @@ const ad = () => page.evaluate(() => {
   return { mode: d.mode, stages: d.stages.map((s) => ({ uid: s.uid, pos: s.pos })), gates: d.gates.map((g) => ({ uid: g.uid, opens: g.opens })), sel: [...window.__editor.st.selection], spawns: d.spawns.length };
 });
 const a0 = await ad();
-check(a0.mode === 'assault' && a0.stages.length === 2 && a0.gates.length === 5, `Deepcut opens as attack/defend: ${JSON.stringify(a0)}`);
+check(a0.mode === 'assault' && a0.stages.length === 2 && a0.gates.length >= 5, `Deepcut opens as attack/defend: ${JSON.stringify(a0)}`);
 await page.click('.tabs button[data-tab="stages"]');
 check((await page.$$('.stage-row')).length === 2, 'Stages tab lists both stages');
 await page.keyboard.press('Home');
@@ -202,13 +202,13 @@ await page.mouse.move(bb.x + ex, bb.y + ey, { steps: 5 });
 await page.mouse.up();
 const a2 = await ad();
 const newGate = a2.gates[a2.gates.length - 1];
-check(a2.gates.length === 6 && newGate.opens === a0.stages[1].uid && a2.sel[0] === `gate:${newGate.uid}`, `gate drawn: ${JSON.stringify(a2.gates)}`);
+check(a2.gates.length === a0.gates.length + 1 && newGate.opens === a0.stages[1].uid && a2.sel[0] === `gate:${newGate.uid}`, `gate drawn: ${JSON.stringify(a2.gates)}`);
 await page.click('.tabs button[data-tab="inspect"]');
 await page.selectOption('#tab-inspect select', '0');
-check((await ad()).gates[5].opens === 0, 'gate set to never open');
+check((await ad()).gates[a0.gates.length].opens === 0, 'gate set to never open');
 await page.keyboard.press('v');
 await page.keyboard.press('Delete');
-check((await ad()).gates.length === 5, 'gate removed');
+check((await ad()).gates.length === a0.gates.length, 'gate removed');
 
 // A staging spawn: tick stage 2 for it in the Inspector, then undo.
 [sx, sy] = await toScreen(-106, 0);

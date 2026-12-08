@@ -62,11 +62,15 @@ export function progressLine(a: Assault): { label: string; value: number; state:
   return { label: `${o.name.toUpperCase()} HACK ${Math.floor(a.hack * 100)}%${word}`, value: a.hack, state };
 }
 
-/** The base's state: power, and this stage's spawn tubes and turrets still working ('' when the map has none). */
+/** The base's state: power (generator or relays), and this stage's spawn tubes and turrets still working ('' when the map has none). */
 export function baseLine(a: Assault, viewer: number): string {
   const here = a.systems.filter((s) => s.stages.includes(a.stage));
   const parts: string[] = [];
-  if (a.powerStage >= 0 && (a.genFallen || here.length)) {
+  if (a.relayPowered) {
+    // This stage runs on power relays.
+    if (a.powered) parts.push('<b class="on">POWER ON · RELAY</b>');
+    else parts.push(`<b class="off">POWER OUT</b>${viewer >= 0 && !a.isAttacker(viewer) ? ' · REPAIR THE RELAY' : ''}`);
+  } else if (a.powerStage >= 0 && (a.genFallen || here.length)) {
     if (a.powered) parts.push(a.genFallen ? '<b class="on">POWER REBUILT</b>' : '<b class="on">POWER ON</b>');
     else parts.push(`<b class="off">POWER OUT</b>${viewer >= 0 && !a.isAttacker(viewer) ? ' · REBUILD THE GENERATOR' : ''}`);
   }

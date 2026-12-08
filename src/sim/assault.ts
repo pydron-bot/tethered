@@ -14,7 +14,8 @@
 // every tube of the stage down (or the power out) the defenders fall back to the
 // stage's own defender spawns. Once the generator has fallen the base stays dark
 // unless the defenders rebuild the wreck (and the attackers can knock it out
-// again). The control console isn't taken by the hack alone: the attackers then
+// again), or a later stage runs on its own **power relays** (`relays`): then
+// the base has power while one of that stage's relays stands. The control console isn't taken by the hack alone: the attackers then
 // hold it for `holdTime` while the defenders try to resecure it.
 // Pure sim: no DOM, no three.js.
 
@@ -75,16 +76,29 @@ export interface TurretDef {
   arc?: number;
 }
 
+/**
+ * A power relay: in the stages listed, the base runs on its relays instead of
+ * the generator. While one of them stands, the stage's tubes and turrets have
+ * power; shoot them all out and the base goes dark until one is repaired.
+ */
+export interface RelayDef {
+  name: string;
+  /** The relay (also a solid box of kind `relay` in map.boxes). */
+  box: Box;
+  stages: number[];
+}
+
 export interface AssaultDef {
   stages: StageDef[];
   gates: GateDef[];
   tubes?: TubeDef[];
   turrets?: TurretDef[];
+  relays?: RelayDef[];
 }
 
-export type SystemKind = 'tube' | 'turret';
+export type SystemKind = 'tube' | 'turret' | 'relay';
 
-/** A base system's live state (Assault.systems: the tubes, then the turrets). */
+/** A base system's live state (Assault.systems: the tubes, then the turrets, then the relays). */
 export interface BaseSystem {
   kind: SystemKind;
   name: string;
@@ -146,6 +160,7 @@ export const OBJECTIVES = {
   systems: {
     tubeHealth: 400,
     turretHealth: 450,
+    relayHealth: 700,
     /** Repair per Engineer per second (anyone when roles are off), at most `repairers` at once, after `repairDelay`. */
     repairRate: 40,
     /** A shot-out system comes back online when repaired to this fraction. */
@@ -275,7 +290,7 @@ export class Assault {
   constructor(def: AssaultDef) {
     this.def = def;
     this.gates = def.gates.map((g) => ({ min: { ...g.box.min }, max: { ...g.box.max }, kind: 'door', team: -1, closed: true, pass: 1 }));
-    const sys = (kind: SystemKind, d: TubeDef | TurretDef): BaseSystem => {
+    const sys = (kind: SystemKind, d: TubeDef | TurretDef | RelayDef): BaseSystem => {
       const c = boxCenter(d.box);
       return {
         kind,
@@ -297,7 +312,11 @@ export class Assault {
         refireT: 0,
       };
     };
-    this.systems = [...(def.tubes ?? []).map((t) => sys('tube', t)), ...(def.turrets ?? []).map((t) => sys('turret', t))];
+    this.systems = [
+      ...(def.tubes ?? []).map((t) => sys('tube', t)),
+      ...(def.turrets ?? []).map((t) => sys('turret', t)),
+      ...(def.relays ?? []).map((t) => sys('relay', t)),
+    ];
     this.resetRound(0);
   }
 
@@ -323,8 +342,21 @@ export class Assault {
     return -1;
   }
 
-  /** Does the base have power (tubes and turrets work)? */
+  /** This stage runs on power relays (the generator no longer matters). */
+  get relayPowered(): boolean {
+    for (const s of this.systems) if (s.kind === 'relay' && s.stages.includes(this.stage)) return true;
+    return false;
+  }
+
+  /** Does the base have power (tubes and turrets work)? A relay stage: while one of its relays stands. */
   get powered(): boolean {
+    let relays = false;
+    for (const s of this.systems) {
+      if (s.kind !== 'relay' || !s.stages.includes(this.stage)) continue;
+      if (!s.down) return true;
+      relays = true;
+    }
+    if (relays) return false;
     return this.powerStage < 0 || this.powerOn;
   }
 
@@ -355,7 +387,7 @@ export class Assault {
 
   /** Is this base system working right now (standing, powered, in one of its stages)? */
   systemActive(s: BaseSystem): boolean {
-    return this.phase === 'play' && !s.down && this.powered && s.stages.includes(this.stage);
+    return this.phase === 'play' && !s.down && (s.kind === 'relay' || this.powered) && s.stages.includes(this.stage);
   }
 
   /** Defenders: the live tubes of this stage, else the stage's own (fallback) spawns. */
@@ -377,6 +409,8 @@ export class Assault {
   shootable(team: number): Box | null {
     if (this.phase !== 'play' || team !== this.attackers || this.stage >= this.def.stages.length) return null;
     const g = this.powerStage;
+    // On relay power the generator's wreck is just scenery.
+    if (g < this.stage && this.relayPowered) return null;
     return g >= 0 && this.genHealth > 0 ? this.def.stages[g].objective.box : null;
   }
 
@@ -426,8 +460,10 @@ export class Assault {
       s.health = 0;
       s.target = -1;
       if (!s.down) {
+        const wasPowered = this.powered;
         s.down = true;
         this.emit(w, 'sysDown', this.systems.indexOf(s));
+        if (wasPowered && !this.powered) this.emit(w, 'powerDown', this.systems.indexOf(s));
       }
     }
   }
@@ -473,6 +509,7 @@ export class Assault {
   private stepPower(w: World, dt: number): void {
     const g = this.powerStage;
     if (g < 0 || this.genHealth >= this.genMax || w.time - this.genHitT < OBJECTIVES.repairDelay) return;
+    if (g < this.stage && this.relayPowered) return;
     // Engineers count extra (roles.ts).
     const n = this.repairers(w, this.def.stages[g].objective.box, ROLE_TUNING.engineerRepair, 1);
     if (!n) return;
@@ -492,8 +529,10 @@ export class Assault {
       if (!n) return;
       s.health = Math.min(s.max, s.health + S.repairRate * n * dt);
       if (s.down && s.health >= S.onlineAt * s.max) {
+        const wasPowered = this.powered;
         s.down = false;
         this.emit(w, 'sysUp', i);
+        if (!wasPowered && this.powered) this.emit(w, 'powerUp', i);
       }
     });
   }
@@ -638,7 +677,7 @@ export class Assault {
     }
     const S = OBJECTIVES.systems;
     for (const s of this.systems) {
-      s.max = s.kind === 'tube' ? S.tubeHealth : S.turretHealth;
+      s.max = s.kind === 'tube' ? S.tubeHealth : s.kind === 'relay' ? S.relayHealth : S.turretHealth;
       s.health = s.max;
       s.down = false;
       s.hitT = -99;

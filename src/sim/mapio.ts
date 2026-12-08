@@ -28,6 +28,7 @@ const BOX_KIND_SET: Record<BoxKind, true> = {
   console: true,
   tube: true,
   turret: true,
+  relay: true,
   slag: true,
 };
 const PICKUP_KIND_SET: Record<PickupKind, true> = {
@@ -271,7 +272,7 @@ function parseAssault(v: unknown): AssaultDef {
     if (!Number.isInteger(opensAt) || opensAt < 0) throw new MapFormatError(`${p}.opensAt`, 'expected a stage number');
     return { box: boxOf(raw.box, `${p}.box`), opensAt };
   });
-  // Base systems (optional): spawn tubes and turrets, each with the stages it works in.
+  // Base systems (optional): spawn tubes, turrets and power relays, each with the stages it works in.
   const stageList = (raw: unknown, p: string): number[] => {
     const list = arr(raw, p, 16, true).map((x, k) => num(x, `${p}[${k}]`));
     if (!list.every((x) => Number.isInteger(x) && x >= 0)) throw new MapFormatError(p, 'expected stage numbers');
@@ -297,6 +298,13 @@ function parseAssault(v: unknown): AssaultDef {
         t.arc = arc;
       }
       return t;
+    });
+  }
+  if (v.relays !== undefined) {
+    out.relays = arr(v.relays, 'assault.relays', 16, true).map((raw, i) => {
+      const p = `assault.relays[${i}]`;
+      if (!isObj(raw)) throw new MapFormatError(p, 'expected {name, box, stages}');
+      return { name: named(raw, `Relay ${i + 1}`), box: boxOf(raw.box, `${p}.box`), stages: stageList(raw.stages, `${p}.stages`) };
     });
   }
   return out;
@@ -372,6 +380,7 @@ export function mapToJSON(map: GameMap): string {
       parts.push(`    "tubes": ${lines(tubes, '      ')}`);
     }
     if (a.turrets) parts.push(`    "turrets": ${lines(a.turrets.map((t) => `{"name":${j(t.name)},"box":{${boxs(t.box)}},"stages":${j(t.stages)}${t.arc !== undefined ? `,"arc":${j(t.arc)}` : ''}}`), '      ')}`);
+    if (a.relays) parts.push(`    "relays": ${lines(a.relays.map((t) => `{"name":${j(t.name)},"box":{${boxs(t.box)}},"stages":${j(t.stages)}}`), '      ')}`);
     out.push(`  "assault": {\n${parts.join(',\n')}\n  }`);
   }
   return `{\n${out.join(',\n')}\n}\n`;

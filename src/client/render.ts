@@ -334,7 +334,7 @@ export class Renderer {
         this.addLevel(ring);
       }
     });
-    // Base systems: spawn tubes get a glowing band and cap, turrets a gun head that tracks its target.
+    // Base systems: spawn tubes get a glowing band and cap, turrets a gun head that tracks its target, relays coils and a crown.
     const dark = new THREE.MeshStandardMaterial({ color: 0x2b2e33, metalness: 0.5, roughness: 0.55 });
     const barrel = new THREE.MeshStandardMaterial({ color: 0x15171a, metalness: 0.7, roughness: 0.35 });
     for (const sys of a.systems) {
@@ -352,6 +352,36 @@ export class Renderer {
         this.addLevel(band);
         this.addLevel(cap);
         this.objs.systems.push({ light, head: null, c });
+      } else if (sys.kind === 'relay') {
+        // A power relay: glowing coil strips down its faces, an insulator stack and a lit crown on top.
+        const parts: THREE.Mesh[] = [];
+        for (const [dx, dz, sw, sd] of [
+          [0, d / 2 + 0.03, 0.18, 0.06],
+          [0, -d / 2 - 0.03, 0.18, 0.06],
+          [w / 2 + 0.03, 0, 0.06, 0.18],
+          [-w / 2 - 0.03, 0, 0.06, 0.18],
+        ]) {
+          for (const off of [-0.5, 0.5]) {
+            const strip = new THREE.Mesh(new THREE.BoxGeometry(sw, (b.max.y - b.min.y) * 0.7, sd), light);
+            strip.position.set(c.x + dx + (dz !== 0 ? off * w * 0.5 : 0), b.min.y + (b.max.y - b.min.y) * 0.45, c.z + dz + (dx !== 0 ? off * d * 0.5 : 0));
+            parts.push(strip);
+          }
+        }
+        for (let k = 0; k < 3; k++) {
+          const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.32 - k * 0.05, 0.36 - k * 0.05, 0.16, 14), dark);
+          disc.position.set(c.x, b.max.y + 0.1 + k * 0.24, c.z);
+          disc.castShadow = true;
+          parts.push(disc);
+        }
+        const crown = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.06, 8, 20), light);
+        crown.rotation.x = Math.PI / 2;
+        crown.position.set(c.x, b.max.y + 0.82, c.z);
+        parts.push(crown);
+        for (const m of parts) {
+          if (m.material === light) m.userData.noAO = true;
+          this.addLevel(m);
+        }
+        this.objs.systems.push({ light, head: null, c: new THREE.Vector3(c.x, b.max.y + 0.8, c.z) });
       } else {
         const head = new THREE.Group();
         head.position.set(sys.head.x, sys.head.y, sys.head.z);
@@ -793,6 +823,7 @@ export class Renderer {
         case 'console':
         case 'tube':
         case 'turret':
+        case 'relay':
           // Drawn as live objective props (buildObjectives); the collision box stays plain underneath.
           mats = side(haz, pillarMat);
           break;

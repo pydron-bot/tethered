@@ -41,7 +41,7 @@ describe('attack/defend in the map designer', () => {
     const d = docFromMap(m);
     expect(d.mode).toBe('assault');
     expect(d.stages.map((s) => s.name)).toEqual(['Courtyard', 'Control hall']);
-    expect(d.gates.length).toBe(5);
+    expect(d.gates.length).toBe(7);
     // Objectives are the map's own generator / console boxes, not copies.
     expect(d.boxes.find((b) => b.uid === d.stages[0].box)?.kind).toBe('generator');
     expect(d.boxes.find((b) => b.uid === d.stages[1].box)?.kind).toBe('console');
@@ -51,8 +51,12 @@ describe('attack/defend in the map designer', () => {
     // Tubes and turrets are the map's own boxes, named; tube spawns are the defender spawns next to them.
     expect(d.boxes.filter((b) => b.kind === 'tube').map((b) => b.name)).toEqual(['North tube', 'South tube', 'North gallery tube', 'South gallery tube']);
     expect(d.boxes.filter((b) => b.kind === 'turret').length).toBe(4);
-    expect(d.gates.filter((g) => g.opens === 0).length).toBe(2);
-    expect(d.gates.filter((g) => g.opens === d.stages[1].uid).length).toBe(3);
+    // The power relay is the map's own box; it powers stage 2, its default (after the generator), so no list of its own.
+    const relay = d.boxes.find((b) => b.kind === 'relay')!;
+    expect(relay.name).toBe('Power relay');
+    expect(relay.stages).toBeUndefined();
+    expect(d.gates.filter((g) => g.opens === 0).length).toBe(3);
+    expect(d.gates.filter((g) => g.opens === d.stages[1].uid).length).toBe(4);
     expect(mapToJSON(buildMap(d).map)).toBe(mapToJSON(m));
   });
 

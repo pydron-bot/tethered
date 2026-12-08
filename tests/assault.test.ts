@@ -320,6 +320,49 @@ describe('base systems (spawn tubes, turrets, power)', () => {
     expect(w.score[0]).toBe(1);
   });
 
+  it('relay power: a later stage runs on its relays; shot out, the base goes dark; repaired, it comes back', () => {
+    const m = systemsMap();
+    const rb = box(36, 0, -12, 38, 2, -10);
+    m.boxes.push({ ...rb, kind: 'relay', team: -1 });
+    m.assault!.relays = [{ name: 'Relay', box: rb, stages: [1] }];
+    const w = new World(m, { seed: 1 });
+    const atk = w.addPlayer('A', 0, false);
+    const def = w.addPlayer('D', 1, false);
+    const ev: string[] = [];
+    const run = (ticks: number) => {
+      for (let i = 0; i < ticks; i++) {
+        w.step([idleInput(atk.yaw, atk.pitch), idleInput(def.yaw, def.pitch)]);
+        for (const e of w.events) if (e.type === 'assault') ev.push(e.what);
+      }
+    };
+    run(1);
+    const a = w.assault!;
+    const relay = a.systems.find((s) => s.kind === 'relay')!;
+    const tur = a.systems.find((s) => s.kind === 'turret')!;
+    expect(a.relayPowered).toBe(false);
+    // The generator falls: stage 2 has its own power.
+    a.genHealth = 1;
+    a.damageGen(w, atk, 10, 'shot', { x: 10, y: 1, z: 0 });
+    expect(a.stage).toBe(1);
+    expect(a.relayPowered).toBe(true);
+    expect(a.powered).toBe(true);
+    expect(a.systemActive(tur)).toBe(true);
+    expect(a.shootable(atk.team)).toBeNull();
+    // Shoot the relay out: dark.
+    a.damageSystem(w, relay, atk, relay.max + 1, 'shot', { x: 37, y: 1, z: -11 });
+    expect(relay.down).toBe(true);
+    expect(a.powered).toBe(false);
+    expect(a.systemActive(tur)).toBe(false);
+    expect(w.events.some((e) => e.type === 'assault' && e.what === 'powerDown')).toBe(true);
+    // A defender repairs it: power's back.
+    atk.pos = { x: -30, y: 0, z: 30 };
+    def.pos = { x: 37, y: 0, z: -8.5 };
+    run(Math.round((OBJECTIVES.repairDelay + (OBJECTIVES.systems.onlineAt * relay.max) / OBJECTIVES.systems.repairRate + 0.5) / TICK));
+    expect(relay.down).toBe(false);
+    expect(a.powered).toBe(true);
+    expect(ev).toContain('powerUp');
+  });
+
   it('hold: defenders resecure a hacked console; attackers in the zone wind it back; overtime plays on', () => {
     const { w, a, atk, def, run } = sysSetup();
     a.genHealth = 1;
@@ -388,6 +431,13 @@ describe('Deepcut Station (attack/defend)', () => {
       for (const t of a.tubes ?? []) {
         if (!t.stages.includes(si)) continue;
         for (const sp of t.spawns) expect(findPath(nav, nearestNode(nav, sp.pos), obj), `stage ${si} ${t.name} ${sp.pos.x},${sp.pos.z}`).not.toBeNull();
+      }
+      // Power relays: attackers can get at them through the gates as they are, defenders can repair them.
+      for (const r of a.relays ?? []) {
+        if (!r.stages.includes(si)) continue;
+        const rn = nearestNode(nav, { x: (r.box.min.x + r.box.max.x) / 2, y: 0, z: r.box.max.z + 1 });
+        expect(findPath(nav, nearestNode(nav, st.attackSpawns[0].pos), rn, undefined, closed), `stage ${si} attackers to ${r.name}`).not.toBeNull();
+        expect(findPath(nav, nearestNode(nav, st.defendSpawns[0].pos), rn), `stage ${si} defenders to ${r.name}`).not.toBeNull();
       }
       // The defenders' rear yard stays shut to attackers.
       expect(findPath(nav, nearestNode(nav, st.attackSpawns[0].pos), nearestNode(nav, { x: 80, y: 0, z: 0 }), undefined, closed)).toBeNull();

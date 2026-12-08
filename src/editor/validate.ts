@@ -5,7 +5,7 @@ import { boxDistXZ } from '../sim/assault.ts';
 import type { GameMap } from '../sim/map.ts';
 import { distXZ, type V3 } from '../sim/math.ts';
 import { buildNav, findPath, markGates, nearestNode, type NavGraph } from '../sim/nav.ts';
-import { isObjectiveKind, spawnTube, stageBox, stageSpawns, TUBE_REACH, type Built, type EditorDoc } from './doc.ts';
+import { isObjectiveKind, relayDefaultStages, spawnTube, stageBox, stageSpawns, TUBE_REACH, type Built, type EditorDoc } from './doc.ts';
 import { bodyBox, Collider, HEIGHT } from '../sim/physics.ts';
 import { padFlight } from './geom.ts';
 import { checkSymmetry, type Flip } from './symmetry.ts';
@@ -268,13 +268,19 @@ export function stageChecks(d: EditorDoc, built: Built): Issue[] {
   }
   // Base systems: a tube needs defender spawns next to it; a turret needs a stage to fight in.
   d.boxes.forEach((b) => {
-    if (b.kind !== 'tube' && b.kind !== 'turret') return;
+    if (b.kind !== 'tube' && b.kind !== 'turret' && b.kind !== 'relay') return;
     const c = { x: (b.min.x + b.max.x) / 2, y: b.max.y, z: (b.min.z + b.max.z) / 2 };
     const index = built.boxes.findIndex((r) => r.uid === b.uid);
     const ref = index >= 0 ? { type: 'box' as const, index } : undefined;
     if (b.kind === 'tube' && !d.spawns.some((p) => spawnTube(d, p) === b))
       out.push({ sev: 'warn', code: 'tube-nospawn', msg: `Spawn tube ${at(c)} has no defender spawns within ${TUBE_REACH} m: it does nothing`, pos: c, ref });
     if (b.kind === 'turret' && b.stages && !b.stages.length) out.push({ sev: 'warn', code: 'turret-nostage', msg: `Turret ${at(c)} fights in no stage`, pos: c, ref });
+    if (b.kind === 'relay') {
+      const uids = b.stages ?? relayDefaultStages(d);
+      if (!uids.length) out.push({ sev: 'warn', code: 'relay-nostage', msg: `Power relay ${at(c)} powers no stage`, pos: c, ref });
+      const gen = d.stages.findIndex((sg) => uids.includes(sg.uid) && stageBox(d, sg)?.kind === 'generator');
+      if (gen >= 0) out.push({ sev: 'info', code: 'relay-genstage', msg: `Power relay ${at(c)} powers stage ${gen + 1}, a generator stage: there the base runs on the relay, not the generator`, pos: c, ref });
+    }
   });
   // A stage whose every defender spawn is at a tube has no fallback: with the tubes down they spawn at the tubes anyway.
   d.stages.forEach((sg, si) => {

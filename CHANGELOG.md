@@ -7,16 +7,19 @@ that the top entry matches `package.json`.
 
 Entry format: `## x.y.z — YYYY-MM-DD — Title`, then `- ` bullet lines (plain text, `**bold**` allowed).
 
-## 0.23.0 — 2026-12-08 — Base defences, the console hold, easier bots
+## 0.23.0 — 2026-12-08 — Base defences, the console hold, Deepcut rework, easier bots
 
 - **Spawn tubes.** On Deepcut Station the defenders re-tether at spawn tubes beside the courtyard, then in the control hall's galleries. Shoot the tubes out and they have to fall back to the rear yard: a long run back. Explosives and EMP chew through them.
 - **Base turrets** guard the approach: two on the outer wall, then two by the console dais. They track attackers in front of them and open up after a beat. They can't turn round, so get past one and it's blind. Shoot them out (BASE TURRET in the kill feed when one gets you).
 - **Engineers repair them.** A shot-out tube or turret comes back online once a defending Engineer has patched it half way. With roles off, anyone can repair.
-- **The generator powers the base.** When it falls, the tubes and turrets go dark. Defenders can rebuild the wreck to bring the power back, and attackers can shoot it down again to cut it. That doesn't undo the stage, but it brings the guns and the forward spawns back.
+- **The generator powers the courtyard.** When it falls, the courtyard's tubes and turrets go dark.
 - **Hack, then hold.** Finishing the hack doesn't win the console any more. Attackers have to hold it for 20 seconds. Defenders standing alone on it resecure it (12 seconds), and that wipes the hack. While it's held the round goes into overtime instead of ending at 0:00, and defenders take longer to re-tether. The hack itself is quicker (10 seconds).
 - The objective panel shows the base's power and how many tubes and turrets are still standing, with banners and alarms when they go down or come back.
+- **Deepcut's control hall has its own power.** Once the generator falls, the hall runs on a **power relay** in the north side yard behind it. While the relay stands, defenders spawn at tubes in the hall's galleries and two turrets guard the console dais. Slip through the new service door in the courtyard's north-east corner and shoot it out, and the hall goes dark: no gallery spawns, no turrets. Defending Engineers can repair it.
+- **Shorter walk to the console.** After the generator falls, attackers now re-tether in the courtyard round its wreck, not back at the outer wall.
+- **Flank corridors.** New gaps at the far north and south ends of the outer wall lead into walled lanes along the edge of the courtyard. They come out near the spawn tubes, out of the wall turrets' sight.
 - **Bots are easier.** Easy and Normal bots react later, aim worse, take longer to notice you and go for the head far less. Hard bots are a notch gentler too. Bots shoot the tubes and turrets in front of them, and Engineers repair them.
-- **Map designer:** new box kinds for spawn tubes and turrets (name them, and pick the stages a turret fights in). A tube serves the defender spawns within 6 m. Validate warns about tubes with no spawns and stages with no fallback. Fixed the plan view crashing on maps with Rail, Mortar or throwable pickups.
+- **Map designer:** new box kinds for spawn tubes, turrets and power relays (name them, and pick the stages a turret fights in or a relay powers). A tube serves the defender spawns within 6 m. A stage with no relay keeps running on its generator after it falls: defenders can rebuild the wreck to bring the power back, and attackers can shoot it down again. Validate warns about tubes with no spawns and stages with no fallback. Fixed the plan view crashing on maps with Rail, Mortar or throwable pickups.
 
 ## 0.22.0 — 2026-12-08 — Vehicles: the Runner
 

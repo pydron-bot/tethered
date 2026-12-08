@@ -8,7 +8,7 @@
 // Pure data + functions (no DOM), so it's unit-tested in Node.
 
 import type { BoxKind, GameMap, JumpPad, MapBox, PickupDef, PickupKind, SpawnPoint } from '../sim/map.ts';
-import type { AssaultDef, ObjectiveKind, TubeDef, TurretDef } from '../sim/assault.ts';
+import type { AssaultDef, ObjectiveKind, TubeDef, TurretDef, RelayDef } from '../sim/assault.ts';
 import type { Box, V3 } from '../sim/math.ts';
 import { boxKey, flipMapBox, flipPad, flipPickup, flipPoint, flipTeam, flipYaw, pairUp, padKey, pickupKey, pointKey, spawnKey, type Flip } from './symmetry.ts';
 
@@ -17,9 +17,9 @@ export const ENT_TYPES: EntType[] = ['box', 'spawn', 'pickup', 'pad', 'lamp', 'g
 
 export interface EBox extends MapBox {
   uid: number;
-  /** Attack/defend turret boxes: uids of the stages it fights in (undefined: every stage). */
+  /** Attack/defend turret boxes: uids of the stages it fights in (undefined: every stage); relay boxes: the stages it powers (undefined: `relayDefaultStages`). */
   stages?: number[];
-  /** Attack/defend tube / turret boxes: the name the HUD uses ("North tube"). */
+  /** Attack/defend tube / turret / relay boxes: the name the HUD uses ("North tube"). */
   name?: string;
 }
 
@@ -30,6 +30,16 @@ export const TUBE_REACH = 6;
 export function tubeReach(p: V3, b: Box): number {
   if (p.y < b.min.y - 3 || p.y > b.max.y + 3) return Infinity;
   return Math.hypot(Math.max(b.min.x - p.x, 0, p.x - b.max.x), Math.max(b.min.z - p.z, 0, p.z - b.max.z));
+}
+
+/**
+ * A relay box with no stage list of its own powers the stages after the first
+ * generator stage (the base runs on the generator until it falls); every stage
+ * when no stage has a generator.
+ */
+export function relayDefaultStages(d: EditorDoc): number[] {
+  const g = d.stages.findIndex((s) => stageBox(d, s)?.kind === 'generator');
+  return d.stages.filter((_s, i) => g < 0 || i > g).map((s) => s.uid);
 }
 
 /** The tube box a defender spawn belongs to (the nearest within TUBE_REACH), or undefined. */
@@ -261,8 +271,10 @@ export function buildAssault(d: EditorDoc): AssaultDef | null {
   }
   const tubes: TubeDef[] = [];
   const turrets: TurretDef[] = [];
+  const relays: RelayDef[] = [];
   let nTube = 0;
   let nTurret = 0;
+  let nRelay = 0;
   for (const b of d.boxes) {
     const box: Box = { min: { ...b.min }, max: { ...b.max } };
     if (b.kind === 'tube') {
@@ -274,6 +286,9 @@ export function buildAssault(d: EditorDoc): AssaultDef | null {
     } else if (b.kind === 'turret') {
       nTurret++;
       turrets.push({ name: b.name ?? `Turret ${nTurret}`, box, stages: b.stages ? stageIndex(b.stages) : d.stages.map((_s, i) => i) });
+    } else if (b.kind === 'relay') {
+      nRelay++;
+      relays.push({ name: b.name ?? (nRelay > 1 ? `Power relay ${nRelay}` : 'Power relay'), box, stages: stageIndex(b.stages ?? relayDefaultStages(d)) });
     }
   }
   const out: AssaultDef = {
@@ -303,6 +318,7 @@ export function buildAssault(d: EditorDoc): AssaultDef | null {
   };
   if (tubes.length) out.tubes = tubes;
   if (turrets.length) out.turrets = turrets;
+  if (relays.length) out.relays = relays;
   return out;
 }
 
@@ -434,8 +450,8 @@ function assaultIntoDoc(d: EditorDoc, a: AssaultDef): void {
     });
   }
   for (const g of a.gates) d.gates.push({ uid: d.nextUid++, min: { ...g.box.min }, max: { ...g.box.max }, opens: d.stages[g.opensAt]?.uid ?? 0 });
-  // Base systems: tube and turret boxes (added if the map lacks them), tube spawns in the tube's stages.
-  const sysBox = (kind: 'tube' | 'turret', box: Box): EBox => {
+  // Base systems: tube, turret and relay boxes (added if the map lacks them), tube spawns in the tube's stages.
+  const sysBox = (kind: 'tube' | 'turret' | 'relay', box: Box): EBox => {
     let b = d.boxes.find((x) => x.kind === kind && sameBox(x, box));
     if (!b) {
       b = { uid: d.nextUid++, kind, team: -1, min: { ...box.min }, max: { ...box.max } };
@@ -461,6 +477,13 @@ function assaultIntoDoc(d: EditorDoc, a: AssaultDef): void {
     const b = sysBox('turret', t.box);
     b.name = t.name;
     if (t.stages.length !== a.stages.length || t.stages.some((s, i) => s !== i)) b.stages = uidsOf(t.stages);
+  }
+  for (const r of a.relays ?? []) {
+    const b = sysBox('relay', r.box);
+    b.name = r.name;
+    const uids = uidsOf(r.stages);
+    const def = relayDefaultStages(d);
+    if (uids.length !== def.length || uids.some((u, i) => u !== def[i])) b.stages = uids;
   }
 }
 
@@ -718,6 +741,7 @@ export const KIND_HEIGHTS: Record<BoxKind, [number | null, number]> = {
   console: [null, 1.3],
   tube: [null, 2.8],
   turret: [null, 1.3],
+  relay: [null, 2.4],
   slag: [-6, 2.4],
 };
 

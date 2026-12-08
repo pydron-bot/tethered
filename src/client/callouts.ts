@@ -341,12 +341,14 @@ export class Callouts {
         break;
       case 'sysDown': {
         const s = a.systems[e.sys];
+        // A relay that takes the power with it gets the power banner instead.
+        if (s?.kind === 'relay' && !a.powered) break;
         if (s) this.queueBanner(`${s.name.toUpperCase()} DESTROYED${s.kind === 'tube' && !a.systems.some((x) => x.kind === 'tube' && a.systemActive(x)) && a.systems.some((x) => x.kind === 'tube' && x.stages.includes(a.stage)) ? ' · DEFENDERS FALL BACK' : ''}`);
         break;
       }
       case 'sysUp': {
         const s = a.systems[e.sys];
-        if (s && !attacking) this.queueBanner(`${s.name.toUpperCase()} BACK ONLINE`);
+        if (s && !attacking && !(s.kind === 'relay' && a.powered)) this.queueBanner(`${s.name.toUpperCase()} BACK ONLINE`);
         break;
       }
       case 'powerDown':

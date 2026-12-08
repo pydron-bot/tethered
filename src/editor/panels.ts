@@ -27,6 +27,7 @@ import {
   type EPickup,
   type ESpawn,
   type EStage,
+  relayDefaultStages,
   spawnTube,
   TUBE_REACH,
 } from './doc.ts';
@@ -98,12 +99,14 @@ const stageLabel = (d: EditorDoc, uid: number) => {
  * A row of stage toggles for some spawns (or turret boxes): on when every one of them serves that stage.
  * `allByDefault`: no stage list means every stage (turrets).
  */
-function stageToggles(st: EditorState, keys: EntKey[], allByDefault = false): HTMLElement {
+function stageToggles(st: EditorState, keys: EntKey[], byDefault: boolean | ((d: EditorDoc) => number[]) = false): HTMLElement {
   const d = st.doc;
   const wrap = el('div', 'stage-toggles');
   type Staged = { stages?: number[] };
+  /** The stage uids an entity with no list of its own is in. */
+  const defaults = (x: EditorDoc): number[] => (typeof byDefault === 'function' ? byDefault(x) : byDefault ? x.stages.map((s) => s.uid) : []);
   const spawns = keys.map((k) => findEnt(d, k) as Staged | undefined).filter((x): x is Staged => !!x);
-  const has = (p: Staged, uid: number) => (p.stages === undefined && allByDefault) || !!p.stages?.includes(uid);
+  const has = (p: Staged, uid: number) => (p.stages ?? defaults(d)).includes(uid);
   d.stages.forEach((sg, i) => {
     const all = spawns.every((p) => has(p, sg.uid));
     const some = spawns.some((p) => has(p, sg.uid));
@@ -117,7 +120,7 @@ function stageToggles(st: EditorState, keys: EntKey[], allByDefault = false): HT
         for (const k of keys) {
           const p = findEnt(x, k) as Staged | undefined;
           if (!p) continue;
-          const set = new Set(p.stages ?? (allByDefault ? x.stages.map((s) => s.uid) : []));
+          const set = new Set(p.stages ?? defaults(x));
           if (cb.checked) set.add(sg.uid);
           else set.delete(sg.uid);
           // Keep doc order so the built spawn lists are stable.
@@ -302,12 +305,12 @@ export function renderInspector(root: HTMLElement, st: EditorState, hooks: Panel
         });
         root.append(el('div', 'note', `A ${b.kind} that no stage uses yet.`), btn);
       }
-      if (b.kind === 'tube' || b.kind === 'turret') {
+      if (b.kind === 'tube' || b.kind === 'turret' || b.kind === 'relay') {
         const kv2 = el('div', 'kv');
         const name = document.createElement('input');
         name.type = 'text';
         name.maxLength = 40;
-        name.placeholder = b.kind === 'tube' ? 'Tube' : 'Turret';
+        name.placeholder = b.kind === 'tube' ? 'Tube' : b.kind === 'relay' ? 'Power relay' : 'Turret';
         name.value = b.name ?? '';
         name.addEventListener('change', () => st.change((d) => ((findEnt(d, key) as EBox).name = name.value.trim() || undefined)));
         kv2.append(el('span', '', 'Name'), name);
@@ -325,6 +328,10 @@ export function renderInspector(root: HTMLElement, st: EditorState, hooks: Panel
         root.append(el('div', 'label', 'Fights in stages'));
         root.append(stageToggles(st, [key], true));
         root.append(el('div', 'note', 'Base turret: fires on attackers in front of it (facing the attackers\' spawns of its first stage) while it has power. Attackers shoot it out; defending Engineers repair it.'));
+      } else if (b.kind === 'relay') {
+        root.append(el('div', 'label', 'Powers stages'));
+        root.append(stageToggles(st, [key], relayDefaultStages));
+        root.append(el('div', 'note', 'Power relay: in its stages the base runs on relays instead of the generator. While one stands, that stage\'s tubes and turrets work; attackers shoot them all out to black the base out, defending Engineers repair them.'));
       }
     }
   } else if (type === 'spawn') {

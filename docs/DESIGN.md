@@ -521,6 +521,34 @@ Two Planetside ideas, in `src/sim/assault.ts` (tuning `OBJECTIVES.systems`,
   out per match. With the old (harder) Normal bots it was ~40% / ~9%: tough
   defenders plus the hold made stage 2 too hard; the easier bots bring it back.
 
+### Deepcut stage rework (2026-12-08, v0.23.0)
+
+Going over the stages showed three problems: the stage-2 tubes and turrets ran
+on the stage-1 generator, so they were dark from the moment their stage began
+(bots never rebuilt it); stage 2's run-backs were lopsided (attackers ~65 m from
+a relay inside the outer wall, defenders ~25 m from the rear yard); and every
+route to the courtyard tubes went past the generator, so tubes were shot out
+0.4 times a match. Fixes:
+- **Power relays** (`AssaultDef.relays`, box kind `relay`, 700 HP): a stage a
+  relay lists runs on relays, not the generator. Deepcut's sits in the hall's
+  north side yard, against its outer wall. Attackers reach it through a
+  **service door** in the courtyard's east wall (z 34..38, a gate that opens at
+  stage 2); defenders come round from the rear yard through a **defenders-only
+  gate** in the wall that now fences the side yard off from their spawn.
+  Attacker flankers weigh it ×0.45 (strongly preferred), defending Engineers
+  ×0.6; the generator rebuilder skips relay stages.
+- **Forward spawn** for stage 2 moved from inside the outer wall into the
+  courtyard round the fallen generator (~50 m from the console). At ~35 m (just
+  short of the hall) stage 2 fell in 70% of the rounds that reached it: too easy.
+- **Flank corridors:** gaps at both far ends of the outer wall (z ±34..38, outside
+  the wall turrets' arcs) lead into walled lanes along the boundary (x -18..12)
+  that come out 15 m from the courtyard tubes. The south walkway stairs moved to
+  z -32..-29 to make room.
+- Balance (`npm run batch -- 16 600 deepcut`, Normal bots): seeds 1–16 went from
+  generator 56% / console 19% (33% of rounds that reached it) to 56% / 25% (44%);
+  seeds 100–115: 53% / 28%. Tubes shot out 0.4 → 0.9–1.6 a match; relay power cut
+  ~1 a match and restored 0.2–0.7.
+
 ### Bot difficulty (2026-12-08, v0.23.0)
 
 Players found bots too hard, so `BOT_DIFF` came down. Bot vs bot

@@ -1028,9 +1028,9 @@ export class Bot {
   }
 
   /**
-   * Base systems. Attackers on the loose go after working turrets, then spawn
-   * tubes. Defending Engineers fix shot-up ones, and a loose Engineer rebuilds
-   * a fallen generator to get the power back.
+   * Base systems. Attackers on the loose go after the power relay, working
+   * turrets, then spawn tubes. Defending Engineers fix shot-up ones, and a loose
+   * Engineer rebuilds a fallen generator to get the power back (not on relay power).
    */
   private systemGoal(): { kind: GoalKind; pos: V3 } | null {
     const w = this.world;
@@ -1054,7 +1054,8 @@ export class Bot {
         const c = boxCenter(s.box);
         // Past a turret (on its blind side): leave it, go for the tubes.
         if (s.kind === 'turret' && Math.abs(wrapAngle(anglesFromDir(sub(me.pos, s.head)).yaw - s.rest)) > s.arc) continue;
-        const d = distXZ(me.pos, c) * (s.kind === 'turret' ? 0.7 : 1);
+        // The power relay is worth the detour: it shuts the stage's tubes and turrets down.
+        const d = distXZ(me.pos, c) * (s.kind === 'turret' ? 0.7 : s.kind === 'relay' ? 0.45 : 1);
         if (d < bestD && this.reachable(c)) {
           best = s;
           bestD = d;
@@ -1073,7 +1074,7 @@ export class Bot {
       if (s.health >= s.max * 0.95 || (!s.down && w.time - s.hitT < OBJECTIVES.repairDelay)) continue;
       // Only ones that still matter this round.
       if (!s.stages.some((k) => k >= a.stage)) continue;
-      const d = distXZ(me.pos, boxCenter(s.box)) * (s.down ? 0.8 : 1);
+      const d = distXZ(me.pos, boxCenter(s.box)) * (s.down ? 0.8 : 1) * (s.kind === 'relay' ? 0.6 : 1);
       if (d < bestD) {
         best = s;
         bestD = d;
@@ -1086,7 +1087,7 @@ export class Bot {
     }
     // The generator has fallen and the base is dark: one Engineer (the first one alive) goes to rebuild it.
     const rebuilder = w.players.find((p) => p.alive && p.bot && p.team === me.team && (!w.settings.roles || p.role === Role.Engineer));
-    if (rebuilder === me && a.genFallen && (!a.powerOn || a.genHealth < a.genMax * 0.7)) {
+    if (rebuilder === me && a.genFallen && !a.relayPowered && (!a.powerOn || a.genHealth < a.genMax * 0.7)) {
       const b = a.def.stages[a.powerStage].objective.box;
       const spot = keep(null, () => this.repairSpot(b));
       return spot ? { kind: 'contest', pos: spot } : null;
@@ -1164,7 +1165,7 @@ export class Bot {
 
   /**
    * Attackers: something of the base to shoot when nobody's in sight: a working
-   * turret (the one shooting at us first), the generator, a working spawn tube;
+   * turret (the one shooting at us first), a power relay, the generator, a working spawn tube;
    * dead-power ones only up close. A point on it in range with a clear shot, else null.
    */
   private findGenAim(): V3 | null {
@@ -1181,7 +1182,7 @@ export class Bot {
       const r = Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) * 0.4;
       // A turret only matters from inside its field of fire (behind it, it's no threat).
       const facing = s.kind !== 'turret' || Math.abs(wrapAngle(anglesFromDir(sub(eye, s.head)).yaw - s.rest)) <= s.arc;
-      if (a.systemActive(s) && facing) cands.push({ box: s.box, range: s.kind === 'turret' ? 36 : 30, r, pri: s.kind === 'turret' ? (s.target === me.id ? 4 : 3) : 2 });
+      if (a.systemActive(s) && facing) cands.push({ box: s.box, range: s.kind === 'turret' ? 36 : 30, r, pri: s.kind === 'turret' ? (s.target === me.id ? 4 : 3) : s.kind === 'relay' ? 3.6 : 2 });
       else cands.push({ box: s.box, range: 12, r, pri: 0 });
     }
     if (!cands.length) return null;
