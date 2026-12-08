@@ -32,6 +32,7 @@ import { Rng } from './rng.ts';
 import { BLADE, HYDRA, MORTAR, PISTOL, RAIL, T, THROW, W, WEAPONS } from './weapons.ts';
 import { Dodge, idleInput, SENTRY_HEAD, type Input, type Mine, type Player, type Sentry, type World } from './world.ts';
 import { Role, ROLE_TUNING, ROLES } from './roles.ts';
+import { forwardOf, tuningOf, type Vehicle } from './vehicles.ts';
 
 /**
  * Pitch to lob something launched at `speed` along the view plus `up` straight
@@ -247,7 +248,7 @@ export class TeamBoard {
  * (holding a spot near the objective), `contest` (defenders: onto the console
  * being hacked, or next to the generator to repair it).
  */
-export type GoalKind = 'none' | 'pickup' | 'hunt' | 'roam' | 'engage' | 'cover' | 'attack' | 'hack' | 'guard' | 'contest';
+export type GoalKind = 'none' | 'pickup' | 'hunt' | 'roam' | 'engage' | 'cover' | 'attack' | 'hack' | 'guard' | 'contest' | 'ride';
 
 /** Perception limits: half-angle of the field of view, sight range, and how far gunfire carries (m). */
 export const BOT_FOV_DEG = 100;
@@ -347,6 +348,17 @@ export class Bot {
   private padFlight = false;
   private wasAlive = false;
   private coverUntil = 0;
+  /**
+   * Vehicles: the bike this bot is walking to / riding (-1), where the ride is
+   * for, a ram run's end, and the stuck / reversing clocks while driving.
+   */
+  private rideBike = -1;
+  private rideDest: V3 | null = null;
+  private ramUntil = 0;
+  private driveStuckT = 0;
+  private reverseT = 0;
+  /** Why it last got off (debug / tests). */
+  lastDismount = '';
   /** Attack/defend: works the objective ('obj') or roams/hunts around it ('flex'). */
   private readonly job: 'obj' | 'flex';
   /** Current objective spot (firing spot, guard spot) and when to pick a new one. */
@@ -425,10 +437,12 @@ export class Bot {
       this.perceive();
       this.genAim = this.findGenAim();
     }
+    if (me.vehicle >= 0) return this.drive(dt);
     this.goalT -= dt;
     if (this.goalT <= 0) {
       this.goalT = 0.5 + this.rng.next() * 0.2;
       this.chooseGoal();
+      this.considerRide();
     }
 
     const inp = idleInput(this.yaw, this.pitch);
@@ -454,6 +468,14 @@ export class Bot {
     }
     this.move(dt, tgt, seen, inp);
     this.evade(tgt, seen, inp);
+    // At the bike: get on.
+    if (this.goalKind === 'ride') {
+      const v = w.vehicleInReach(me);
+      if (v && v.id === this.rideBike) {
+        inp.use = true;
+        inp.dodge = 0;
+      }
+    }
     if (inp.dodge && !this.dodgeIsSafe(inp.dodge)) inp.dodge = 0;
     this.wasFiring = inp.fire;
     return inp;
@@ -461,6 +483,9 @@ export class Bot {
 
   private onSpawn(): void {
     const me = this.me;
+    this.rideBike = -1;
+    this.rideDest = null;
+    this.ramUntil = 0;
     this.yaw = me.yaw;
     this.pitch = 0;
     this.target = -1;
@@ -674,6 +699,17 @@ export class Bot {
     const seen = tgt !== null && this.visible.has(tgt.id);
     const total = me.health + me.armour + me.shield;
 
+    // Walking to a bike: keep going while it's still free (unless a fight starts right here).
+    if (this.goalKind === 'ride') {
+      const v = w.vehicleById(this.rideBike);
+      if (v && v.driver < 0 && !(tgt && seen && distXZ(me.pos, tgt.pos) < 25)) {
+        this.board.claim(1000 + v.id, this.id, w.time);
+        return this.setGoal('ride', v.pos);
+      }
+      this.rideBike = -1;
+      this.rideDest = null;
+      this.goalKind = 'none';
+    }
     // Holding a cover spot: stay put a moment so the fight breaks off.
     if (this.goalKind === 'cover' && this.goal && w.time < this.coverUntil) return;
     // Attack/defend: some objective calls beat everything but staying alive.
@@ -767,6 +803,171 @@ export class Bot {
         this.setGoal('roam', this.nav.nodes[n].pos);
       }
     }
+  }
+
+  // -------------------------------------------------------------- vehicles
+
+  /** Going somewhere far with a free bike close by: walk to it (the trip is kept for the ride). */
+  private considerRide(): void {
+    const w = this.world;
+    const me = this.me;
+    if (!w.vehicles.length || this.goalKind === 'ride' || !this.goal) return;
+    if (!['roam', 'hunt', 'attack', 'pickup', 'guard'].includes(this.goalKind)) return;
+    const tgt = this.target >= 0 ? w.players[this.target] : null;
+    if (tgt && this.visible.has(tgt.id)) return;
+    const trip = distXZ(me.pos, this.goal);
+    if (trip < 60) return;
+    let best: Vehicle | null = null;
+    let bestD = 24;
+    for (const v of w.vehicles) {
+      if (v.dead || v.driver >= 0 || v.team !== me.team || Math.abs(v.pos.y - me.pos.y) > 3) continue;
+      const d = distXZ(me.pos, v.pos);
+      // Not a bike that's back the way we came.
+      if (d >= bestD || distXZ(v.pos, this.goal) > trip + 10) continue;
+      if (this.board.claimedByOther(1000 + v.id, this.id, w.time)) continue;
+      best = v;
+      bestD = d;
+    }
+    if (!best) return;
+    this.rideDest = { ...this.goal };
+    this.rideBike = best.id;
+    this.ramUntil = 0;
+    this.stuckN = 0;
+    this.reverseT = 0;
+    this.board.claim(1000 + best.id, this.id, w.time);
+    this.setGoal('ride', best.pos);
+  }
+
+  /** Get off: the next goal is picked fresh. */
+  private dismount(inp: Input, why: 'arrived' | 'damaged' | 'fight' | 'stuck' | 'lost'): Input {
+    this.lastDismount = why;
+    inp.use = true;
+    this.rideBike = -1;
+    this.rideDest = null;
+    this.goalKind = 'none';
+    this.goal = null;
+    this.goalT = 0;
+    this.path = [];
+    return inp;
+  }
+
+  /**
+   * Riding: follow the nav path to the trip's end at speed, slowing for bends.
+   * Get off on arrival, when the bike is nearly wrecked, when stuck, or to fight
+   * an enemy close by (aggressive riders try to run it down first).
+   */
+  private drive(dt: number): Input {
+    const w = this.world;
+    const me = this.me;
+    const v = w.vehicleById(me.vehicle)!;
+    const T = tuningOf(v);
+    const inp = idleInput(this.yaw, 0);
+    const speed = Math.hypot(v.vel.x, v.vel.z);
+    if (!this.rideDest) this.rideDest = this.goal ? { ...this.goal } : null;
+    if (!this.rideDest) return this.dismount(inp, 'lost');
+    if (this.goalKind !== 'ride' || !this.goal || distXZ(this.goal, this.rideDest) > 1) {
+      this.goalKind = 'ride';
+      this.goal = { ...this.rideDest };
+      this.repath();
+    }
+    this.repathT -= dt;
+    if (this.repathT <= 0) this.repath();
+    if (distXZ(me.pos, this.rideDest) < 16) return this.dismount(inp, 'arrived');
+    if (v.health < T.health * 0.25) return this.dismount(inp, 'damaged');
+
+    // An enemy close by: run it down (aggressive, it's on foot and ahead), or get off and fight.
+    const tgt = this.target >= 0 ? w.players[this.target] : null;
+    const seen = tgt !== null && tgt.alive && this.visible.has(tgt.id);
+    let steerTo: V3 | null = null;
+    if (seen && tgt) {
+      const d = distXZ(me.pos, tgt.pos);
+      if (w.time < this.ramUntil && tgt.vehicle < 0) steerTo = tgt.pos;
+      else if (d < 35) {
+        const f = forwardOf(v.yaw);
+        const ahead = ((tgt.pos.x - me.pos.x) * f.x + (tgt.pos.z - me.pos.z) * f.z) / Math.max(1, d) > 0.5;
+        if (this.ramUntil === 0 && tgt.vehicle < 0 && ahead && this.rng.chance(this.profile.aggression * 0.6)) {
+          this.ramUntil = w.time + 3.5;
+          steerTo = tgt.pos;
+        } else return this.dismount(inp, 'fight');
+      }
+    }
+
+    // Clear for the whole width of the bike: rays down both its sides, not just the middle.
+    const half = T.radius + 0.1;
+    const lane = (n: V3): boolean => {
+      const dx = n.x - v.pos.x;
+      const dz = n.z - v.pos.z;
+      const l = Math.hypot(dx, dz) || 1;
+      const ox = (-dz / l) * half;
+      const oz = (dx / l) * half;
+      for (const k of [0, 1, -1]) {
+        if (!w.col.clear({ x: v.pos.x + ox * k, y: v.pos.y + 0.5, z: v.pos.z + oz * k }, { x: n.x + ox * k, y: n.y + 0.5, z: n.z + oz * k })) return false;
+      }
+      return true;
+    };
+    // Passed nodes: close by, and really on this side of whatever is between (not round a wall's end).
+    while (this.pathI < this.path.length) {
+      const n = this.nav.nodes[this.path[this.pathI]].pos;
+      const d = distXZ(me.pos, n);
+      if (d < 1.5 || (d < 4 && lane(n))) this.pathI++;
+      else break;
+    }
+    let bend = 0;
+    if (!steerTo) {
+      let pick = this.pathI < this.path.length ? this.pathI : -1;
+      for (let i = this.pathI; i < Math.min(this.path.length, this.pathI + 10); i++) {
+        const n = this.nav.nodes[this.path[i]].pos;
+        if (distXZ(me.pos, n) > 18) break;
+        if (!lane(n)) break;
+        pick = i;
+      }
+      // Can't see far down the path (tight spot): take it slowly.
+      if (pick >= 0 && distXZ(me.pos, this.nav.nodes[this.path[pick]].pos) < 7) bend = Math.max(bend, 1.3);
+      steerTo = pick >= 0 ? this.nav.nodes[this.path[pick]].pos : this.rideDest;
+      // How much the path turns over the next ~20 m: slow down for it.
+      const a0 = pick >= 0 ? pick : 0;
+      const a1 = Math.min(this.path.length - 1, a0 + 8);
+      if (pick >= 0 && a1 > a0) {
+        const p0 = this.nav.nodes[this.path[a0]].pos;
+        const p1 = this.nav.nodes[this.path[a1]].pos;
+        const h0 = Math.atan2(-(p0.x - me.pos.x), -(p0.z - me.pos.z));
+        const h1 = Math.atan2(-(p1.x - p0.x), -(p1.z - p0.z));
+        bend = Math.max(bend, Math.abs(wrapAngle(h1 - h0)));
+      }
+    }
+    const yaw = Math.atan2(-(steerTo.x - me.pos.x), -(steerTo.z - me.pos.z));
+    const off = Math.abs(wrapAngle(yaw - v.yaw));
+    const turn = Math.max(off, bend * 0.8);
+    const want = T.maxSpeed * (turn < 0.25 ? 1 : turn < 0.6 ? 0.65 : turn < 1.2 ? 0.4 : 0.22);
+    let mz = speed < want ? 1 : speed > want + 3 ? -1 : 0;
+
+    // Stuck against something: back off a moment, then try again; stuck again: walk.
+    if (this.reverseT > 0) {
+      this.reverseT -= dt;
+      mz = -1;
+    } else if (speed < 1.5) {
+      this.driveStuckT += dt;
+      if (this.driveStuckT > 1.2) {
+        this.driveStuckT = 0;
+        this.stuckN++;
+        if (this.stuckN > 2) {
+          this.stuckN = 0;
+          return this.dismount(inp, 'stuck');
+        }
+        this.reverseT = 0.8;
+        this.repath();
+      }
+    } else {
+      this.driveStuckT = 0;
+      if (speed > 8) this.stuckN = 0;
+    }
+    // (Reversing still steers at the path: the nose swings round as it backs off.)
+    this.yaw = yaw;
+    this.pitch = 0;
+    inp.yaw = this.yaw;
+    inp.pitch = 0;
+    inp.mz = mz;
+    return inp;
   }
 
   // ------------------------------------------------------- attack / defend

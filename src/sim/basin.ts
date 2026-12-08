@@ -16,6 +16,7 @@
 import { stairs, mb, mx, type GameMap, type MapBox, type PickupDef, type PickupKind, type SpawnPoint } from './map.ts';
 import { box, type V3 } from './math.ts';
 import { Rng } from './rng.ts';
+import type { VehiclePad } from './vehicles.ts';
 import { fbm, heightAt, rectFalloff, sampleTerrain, type Terrain } from './terrain.ts';
 
 const HX = 160;
@@ -207,5 +208,14 @@ export function tailingsBasin(): GameMap {
     { x: -136, y: B + 8, z: 0 },
     { x: 136, y: B + 8, z: 0 },
   ];
-  return { id: 'basin', name: 'Tailings Basin', boxes, spawns, pads: [], pickups, killY: -30, roamX: 110, lamps, teamSize: 8, scoreLimit: 100, terrain };
+  // Runner bikes: four per side lined up along the inside of the yard wall, off the
+  // spawn points, noses towards the gate.
+  const vehicles: VehiclePad[] = [];
+  for (const z of [-21, -11, 11, 21]) {
+    const yaw = z > 0 ? 0 : Math.PI; // facing -z / +z: towards the gate at z 0
+    vehicles.push({ kind: 'bike', team: 1, pos: { x: 130.5, y: B, z }, yaw });
+    vehicles.push({ kind: 'bike', team: 0, pos: { x: -130.5, y: B, z }, yaw });
+  }
+
+  return { id: 'basin', name: 'Tailings Basin', boxes, spawns, pads: [], pickups, killY: -30, roamX: 110, lamps, teamSize: 8, scoreLimit: 100, terrain, vehicles };
 }

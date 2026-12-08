@@ -347,6 +347,14 @@ over the grey-box stand-ins (still the fallback, and `?art=box`).
 Next: Derek plays it; tune feel (movement speeds, damage, bot difficulty);
 then Milestone 2 (one base with an objective chain, roles, squads).
 
+## Vehicles: the Runner (2026-12-08, v0.22.0)
+
+First vehicle, on Tailings Basin (four per side in the base yards). A one-seat hover bike: 25 m/s (90 km/h) top speed, steers where you look (Halo-style: W throttle, S brake/reverse), E to get on/off (E is still alt-fire when no vehicle is in reach). No gun; the rider sits exposed and can be shot, and the bike takes bullets at 55%, blasts at 160%, Tripmines at 300%. It runs enemy frames down above 9 m/s (roadkill), hurts itself crashing into walls, and wrecks in a blast. Abandoned 40 s away from its pad, it's recalled; the pad rebuilds lost bikes after 20 s.
+
+Bots ride for trips over 60 m when one of their own bikes is close, follow the nav path at speed (width-aware look-ahead, slowing for bends), and get off near the destination or to fight; aggressive ones try one run-down first. 5-minute Basin matches: ~50-60 rides, median ~80-100 m, ~1 stuck. Batches (6 × 10 min): even, ~20 kills/min, roadkill ~4.5% of kills, pistol share down a bit (26% → 23%).
+
+Not yet: bikes don't collide with frames or each other (except ramming), bots don't shoot empty enemy bikes, no vehicle GLB (procedural model), no gunner seat. Next: the APC (driver + gunner, deploys as a mobile spawn).
+
 ## Marksman loadout (2026-12-08, v0.21.0)
 
 Derek picked the marksman idea from the Basin finding. Infiltrators get a second loadout, **Marksman**: a Rail Rifle (10 rounds) instead of the Flechette SMG; Overloads and Cloak stay (snipe, then cloak away). Menu **Loadout** under Role (shown only for roles that have one). Bots: 60% of Infiltrators on open maps, 25% in arenas. Basin batches: Rail kills 3.7% → 7.4%, pistol unchanged (~26%): the other roles' guns still fall off past 30 m, so bots switch to the pistol. Revisit once vehicles change ranges.
@@ -470,9 +478,65 @@ only pays off with vehicles, so it waits for Milestone 3; until then the
   scoreboard and shift report, generator core and console screen + hack ring
   in the renderer, faction-coloured gates. Base dressing (banners, lights,
   pods) follows the role, so it flips with the swap.
-- Not yet: editing stages/objectives/gates in the map designer (it keeps an
-  imported map's `assault` block untouched), roles, radio lines for
-  objectives, turrets, squads.
+- Since then: stages/objectives/gates in the map designer, roles, spawn
+  tubes, base turrets, generator power and the console hold (below). Not yet:
+  radio lines for objectives, squads.
+
+### Base systems and the console hold (2026-12-08, v0.23.0)
+
+Two Planetside ideas, in `src/sim/assault.ts` (tuning `OBJECTIVES.systems`,
+`OBJECTIVES.turret`, `holdTime` / `resecureTime` / `holdDelay` / `restoreAt`):
+- **Spawn tubes** (`AssaultDef.tubes`, box kind `tube`): each serves the
+  defender spawns next to it. While a tube is up, powered and its stage is on,
+  defenders re-tether there; shoot every tube out and they fall back to the
+  stage's `defendSpawns` (the rear yard on Deepcut). 400 HP.
+- **Wall turrets** (`AssaultDef.turrets`, box kind `turret`): hitscan guns
+  that track attackers inside a field of fire (`arc`, half-angle, default 75°,
+  centred on the stage's attacker spawns), 34 m, 4 damage, 0.9 s reaction.
+  They're perimeter guns: walk past one and it can't turn round. 450 HP; kill
+  weapon `turret` (BASE TURRET in the feed).
+- **Systems die and come back:** shots, blasts (no line-of-sight check) and EMP
+  (×3) wear them down; Engineers repair them (anyone, with roles off) at 40/s,
+  back online at 50%.
+- **Power:** the latest generator stage powers the base. When the generator
+  falls, tubes and turrets go dark. Defenders can rebuild the wreck to 40% to
+  restore power (no stage is given back); attackers shoot it down again to cut
+  it. Bots try it (the first Engineer on the team) but it rarely happens: it's
+  a human play.
+- **Hack, then hold:** a finished hack doesn't win the console. Attackers must
+  hold it for `holdTime` (20 s, ticking whether or not they stand on it).
+  Defenders alone on the zone resecure it (12 s; attackers alone on it wind
+  that back), which resets the hack. While held the clock can run out without
+  ending the round (overtime), and defenders re-tether `holdDelay` (6 s) slower.
+- **Bots** shoot the systems in front of them (not ones whose arc they're
+  behind), flankers go for tubes once past the turrets, Engineers repair.
+  Fixed an inverted gate check (`Bot.reachable`) that made bots think the
+  wrong side of a gate was closed.
+- **Map designer:** box kinds `tube` / `turret` with a name; a tube serves
+  spawns within `TUBE_REACH` (6 m); turrets pick "Fights in stages".
+  Validate warns about tubes with no spawns, turrets in no stage, and stages
+  whose only defender spawns are tubes (no fallback).
+- **Balance** (`npm run batch -- 16 600 deepcut`, Normal bots): generator
+  taken in ~56% of rounds, console in ~19%; about 7 turrets and 0.4 tubes shot
+  out per match. With the old (harder) Normal bots it was ~40% / ~9%: tough
+  defenders plus the hold made stage 2 too hard; the easier bots bring it back.
+
+### Bot difficulty (2026-12-08, v0.23.0)
+
+Players found bots too hard, so `BOT_DIFF` came down. Bot vs bot
+(`npm run batch -- 16 300 terminal --diff hard,normal` with the old numbers on
+one side): the old Normal beats the new Normal 16/16 (kills 89–68); the new
+Normal still beats the old Easy 13/16 (79–71); the new Easy is a step below
+that again (Normal beats it 16/16, 88–58).
+
+| | reaction | turn | aim error | head | notice |
+|---|---|---|---|---|---|
+| Easy | 0.5 → 0.75 s | 4.5 → 3.5 | 0.085 → 0.12 | 0.05 → 0 | 2.5 → 1.6 |
+| Normal | 0.32 → 0.46 s | 7.5 → 5.5 | 0.06 → 0.085 | 0.25 → 0.1 | 4 → 2.8 |
+| Hard | 0.2 → 0.26 s | 11 → 9 | 0.03 → 0.042 | 0.5 → 0.35 | 6 → 4.8 |
+
+Tactics and evasion dropped a little too (Easy 0.15/0.2 → 0.1/0.1, Normal
+0.55/0.5 → 0.45/0.35, Hard 0.9/0.85 → 0.85/0.75).
 
 ### Bot senses (2026-12-07, v0.13.0)
 

@@ -23,6 +23,14 @@ export class InputState {
   private weaponQueued = -1;
   /** Role ability (F), pressed since the last sample. */
   private abilityQueued = false;
+  /**
+   * Vehicles: main.ts sets `canUse` each frame (a free vehicle in reach, or riding).
+   * Then E (pad X) gets on / off instead of alt-fire (reload); `eUse` keeps that
+   * press from also firing the alt while E stays held.
+   */
+  canUse = false;
+  private useQueued = false;
+  private eUse = false;
   private lastTap: Record<string, number> = {};
   private lastWeapon = 0;
   currentWeapon = 0;
@@ -127,7 +135,8 @@ export class InputState {
     P.alt = pad.down(BTN.RB);
     P.jump = pad.down(BTN.A);
     P.crouch = pad.down(BTN.B);
-    P.reload = pad.down(BTN.X);
+    P.reload = pad.down(BTN.X) && !this.canUse;
+    if (pad.pressed(BTN.X) && this.canUse) this.useQueued = true;
     P.throw = pad.down(BTN.LB);
     P.throwAlt = pad.down(BTN.Down);
     P.board = pad.down(BTN.Back);
@@ -183,7 +192,12 @@ export class InputState {
       if (c === 'Digit8') this.weaponQueued = 7;
       if (c === 'KeyQ') this.weaponQueued = this.lastWeapon;
       if (c === 'KeyF') this.abilityQueued = true;
+      if (c === 'KeyE' && this.canUse) {
+        this.useQueued = true;
+        this.eUse = true;
+      }
     }
+    if (!down && c === 'KeyE') this.eUse = false;
     if (down) this.keys.add(c);
     else this.keys.delete(c);
   }
@@ -217,7 +231,7 @@ export class InputState {
     inp.crouch = k.has('KeyC') || P.crouch;
     // Button bits: 1 left, 2 middle, 4 right.
     inp.fire = (this.buttons & 1) !== 0 || P.fire;
-    inp.alt = (this.buttons & 2) !== 0 || k.has('KeyE') || P.alt;
+    inp.alt = (this.buttons & 2) !== 0 || (k.has('KeyE') && !this.eUse) || P.alt;
     inp.ads = (this.buttons & 4) !== 0 || P.ads;
     inp.reload = k.has('KeyR') || P.reload;
     inp.throw = k.has('KeyG') || P.throw;
@@ -226,6 +240,8 @@ export class InputState {
     this.dodgeQueued = 0;
     inp.ability = this.abilityQueued;
     this.abilityQueued = false;
+    inp.use = this.useQueued;
+    this.useQueued = false;
     if (this.weaponQueued >= 0) {
       if (this.weaponQueued !== this.currentWeapon) this.lastWeapon = this.currentWeapon;
       inp.weapon = this.weaponQueued;
@@ -243,5 +259,7 @@ export class InputState {
     this.weaponQueued = -1;
     this.boostT = 0;
     this.abilityQueued = false;
+    this.useQueued = false;
+    this.eUse = false;
   }
 }

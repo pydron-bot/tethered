@@ -202,6 +202,16 @@ export function parseMap(input: unknown): GameMap {
   const map: GameMap = { id, name, boxes, spawns, pads, pickups, killY, roamX, lamps, teamSize, scoreLimit };
   if (v.assault !== undefined) map.assault = parseAssault(v.assault);
   if (v.terrain !== undefined) map.terrain = parseTerrain(v.terrain);
+  if (v.vehicles !== undefined) {
+    map.vehicles = arr(v.vehicles, 'vehicles', MAX_ITEMS, true).map((raw, i) => {
+      const p = `vehicles[${i}]`;
+      if (!isObj(raw)) throw new MapFormatError(p, 'expected {kind, team, pos, yaw}');
+      if (raw.kind !== 'bike') throw new MapFormatError(`${p}.kind`, 'unknown kind (one of bike)');
+      const team = num(raw.team, `${p}.team`, -1);
+      if (team !== -1 && team !== 0 && team !== 1) throw new MapFormatError(`${p}.team`, 'expected -1 (neutral), 0 or 1');
+      return { kind: 'bike' as const, team, pos: vec(raw.pos, `${p}.pos`), yaw: num(raw.yaw, `${p}.yaw`, 0) };
+    });
+  }
   return map;
 }
 
@@ -339,6 +349,9 @@ export function mapToJSON(map: GameMap): string {
   if (map.terrain) {
     const t = map.terrain;
     out.push(`  "terrain": {"x0":${j(t.x0)},"z0":${j(t.z0)},"cell":${j(t.cell)},"nx":${t.nx},"nz":${t.nz},"h":${j(t.h)}}`);
+  }
+  if (map.vehicles?.length) {
+    out.push(`  "vehicles": ${lines(map.vehicles.map((v) => `{"kind":${j(v.kind)},"team":${j(v.team)},"pos":${v3s(v.pos)},"yaw":${j(v.yaw)}}`), '    ')}`);
   }
   if (map.assault) {
     const a = map.assault;

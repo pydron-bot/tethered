@@ -18,6 +18,7 @@ import { heightAt, terrainMax, type Terrain } from '../sim/terrain.ts';
 import { Post, type Quality } from './post.ts';
 import { HDR, Marks, Shockwaves, Sparks } from './fx.ts';
 import { RoleFx } from './rolefx.ts';
+import { HOVER, VehicleFx } from './vehiclefx.ts';
 import { buildEnvironment, buildSky, fogColor, Skyline } from './sky.ts';
 
 export interface ViewSpec {
@@ -167,6 +168,9 @@ export class Renderer {
   private sparks: Sparks;
   private waves: Shockwaves;
   private roleFx: RoleFx;
+  private vehicleFx: VehicleFx;
+  /** The chase camera's distance behind a vehicle (eased in when a wall is close). */
+  private rideCamD = 6;
   private skyline: Skyline | null = null;
   private envMap: THREE.Texture;
   private size = { w: 1280, h: 720 };
@@ -218,6 +222,7 @@ export class Renderer {
     this.sparks = new Sparks(this.scene, TOUCH ? 200 : 500);
     this.waves = new Shockwaves(this.scene);
     this.roleFx = new RoleFx(this.scene);
+    this.vehicleFx = new VehicleFx(this.scene);
     for (let i = 0; i < 4; i++) {
       const light = new THREE.PointLight(0xffa040, 0, 18, 1.5);
       this.scene.add(light);
@@ -579,6 +584,7 @@ export class Renderer {
     this.debris = [];
     this.marks.clear();
     this.roleFx.clear();
+    this.vehicleFx.clear();
     const mapChanged = world.map !== this.world.map;
     this.world = world;
     if (mapChanged) {
@@ -1212,6 +1218,16 @@ export class Renderer {
             this.burst(pos, 14, 0xffb060, 10, 0.4, 0.15, 10);
             this.smoke(pos, 9, 1.5, 1.6);
             this.flash(pos, 0xff9040, 40, 0.3);
+          } else if (e.kind === 'wreck') {
+            // A vehicle going up: fireball, burning debris, a pall of smoke.
+            for (let i = 0; i < 22; i++) {
+              const v = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.9 + 0.1, Math.random() - 0.5).normalize().multiplyScalar(6 + Math.random() * 10);
+              this.particle(pos, v, i % 2 ? 0xff8a30 : 0x3a3430, 0.7 + Math.random() * 0.6, 0.35, 0.1, { gravity: 14, drag: 0.6, additive: i % 2 === 1 });
+            }
+            this.particle(pos, new THREE.Vector3(), 0xffb050, 0.4, 1.2, e.radius * 2, { alpha: 0.9 });
+            this.burst(pos, 30, 0xffd080, 16, 0.6, 0.2, 10);
+            this.smoke(pos, 18, 2.4, 3, 0x2a2826);
+            this.flash(pos, 0xff8030, 80, 0.5);
           } else if (e.kind === 'rocket') {
             for (let i = 0; i < 14; i++) {
               const v = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.3, Math.random() - 0.5).normalize().multiplyScalar(4 + Math.random() * 4);
@@ -1227,7 +1243,7 @@ export class Renderer {
           }
           if (e.kind !== 'emp') this.blastMarks(pos, e.radius, e.kind === 'mortar' || e.kind === 'sticky' ? 0x8fd0ff : 0xffa050, e.kind === 'shard' || e.kind === 'mine' || e.kind === 'rocket');
           const d = this.camera.position.distanceTo(pos);
-          const big = e.kind === 'rocket' || e.kind === 'shard' || e.kind === 'mine' || e.kind === 'sticky' || e.kind === 'mortar';
+          const big = e.kind === 'rocket' || e.kind === 'wreck' || e.kind === 'shard' || e.kind === 'mine' || e.kind === 'sticky' || e.kind === 'mortar';
           this.shake = Math.max(this.shake, (big ? 0.5 : 0.25) * Math.max(0, 1 - d / 14));
           break;
         }
@@ -1334,22 +1350,28 @@ export class Renderer {
     for (const p of w.players) {
       const f = this.frames[p.id];
       if (!f) continue;
-      const show = p.alive && !(me && p.id === me.id);
+      // Riding: you see your own frame from the chase camera.
+      const show = p.alive && !(me && p.id === me.id && p.vehicle < 0);
       f.root.visible = show;
       if (!show) continue;
-      const x = lerp(p.prevPos.x, p.pos.x, alpha);
-      const y = lerp(p.prevPos.y, p.pos.y, alpha);
-      const z = lerp(p.prevPos.z, p.pos.z, alpha);
-      f.root.position.set(x, y, z);
-      f.root.rotation.y = p.yaw;
+      const ride = p.vehicle >= 0 ? w.vehicleById(p.vehicle) : null;
+      if (ride) {
+        // Sat on the bike: follows its smoothed pose, faces its nose, crouched over the bars.
+        const q = this.vehicleFx.pose(ride, alpha);
+        f.root.position.set(q.x, q.y + HOVER + 0.28, q.z);
+        f.root.rotation.y = q.yaw;
+      } else {
+        f.root.position.set(lerp(p.prevPos.x, p.pos.x, alpha), lerp(p.prevPos.y, p.pos.y, alpha), lerp(p.prevPos.z, p.pos.z, alpha));
+        f.root.rotation.y = p.yaw;
+      }
       animateFrame(
         f,
         {
-          vel: p.vel,
-          yaw: p.yaw,
-          pitch: p.pitch,
-          onGround: p.onGround,
-          crouch: (HEIGHT - p.height) / (HEIGHT - CROUCH_HEIGHT),
+          vel: ride ? { x: 0, y: 0, z: 0 } : p.vel,
+          yaw: ride ? ride.yaw : p.yaw,
+          pitch: ride ? 0 : p.pitch,
+          onGround: ride ? true : p.onGround,
+          crouch: ride ? 1 : (HEIGHT - p.height) / (HEIGHT - CROUCH_HEIGHT),
           sliding: p.slideT > 0,
           lunging: p.lungeT > 0,
         },
@@ -1376,6 +1398,9 @@ export class Renderer {
     // Sentries and cloaked frames (roles).
     // Rail optics' thermal shows cloaked enemies too.
     this.roleFx.update(w, this.frames, me ? me.team : -1, this.time, !!me && me.alive && me.weapon === W.Rail && me.ads > 0.5);
+    this.vehicleFx.update(w, alpha, this.time, (x, y, z, vx, vz) =>
+      this.particle(new THREE.Vector3(x, y, z), new THREE.Vector3(vx + (Math.random() - 0.5), 0.6 + Math.random(), vz + (Math.random() - 0.5)), 0x9a8064, 0.9, 0.5, 1.6, { alpha: 0.35, additive: false, drag: 1.5 }),
+    );
 
     // Projectiles.
     const live = new Set<number>();
@@ -1434,7 +1459,25 @@ export class Renderer {
 
     // Camera.
     const cam = this.camera;
-    if (me) {
+    const myRide = me && me.alive && me.vehicle >= 0 ? w.vehicleById(me.vehicle) : null;
+    if (me && myRide) {
+      // Riding: a chase camera behind and above, aimed where you look (that's where it steers).
+      const q = this.vehicleFx.pose(myRide, alpha);
+      const target = { x: q.x, y: q.y + 2.3, z: q.z };
+      const pitch = Math.max(-0.6, Math.min(0.5, view.pitch));
+      const fx = -Math.sin(view.yaw) * Math.cos(pitch);
+      const fy = Math.sin(pitch);
+      const fz = -Math.cos(view.yaw) * Math.cos(pitch);
+      const back = { x: -fx, y: -fy + 0.42, z: -fz };
+      const bl = Math.hypot(back.x, back.y, back.z);
+      const bd = { x: back.x / bl, y: back.y / bl, z: back.z / bl };
+      const hit = w.col.ray(target, bd, 6.5);
+      const want = hit ? Math.max(1.2, hit.t - 0.4) : 6.5;
+      this.rideCamD += (want - this.rideCamD) * Math.min(1, dt * (want < this.rideCamD ? 20 : 3));
+      cam.position.set(target.x + bd.x * this.rideCamD, target.y + bd.y * this.rideCamD, target.z + bd.z * this.rideCamD);
+      cam.rotation.set(pitch - 0.16, view.yaw, 0);
+      this.eyeH = me.height - 0.2;
+    } else if (me) {
       const x = lerp(me.prevPos.x, me.pos.x, alpha);
       const y = lerp(me.prevPos.y, me.pos.y, alpha);
       const z = lerp(me.prevPos.z, me.pos.z, alpha);
@@ -1545,7 +1588,7 @@ export class Renderer {
 
     this.skyline?.update(dt, this.time);
     // Rail Rifle optics: through the scope, no gun in the way.
-    const gun = !!me && me.alive && !(me.weapon === W.Rail && me.ads > 0.6);
+    const gun = !!me && me.alive && me.vehicle < 0 && !(me.weapon === W.Rail && me.ads > 0.6);
     if (gun) this.updateViewmodel(me!, dt);
     if (this.post?.active) {
       this.post.render(dt, gun);

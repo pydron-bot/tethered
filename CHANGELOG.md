@@ -7,6 +7,27 @@ that the top entry matches `package.json`.
 
 Entry format: `## x.y.z — YYYY-MM-DD — Title`, then `- ` bullet lines (plain text, `**bold**` allowed).
 
+## 0.23.0 — 2026-12-08 — Base defences, the console hold, easier bots
+
+- **Spawn tubes.** On Deepcut Station the defenders re-tether at spawn tubes beside the courtyard, then in the control hall's galleries. Shoot the tubes out and they have to fall back to the rear yard: a long run back. Explosives and EMP chew through them.
+- **Base turrets** guard the approach: two on the outer wall, then two by the console dais. They track attackers in front of them and open up after a beat. They can't turn round, so get past one and it's blind. Shoot them out (BASE TURRET in the kill feed when one gets you).
+- **Engineers repair them.** A shot-out tube or turret comes back online once a defending Engineer has patched it half way. With roles off, anyone can repair.
+- **The generator powers the base.** When it falls, the tubes and turrets go dark. Defenders can rebuild the wreck to bring the power back, and attackers can shoot it down again to cut it. That doesn't undo the stage, but it brings the guns and the forward spawns back.
+- **Hack, then hold.** Finishing the hack doesn't win the console any more. Attackers have to hold it for 20 seconds. Defenders standing alone on it resecure it (12 seconds), and that wipes the hack. While it's held the round goes into overtime instead of ending at 0:00, and defenders take longer to re-tether. The hack itself is quicker (10 seconds).
+- The objective panel shows the base's power and how many tubes and turrets are still standing, with banners and alarms when they go down or come back.
+- **Bots are easier.** Easy and Normal bots react later, aim worse, take longer to notice you and go for the head far less. Hard bots are a notch gentler too. Bots shoot the tubes and turrets in front of them, and Engineers repair them.
+- **Map designer:** new box kinds for spawn tubes and turrets (name them, and pick the stages a turret fights in). A tube serves the defender spawns within 6 m. Validate warns about tubes with no spawns and stages with no fallback. Fixed the plan view crashing on maps with Rail, Mortar or throwable pickups.
+
+## 0.22.0 — 2026-12-08 — Vehicles: the Runner
+
+- **First vehicle: the Runner hover bike** on Tailings Basin, four per side in each base yard. Walk up to one and press **E** (controller: **X**) to get on, and again to get off.
+- **Steer where you look.** **W** is the throttle, **S** brakes then reverses. The camera pulls back behind the bike while you ride. Top speed is about 90 km/h.
+- No gun on the bike, and the rider sits out in the open: shoot the rider or the bike. Rockets, mortars and Tripmines hit it hard. Bullets do less.
+- **Run them down.** At speed, the Runner flattens enemy frames in its path (**ROADKILL**). Crash into walls and it gets hurt; at 0 it blows up and throws the rider off.
+- Lost or abandoned bikes are rebuilt at their pad after a short wait.
+- **Bots ride too.** They grab a bike for long trips, hop off to fight, and the aggressive ones will try to run you over.
+- **E** is still alt-fire whenever you're not next to a vehicle.
+
 ## 0.21.0 — 2026-12-08 — Marksman
 
 - **Infiltrator Marksman loadout.** Pick **Loadout → Marksman** on the menu (under Role, when you're an Infiltrator) to spawn with a Rail Rifle and 10 rounds instead of the Flechette SMG. You keep Overloads and Cloak: take your shot, then disappear.

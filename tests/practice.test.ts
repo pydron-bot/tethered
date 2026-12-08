@@ -299,7 +299,7 @@ describe('Practice', () => {
   });
 
   it('every attack maps to a stats row', () => {
-    for (const [k, row] of Object.entries(ATTACK_ROW)) if (k !== 'fall' && k !== 'sentry' && k !== 'turret') expect(row).toBeGreaterThanOrEqual(0);
+    for (const [k, row] of Object.entries(ATTACK_ROW)) if (k !== 'fall' && k !== 'sentry' && k !== 'turret' && k !== 'roadkill' && k !== 'wreck') expect(row).toBeGreaterThanOrEqual(0);
     expect(DEFAULT_PRACTICE.infiniteAmmo).toBe(true);
   });
 });
