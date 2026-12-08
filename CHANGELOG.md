@@ -7,6 +7,13 @@ that the top entry matches `package.json`.
 
 Entry format: `## x.y.z — YYYY-MM-DD — Title`, then `- ` bullet lines (plain text, `**bold**` allowed).
 
+## 0.20.0 — 2026-12-08 — Tailings Basin
+
+- **New map: Tailings Basin.** The first open map: 8 v 8 across a 320 m valley of real hills, banks and gullies instead of flat floors. Pick it from **Map** on the menu.
+- Walk up slopes, but steep banks stop you. Hills block sight and shots, so use the ground as cover.
+- Bases on raised plateaus at each end. The Rise holds the middle (overshield and Arc Mortar). Pump stations halfway have armour. The cut is a dry channel across the south with the Hydras. The ridge to the north has the Rail Rifles.
+- Long fights out here: the Coil Pistol is your friend past 30 m, until vehicles arrive.
+
 ## 0.19.0 — 2026-12-08 — Controllers
 
 - **Play with a game controller.** Xbox and PlayStation controllers work everywhere: menus, matches, the Firing Range and watching the bots. Open **Controller** on the menu to see the button layout.

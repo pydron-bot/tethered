@@ -13,7 +13,8 @@ import { dressMap } from '../kit/dress.ts';
 import { art, artReady, loadArt, mapKit, materialsNamed, type ArtName } from './assets.ts';
 import { animateFrame, animFire, animHit, animReset } from './frameanim.ts';
 import { buildFrame, buildPickup, buildThrowable, buildViewWeapons, PICKUP_GLOW, TEAM_COLORS, type FrameModel, type ViewWeapon } from './models.ts';
-import { concrete, container, grating, hazard, softDot, steelPanels } from './textures.ts';
+import { concrete, container, grating, ground, hazard, softDot, steelPanels } from './textures.ts';
+import { heightAt, terrainMax, type Terrain } from '../sim/terrain.ts';
 import { Post, type Quality } from './post.ts';
 import { HDR, Marks, Shockwaves, Sparks } from './fx.ts';
 import { RoleFx } from './rolefx.ts';
@@ -455,7 +456,7 @@ export class Renderer {
     // Back walls: faction banners / signs either side of the big wall sign, floodlights further out.
     const mb = mapBounds(map);
     const top = mb.top - 0.3;
-    for (const end of [0, 1]) {
+    for (const end of map.terrain ? [] : [0, 1]) {
       const team = this.endTeam(end);
       const inward = end === 0 ? 1 : -1;
       const wallX = end === 0 ? mb.minX : mb.maxX;
@@ -600,7 +601,7 @@ export class Renderer {
     const lo = new THREE.Vector3(Infinity, Infinity, Infinity);
     const hi = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
     for (const x of [mb.minX, mb.maxX])
-      for (const y of [0, mb.top])
+      for (const y of [mb.bottom, mb.top])
         for (const z of [mb.minZ, mb.maxZ]) {
           tmpV.set(x, y, z).applyMatrix4(c.matrixWorldInverse);
           lo.min(tmpV);
@@ -659,7 +660,7 @@ export class Renderer {
     // edge trims, docs/ASSETS.md) and the box loop below is skipped.
     const kit = mapKit();
     if (kit) {
-      const dressed = dressMap(this.world.map, kit, { skip: (b) => b.kind === 'hauler' && carts, teamOf: (t) => this.endTeam(t) });
+      const dressed = dressMap(this.world.map, kit, { skip: (b) => (b.kind === 'hauler' && carts) || isTerrainEdge(this.world.map, b), teamOf: (t) => this.endTeam(t) });
       dressed.traverse((c) => {
         // Trim geometry and every kit texture are shared: don't let buildLevel dispose them.
         if ((c as THREE.InstancedMesh).isInstancedMesh) c.userData.art = true;
@@ -670,6 +671,7 @@ export class Renderer {
     for (const b of kit ? [] : this.world.map.boxes) {
       if (b.kind === 'hauler' && carts) continue; // drawn as ore carts (buildDressing)
       if (b.kind === 'slag') continue; // drawn as a glowing pool below
+      if (isTerrainEdge(this.world.map, b)) continue; // the terrain skirt is the visible boundary
       let mats: THREE.Material | THREE.Material[];
       const side = (top: THREE.Material, sides: THREE.Material, bottom = sides) => [sides, sides, top, bottom, sides, sides];
       const team = b.team >= 0 ? teamSteel[b.team] : towerMat;
@@ -739,6 +741,8 @@ export class Renderer {
       this.addLevel(mesh);
     }
 
+    if (this.world.map.terrain) this.addLevel(terrainMesh(this.world.map.terrain));
+
     // Decor (no collision): light strips along the walls, team signs, jump pads.
     const strip = (color: number, x0: number, y: number, z0: number, x1: number, z1: number, t = 0.25) => {
       const m = new THREE.Mesh(
@@ -767,12 +771,15 @@ export class Renderer {
       this.addLevel(glow);
     }
     const mb = mapBounds(this.world.map);
-    const sx = (mb.maxX - mb.minX) * 0.28;
-    strip(0xff9a40, -sx, 7, mb.minZ + 0.1, sx, mb.minZ + 0.1);
-    strip(0xff9a40, -sx, 7, mb.maxZ - 0.1, sx, mb.maxZ - 0.1);
-    const sz = (mb.maxZ - mb.minZ) * 0.41;
-    strip(TEAM_COLORS[this.endTeam(0)].light, mb.minX + 0.1, mb.top - 1, -sz, mb.minX + 0.1, sz);
-    strip(TEAM_COLORS[this.endTeam(1)].light, mb.maxX - 0.1, mb.top - 1, -sz, mb.maxX - 0.1, sz);
+    if (!this.world.map.terrain) {
+      // Arena walls get light strips; open terrain has no walls to put them on.
+      const sx = (mb.maxX - mb.minX) * 0.28;
+      strip(0xff9a40, -sx, 7, mb.minZ + 0.1, sx, mb.minZ + 0.1);
+      strip(0xff9a40, -sx, 7, mb.maxZ - 0.1, sx, mb.maxZ - 0.1);
+      const sz = (mb.maxZ - mb.minZ) * 0.41;
+      strip(TEAM_COLORS[this.endTeam(0)].light, mb.minX + 0.1, mb.top - 1, -sz, mb.minX + 0.1, sz);
+      strip(TEAM_COLORS[this.endTeam(1)].light, mb.maxX - 0.1, mb.top - 1, -sz, mb.maxX - 0.1, sz);
+    }
     for (const o of this.lightObjs) if (o.userData.end !== undefined) (o as THREE.PointLight).color.setHex(TEAM_COLORS[this.endTeam(o.userData.end)].light);
     for (const b of this.world.map.boxes) {
       // Team-lit front edge on base decks, hazard-yellow edges on towers.
@@ -788,7 +795,7 @@ export class Renderer {
     const sign = (end: number) =>
       this.endTeam(end) === 0 ? this.addSign(0, 'LOCAL 9', 'WE KEEP IT RUNNING', end) : this.addSign(1, 'CASSIUS ORE', 'SAFETY · OUTPUT · COMPLIANCE', end);
     // Team signs at each end (not on the Firing Range: nobody's base).
-    if (!this.world.map.practice) {
+    if (!this.world.map.practice && !this.world.map.terrain) {
       sign(0);
       sign(1);
     }
@@ -1822,11 +1829,25 @@ function fitInto(model: THREE.Object3D, min: { x: number; y: number; z: number }
 
 /** Box geometry with UVs in world metres, so textures tile evenly across boxes. */
 /** Floor extent and wall top of a map (cached per map). */
-const boundsCache = new WeakMap<GameMap, { minX: number; maxX: number; minZ: number; maxZ: number; top: number }>();
-function mapBounds(map: GameMap): { minX: number; maxX: number; minZ: number; maxZ: number; top: number } {
+type Bounds = { minX: number; maxX: number; minZ: number; maxZ: number; top: number; bottom: number };
+const boundsCache = new WeakMap<GameMap, Bounds>();
+function mapBounds(map: GameMap): Bounds {
   let r = boundsCache.get(map);
   if (!r) {
-    r = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity, top: 0 };
+    r = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity, top: 0, bottom: 0 };
+    const t = map.terrain;
+    if (t) {
+      // Open ground: the grid is the floor; structures sit on it, so the top is the highest of either.
+      r.minX = t.x0;
+      r.maxX = t.x0 + (t.nx - 1) * t.cell;
+      r.minZ = t.z0;
+      r.maxZ = t.z0 + (t.nz - 1) * t.cell;
+      r.top = terrainMax(t) + 6;
+      r.bottom = Math.min(...t.h);
+      for (const b of map.boxes) if (b.kind !== 'wall' || !isTerrainEdge(map, b)) r.top = Math.max(r.top, b.max.y);
+      boundsCache.set(map, r);
+      return r;
+    }
     for (const b of map.boxes) {
       if (b.kind === 'floor') {
         r.minX = Math.min(r.minX, b.min.x);
@@ -1838,6 +1859,91 @@ function mapBounds(map: GameMap): { minX: number; maxX: number; minZ: number; ma
     boundsCache.set(map, r);
   }
   return r;
+}
+
+/** A boundary wall of a terrain map (at or beyond the grid's edge): collision only, never drawn. */
+function isTerrainEdge(map: GameMap, b: MapBox): boolean {
+  const t = map.terrain;
+  if (!t || b.kind !== 'wall') return false;
+  const x1 = t.x0 + (t.nx - 1) * t.cell;
+  const z1 = t.z0 + (t.nz - 1) * t.cell;
+  return b.max.x <= t.x0 + 0.01 || b.min.x >= x1 - 0.01 || b.max.z <= t.z0 + 0.01 || b.min.z >= z1 - 0.01;
+}
+
+/**
+ * The ground mesh: one vertex per sample, plus a skirt of rising slopes past the
+ * edge so the valley walls hide the (invisible) boundary. Vertex colours tint a
+ * grit texture: ochre tailings on the flats, dark wet silt down low, bare rock
+ * grey on the steep bits, a paler dust on the crests.
+ */
+function terrainMesh(t: Terrain): THREE.Mesh {
+  const SK = 12; // skirt cells each side
+  const nx = t.nx + SK * 2;
+  const nz = t.nz + SK * 2;
+  const pos = new Float32Array(nx * nz * 3);
+  const col = new Float32Array(nx * nz * 3);
+  const uv = new Float32Array(nx * nz * 2);
+  const x1 = t.x0 + (t.nx - 1) * t.cell;
+  const z1 = t.z0 + (t.nz - 1) * t.cell;
+  const hash = (a: number, b: number) => {
+    const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
+    return s - Math.floor(s);
+  };
+  for (let iz = 0; iz < nz; iz++)
+    for (let ix = 0; ix < nx; ix++) {
+      const x = t.x0 + (ix - SK) * t.cell;
+      const z = t.z0 + (iz - SK) * t.cell;
+      let y = heightAt(t, x, z);
+      // Past the edge, climb: a steepening wall of spoil with some lumps.
+      const out = Math.hypot(Math.max(0, t.x0 - x, x - x1), Math.max(0, t.z0 - z, z - z1));
+      if (out > 0) y += out ** 1.35 * 0.45 + hash(ix, iz) * Math.min(out, 12) * 0.25;
+      const i = iz * nx + ix;
+      pos[i * 3] = x;
+      pos[i * 3 + 1] = y;
+      pos[i * 3 + 2] = z;
+      uv[i * 2] = x / 8;
+      uv[i * 2 + 1] = z / 8;
+    }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  const idx: number[] = [];
+  for (let iz = 0; iz < nz - 1; iz++)
+    for (let ix = 0; ix < nx - 1; ix++) {
+      const a = iz * nx + ix;
+      idx.push(a, a + nx, a + 1, a + 1, a + nx, a + nx + 1);
+    }
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  const nrm = g.getAttribute('normal') as THREE.BufferAttribute;
+  const tail = new THREE.Color(0x9a8064);
+  const silt = new THREE.Color(0x4a4038);
+  const rock = new THREE.Color(0x6e6862);
+  const dust = new THREE.Color(0xb4a68e);
+  const c = new THREE.Color();
+  const lo = Math.min(...t.h);
+  const hi = terrainMax(t);
+  for (let i = 0; i < nx * nz; i++) {
+    const y = pos[i * 3 + 1];
+    const up = nrm.getY(i);
+    const n = hash(pos[i * 3] * 0.21, pos[i * 3 + 2] * 0.17);
+    c.copy(tail);
+    const low = 1 - Math.min(1, Math.max(0, (y - lo) / 3)); // bottom 3 m: wet silt
+    c.lerp(silt, low * 0.85);
+    const crest = Math.min(1, Math.max(0, (y - (lo + hi) * 0.55) / Math.max(1, hi - lo) * 2));
+    c.lerp(dust, crest * 0.6);
+    const steep = Math.min(1, Math.max(0, (0.9 - up) / 0.2)); // ~25°+ goes to rock
+    c.lerp(rock, steep);
+    c.multiplyScalar(0.88 + n * 0.24);
+    col[i * 3] = c.r;
+    col[i * 3 + 1] = c.g;
+    col[i * 3 + 2] = c.b;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: ground(), vertexColors: true, roughness: 0.97, metalness: 0 }));
+  m.receiveShadow = true;
+  m.castShadow = true;
+  return m;
 }
 
 /** Vertices start..start+count of a non-indexed geometry (position, normal, uv). */

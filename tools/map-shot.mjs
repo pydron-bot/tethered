@@ -16,6 +16,8 @@ await page.waitForTimeout(12000);
 
 const bounds = await page.evaluate(() => {
   const b = { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity };
+  const t = window.__tether.match.world.map.terrain;
+  if (t) return { x0: t.x0, x1: t.x0 + (t.nx - 1) * t.cell, z0: t.z0, z1: t.z0 + (t.nz - 1) * t.cell };
   for (const q of window.__tether.match.world.map.boxes) {
     if (q.kind !== 'floor') continue;
     b.x0 = Math.min(b.x0, q.min.x);

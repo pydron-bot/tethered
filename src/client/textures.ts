@@ -212,3 +212,43 @@ export function gasGiant(): THREE.CanvasTexture {
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
+
+/** Tailings ground: grit, pebbles and dried crust cracks, near-white so vertex colours tint it. 8 m per tile. */
+export function ground(): THREE.CanvasTexture {
+  const S = 512;
+  const [c, ctx] = canvas(S);
+  const rng = new Rng(23);
+  ctx.fillStyle = '#d8d4cc';
+  ctx.fillRect(0, 0, S, S);
+  speckle(ctx, S, rng, 14000, 0.16);
+  grime(ctx, S, rng, 40);
+  grime(ctx, S, rng, 25, false);
+  // Pebbles.
+  for (let i = 0; i < 260; i++) {
+    const x = rng.next() * S;
+    const y = rng.next() * S;
+    const r = rng.range(1.5, 5);
+    ctx.fillStyle = `rgba(${rng.next() < 0.5 ? '40,34,28' : '235,228,215'},${rng.range(0.15, 0.4)})`;
+    ctx.beginPath();
+    ctx.ellipse(x, y, r, r * rng.range(0.5, 1), rng.next() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Dried crust cracks: short random walks.
+  ctx.strokeStyle = 'rgba(40,32,26,0.22)';
+  ctx.lineWidth = 1.2;
+  for (let i = 0; i < 40; i++) {
+    let x = rng.next() * S;
+    let y = rng.next() * S;
+    let a = rng.next() * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    for (let k = 0; k < 8; k++) {
+      a += rng.range(-0.8, 0.8);
+      x += Math.cos(a) * 9;
+      y += Math.sin(a) * 9;
+      ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+  return tex(c, 1);
+}

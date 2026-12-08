@@ -370,6 +370,16 @@ Built: `src/sim/roles.ts` (`ROLES`, `ROLE_TUNING` in the dev panel's group
 - Not yet: squads and bot orders, vehicles, deployable spawn points, revive,
   role limits per team, role choice in the Firing Range.
 
+## Open terrain: Tailings Basin (2026-12-08, v0.20.0)
+
+Derek's order: an open arena first, then vehicles, then squads/orders and the rest. The arenas were all boxes on flat floors; vehicles need room and ground that rolls.
+
+- **Heightfield terrain** in the sim (terrain.ts): slopes you walk up, steep banks that stop you, hills that block sight and shots. Boxes still build every structure; they sit on the ground.
+- **Tailings Basin** (`basin`, 8v8, 320 × 200 m, score limit 100): a flooded-out tailings valley. Bases on raised plateaus at each end behind low walls with a gate; the **Rise** in the middle (a hill with the mast, the overshield and the Arc Mortar); **pump stations** halfway (roofed cover, armour); the **cut**, a dry 6 m channel winding across the south (Hydra pair, covered route); a **ridge** along the north with a low pass in the middle (Rail Rifles on top); rock outcrops in between.
+- Bot batches (4–6 × 10 min): even, ~20 kills/min (Railhead ~34), lifetimes ~42 s (vs ~24), no stuck bots.
+- **Finding:** on open ground the Coil Pistol takes ~26% of kills (Railhead ~8%): bots rightly switch to it past 30 m, because no role carries a long-range gun (the Rail is a pickup). Open maps want a long-range option, e.g. a marksman kit for Infiltrator or Support. Vehicles will change ranges again, so this waits for them.
+- Next: vehicles (bike, APC), designed for this map's scale.
+
 ## New arenas (2026-12-08, v0.17.0)
 
 - **Smelter Nine** (`smelter`, 6v6, 88 × 56 m, first to 120): a foundry hall

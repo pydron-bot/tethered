@@ -144,34 +144,44 @@ export function tailingsBasin(): GameMap {
   pick('ammo', at(84, 12), 15);
   pick('ammo', at(28, 46), 15);
   pick('ammo', at(70, cutZ(70)), 15);
+  pick('ammo', at(46, -28), 15);
   pick('shard', at(60, -24), 20);
   pick('overload', at(20, -38), 25);
   pick('haze', at(96, 66), 25);
   pick('mine', at(116, 20), 30);
 
   // ---- Rock outcrops: seeded, mirrored, kept off the pads, the pickups and the cut's floor.
+  // Each is a main block with one or two lower shoulders, so it reads as a lump
+  // of rock (and gives a step to climb) rather than a crate.
   const rng = new Rng(907);
   const placed: { x: number; z: number; r: number }[] = [];
-  for (let i = 0; i < 400 && placed.length < 46; i++) {
-    const x = rng.range(14, 122);
-    const z = rng.range(-92, 88);
-    const r = rng.range(1.4, 3.6);
-    const nearPad = PADS.some(([cx, cz, hx, hz]) => Math.abs(x - cx) < hx + r + 4 && Math.abs(z - cz) < hz + r + 4);
-    const nearPickup = pickups.some((p) => Math.hypot(Math.abs(p.pos.x) - x, p.pos.z - z) < r * 1.5 + 4);
-    if (nearPad || nearPickup || Math.abs(z - cutZ(x)) < 4 || placed.some((p) => Math.hypot(p.x - x, p.z - z) < p.r + r + 7)) continue;
-    placed.push({ x, z, r });
-    const w = r * rng.range(0.7, 1.4);
-    const d = r * rng.range(0.7, 1.4);
+  const rock = (x: number, z: number, w: number, d: number, tall: number) => {
     let lo = Infinity;
     let hi = -Infinity;
     for (const [px, pz] of [[x - w, z - d], [x + w, z - d], [x - w, z + d], [x + w, z + d], [x, z]]) {
       lo = Math.min(lo, H(px, pz));
       hi = Math.max(hi, H(px, pz));
     }
-    const tall = rng.range(1.3, 4.2);
     both(mb('rock', -1, box(x - w, lo - 1, z - d, x + w, hi + tall, z + d)));
+  };
+  for (let i = 0; i < 400 && placed.length < 26; i++) {
+    const x = rng.range(14, 122);
+    const z = rng.range(-92, 88);
+    const r = rng.range(1.6, 3.6);
+    const nearPad = PADS.some(([cx, cz, hx, hz]) => Math.abs(x - cx) < hx + r + 5 && Math.abs(z - cz) < hz + r + 5);
+    const nearPickup = pickups.some((p) => Math.hypot(Math.abs(p.pos.x) - x, p.pos.z - z) < r * 1.5 + 6);
+    if (nearPad || nearPickup || Math.abs(z - cutZ(x)) < 5 || placed.some((p) => Math.hypot(p.x - x, p.z - z) < p.r + r + 12)) continue;
+    placed.push({ x, z, r });
+    const w = r * rng.range(0.7, 1.3);
+    const d = r * rng.range(0.7, 1.3);
+    const tall = rng.range(1.6, 4.2);
+    rock(x, z, w, d, tall);
+    const shoulders = 1 + (rng.next() < 0.5 ? 1 : 0);
+    for (let k = 0; k < shoulders; k++) {
+      const a = rng.range(0, Math.PI * 2);
+      rock(x + Math.cos(a) * w * 0.9, z + Math.sin(a) * d * 0.9, w * rng.range(0.45, 0.7), d * rng.range(0.45, 0.7), tall * rng.range(0.35, 0.6));
+    }
   }
-
 
   const companySpawns: V3[] = [
     { x: 148, y: B + 3, z: -8 },
@@ -197,5 +207,5 @@ export function tailingsBasin(): GameMap {
     { x: -136, y: B + 8, z: 0 },
     { x: 136, y: B + 8, z: 0 },
   ];
-  return { id: 'basin', name: 'Tailings Basin', boxes, spawns, pads: [], pickups, killY: -30, roamX: 110, lamps, teamSize: 8, scoreLimit: 120, terrain };
+  return { id: 'basin', name: 'Tailings Basin', boxes, spawns, pads: [], pickups, killY: -30, roamX: 110, lamps, teamSize: 8, scoreLimit: 100, terrain };
 }
