@@ -6,6 +6,7 @@ import type { GameMap, MapBox } from '../sim/map.ts';
 import { OBJECTIVES } from '../sim/assault.ts';
 import { lerp } from '../sim/math.ts';
 import { ADS, PISTOL, T, THROW, W, WEAPONS } from '../sim/weapons.ts';
+import { ROLE_TUNING } from '../sim/roles.ts';
 import { CROUCH_HEIGHT, HEIGHT } from '../sim/physics.ts';
 import type { GameEvent, Player, World } from '../sim/world.ts';
 import { dressMap } from '../kit/dress.ts';
@@ -15,6 +16,7 @@ import { buildFrame, buildPickup, buildThrowable, buildViewWeapons, PICKUP_GLOW,
 import { concrete, container, grating, hazard, softDot, steelPanels } from './textures.ts';
 import { Post, type Quality } from './post.ts';
 import { HDR, Marks, Shockwaves, Sparks } from './fx.ts';
+import { RoleFx } from './rolefx.ts';
 import { buildEnvironment, buildSky, fogColor, Skyline } from './sky.ts';
 
 export interface ViewSpec {
@@ -161,6 +163,7 @@ export class Renderer {
   private marks: Marks;
   private sparks: Sparks;
   private waves: Shockwaves;
+  private roleFx: RoleFx;
   private skyline: Skyline | null = null;
   private envMap: THREE.Texture;
   private size = { w: 1280, h: 720 };
@@ -211,6 +214,7 @@ export class Renderer {
     this.marks = new Marks(this.scene, this.dot, TOUCH);
     this.sparks = new Sparks(this.scene, TOUCH ? 200 : 500);
     this.waves = new Shockwaves(this.scene);
+    this.roleFx = new RoleFx(this.scene);
     for (let i = 0; i < 4; i++) {
       const light = new THREE.PointLight(0xffa040, 0, 18, 1.5);
       this.scene.add(light);
@@ -508,6 +512,7 @@ export class Renderer {
     for (const d of this.debris) this.scene.remove(d.mesh);
     this.debris = [];
     this.marks.clear();
+    this.roleFx.clear();
     const mapChanged = world.map !== this.world.map;
     this.world = world;
     if (mapChanged) {
@@ -1027,6 +1032,39 @@ export class Renderer {
           else this.beam(from, to, 0xffa040, 0.02, 0.06);
           break;
         }
+        case 'sentryShot': {
+          const s = w.sentries.find((x) => x.id === e.id);
+          const from = new THREE.Vector3(e.from.x, e.from.y, e.from.z);
+          this.beam(from, new THREE.Vector3(e.to.x, e.to.y, e.to.z), s?.team === 1 ? 0xff7a50 : 0x70c8ff, 0.02, 0.05);
+          this.particle(from, new THREE.Vector3(), 0xffd090, 0.08, 0.4, 0.05);
+          break;
+        }
+        case 'sentryDown': {
+          const pos = new THREE.Vector3(e.pos.x, e.pos.y + 0.8, e.pos.z);
+          this.burst(pos, 24, 0xffc070, 8, 0.5, 0.12, 12);
+          this.smoke(pos, 6, 1.2, 1.6);
+          this.flash(pos, 0xffa050, 20, 0.25);
+          break;
+        }
+        case 'ability': {
+          const p = w.players[e.p];
+          const c = new THREE.Vector3(p.pos.x, p.pos.y + 1, p.pos.z);
+          const team = TEAM_COLORS[p.team]?.light ?? 0xffffff;
+          if (e.kind === 'pulse') {
+            // Nanite pulse: a green ring along the ground out to its reach, motes rising off everyone in it.
+            this.waves.emit(new THREE.Vector3(p.pos.x, p.pos.y + 0.08, p.pos.z), ROLE_TUNING.pulse.radius, 0x60ff9a, 0.6);
+            this.burst(c, 30, 0x70ffa8, 3, 0.8, 0.08, -2);
+            this.flash(c, 0x60ff9a, 10, 0.3);
+          } else if (e.kind === 'bulwark') {
+            this.burst(c, 26, team, 4, 0.4, 0.08);
+            this.flash(c, team, 12, 0.25);
+          } else if (e.kind === 'cloak') {
+            this.burst(c, 18, 0xbfd8ff, 2, 0.5, 0.06);
+          } else if (e.kind === 'sentry') {
+            this.waves.emit(new THREE.Vector3(p.pos.x, p.pos.y + 0.08, p.pos.z), 1.6, team, 0.4);
+          }
+          break;
+        }
         case 'objHit': {
           const pos = new THREE.Vector3(e.pos.x, e.pos.y, e.pos.z);
           this.burst(pos, 3, 0x7fe8ff, 6, 0.3, 0.1, 10);
@@ -1245,6 +1283,10 @@ export class Renderer {
       }
     }
     this.spineBlink += dt;
+
+    // Sentries and cloaked frames (roles).
+    // Rail optics' thermal shows cloaked enemies too.
+    this.roleFx.update(w, this.frames, me ? me.team : -1, this.time, !!me && me.alive && me.weapon === W.Rail && me.ads > 0.5);
 
     // Projectiles.
     const live = new Set<number>();

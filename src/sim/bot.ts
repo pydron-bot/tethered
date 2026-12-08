@@ -533,8 +533,9 @@ export class Bot {
       let seen = false;
       if (los && inFov && me.blindT < 0.4) {
         // Noticing takes a moment, except for someone we were just fighting or bumped into.
-        // A cloaked Infiltrator (roles.ts) is barely there unless it's right on top of us.
-        const cloaked = w.cloakedTo(q, eye);
+        // A cloaked Infiltrator (roles.ts) is barely there unless it's right on top of us
+        // (or seen through a zoomed Rail Rifle's thermal optics).
+        const cloaked = !scoped && w.cloakedTo(q, eye);
         const known = !cloaked && w.time - (this.seenAt.get(q.id) ?? -99) < P.memory;
         let a = this.aware.get(q.id) ?? 0;
         if (cloaked) a = Math.min(a, 0.5);

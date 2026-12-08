@@ -20,6 +20,8 @@ export class InputState {
   private buttons = 0;
   private dodgeQueued = 0;
   private weaponQueued = -1;
+  /** Role ability (F), pressed since the last sample. */
+  private abilityQueued = false;
   private lastTap: Record<string, number> = {};
   private lastWeapon = 0;
   currentWeapon = 0;
@@ -117,6 +119,7 @@ export class InputState {
       if (c === 'Digit7') this.weaponQueued = 6;
       if (c === 'Digit8') this.weaponQueued = 7;
       if (c === 'KeyQ') this.weaponQueued = this.lastWeapon;
+      if (c === 'KeyF') this.abilityQueued = true;
     }
     if (down) this.keys.add(c);
     else this.keys.delete(c);
@@ -157,6 +160,8 @@ export class InputState {
     inp.throwAlt = k.has('KeyB');
     inp.dodge = this.dodgeQueued;
     this.dodgeQueued = 0;
+    inp.ability = this.abilityQueued;
+    this.abilityQueued = false;
     if (this.weaponQueued >= 0) {
       if (this.weaponQueued !== this.currentWeapon) this.lastWeapon = this.currentWeapon;
       inp.weapon = this.weaponQueued;
@@ -172,5 +177,6 @@ export class InputState {
     this.buttons = 0;
     this.dodgeQueued = 0;
     this.weaponQueued = -1;
+    this.abilityQueued = false;
   }
 }

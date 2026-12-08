@@ -1,6 +1,7 @@
 // DOM heads-up display. Damage reads as signal loss (static, tearing), not blood:
 // you're an operator watching a remote frame's feed.
 
+import { ROLES } from '../sim/roles.ts';
 import { W, WEAPONS, CARBINE, PISTOL, BLADE, RULES, SMG, MORTAR, T, THROW, THROWABLES } from '../sim/weapons.ts';
 import { TEAM_NAMES, type GameEvent, type KillWeapon, type Player, type World } from '../sim/world.ts';
 import type { V3 } from '../sim/math.ts';
@@ -77,6 +78,7 @@ export class Hud {
   private wAlt: HTMLElement;
   private slots: HTMLElement[] = [];
   private wNade: HTMLElement;
+  private wAbility: HTMLElement;
   private blind: HTMLElement;
   private scope: HTMLElement;
   private center: HTMLElement;
@@ -154,6 +156,7 @@ export class Hud {
     const slots = h('div', 'slots', wp);
     WEAPONS.forEach((w, i) => this.slots.push(h('div', 'slot', slots, `<b>${i + 1}</b> ${w.short}<i></i>`)));
     this.wNade = h('div', 'wnade', wp);
+    this.wAbility = h('div', 'wability', wp);
 
     this.center = h('div', 'center-msg', root);
     this.toast = h('div', 'toast', root);
@@ -322,6 +325,17 @@ export class Hud {
           this.wNade.textContent = `G ${t.short} ×${me.nades} · B ${NADE_ALT[me.nade]}${cook}`;
           this.wNade.classList.toggle('cooking', me.cookT >= 0);
         }
+        // Role ability (F).
+        const role = world.settings.roles ? ROLES[me.role] : null;
+        this.wAbility.style.display = role ? '' : 'none';
+        if (role) {
+          const name = role.abilityName.toUpperCase();
+          const ready = me.abilityCd <= 0;
+          this.wAbility.textContent =
+            me.cloakT > 0 ? `CLOAKED ${me.cloakT.toFixed(1)}s · F DROP` : ready ? `F ${name} READY` : `${name} ${Math.ceil(me.abilityCd)}s`;
+          this.wAbility.classList.toggle('ready', ready || me.cloakT > 0);
+        }
+        this.root.classList.toggle('cloaked', me.cloakT > 0);
         // Blade: the crosshair lights up in reach, red when the spine is exposed to a lunge.
         const inReach = me.weapon === W.Blade ? world.meleeTarget(me, BLADE.range) : null;
         const lungeAt = me.weapon === W.Blade && !inReach && me.lungeCd <= 0 ? world.meleeTarget(me, BLADE.lunge.range + BLADE.lunge.speed * BLADE.lunge.time) : null;
@@ -353,7 +367,12 @@ export class Hud {
       } else {
         this.root.classList.add('dead');
         const left = Math.max(0, me.respawnAt - world.time);
-        this.center.innerHTML = `<div class="severed">LINK SEVERED</div><div class="by">${this.killedBy}</div><div class="retether">RE-TETHERING… ${left.toFixed(1)}</div>`;
+        // Roles: pick the next frame's role with 1-4 while down.
+        const pickRole = world.settings.roles
+          ? `<div class="rolepick">${ROLES.map((r, i) => `<span class="${me.nextRole === i ? 'on' : ''}"><b>${i + 1}</b> ${r.name.toUpperCase()}</span>`).join('')}</div>`
+          : '';
+        this.center.innerHTML = `<div class="severed">LINK SEVERED</div><div class="by">${this.killedBy}</div><div class="retether">RE-TETHERING… ${left.toFixed(1)}</div>${pickRole}`;
+        this.root.classList.remove('cloaked');
         staticLevel += 0.25 + 0.4 * Math.max(0, left / RULES.respawnTime - 0.5);
       }
     }
@@ -426,7 +445,7 @@ export class Hud {
       const rows = world.players
         .filter((p) => p.team === t)
         .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths)
-        .map((p) => `<tr class="${me && p.id === me.id ? 'me' : ''}"><td>${esc(p.name)}${p.bot ? '' : ' ★'}</td><td>${p.kills}</td><td>${p.deaths}</td></tr>`)
+        .map((p) => `<tr class="${me && p.id === me.id ? 'me' : ''}"><td>${esc(p.name)}${p.bot ? '' : ' ★'}${world.settings.roles ? ` <i class="role">${ROLES[p.role]?.name.slice(0, 3).toUpperCase() ?? ''}</i>` : ''}</td><td>${p.kills}</td><td>${p.deaths}</td></tr>`)
         .join('');
       return `<div class="team t${t}"><h3><span>${TEAM_NAMES[t]}</span><b>${world.score[t]}</b></h3><table><tr><th>Operator</th><th>K</th><th>D</th></tr>${rows}</table></div>`;
     };

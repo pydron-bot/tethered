@@ -7,6 +7,17 @@ that the top entry matches `package.json`.
 
 Entry format: `## x.y.z — YYYY-MM-DD — Title`, then `- ` bullet lines (plain text, `**bold**` allowed).
 
+## 0.18.0 — 2026-12-08 — Roles
+
+- **Pick a role.** Every frame now goes in as one of four roles, Planetside-style. Choose yours from **Role** on the menu. While you're down (LINK SEVERED), press **1–4** to switch: the new role applies when you re-tether. Everyone still carries the Arc Blade and Coil Pistol, and the Hydra, Rail Rifle and Arc Mortar are still map pickups.
+  - **Assault:** Scatter Cannon and Pulse Carbine, Shard grenades, 50 extra plating. **F: Bulwark**, an instant overshield.
+  - **Engineer:** Pulse Carbine and Tripmines. **F: Sentry**, an auto-turret that tracks and shoots enemies. You get one at a time, and it can be shot or blown up. Engineers also repair the shield generator twice as fast.
+  - **Infiltrator:** Flechette SMG and Overload grenades. **F: Cloak** for 7 seconds: near-invisible, with silent footsteps. Firing, swinging the blade or winding up a throw drops it, and pressing F again drops it early. Bots barely notice you unless you're right on top of them. The Rail Rifle's thermal optics see straight through it. Infiltrators also hack the console faster.
+  - **Support:** Pulse Carbine and Haze. **F: Nanite pulse** heals, re-plates and resupplies every teammate close by (and you, a bit less).
+- **Bots play the roles too.** Each team gets a spread of all four. Assaults pop Bulwark when a fight turns, Supports pulse when teammates are hurt, Engineers drop Sentries where they hold ground, and Infiltrators cloak to sneak up on you (and hold fire until they're close). Bots shoot enemy Sentries down.
+- The scoreboard shows everyone's role. Your HUD shows your ability and its cooldown under your weapon.
+- The Firing Range is unchanged: you still carry everything there.
+
 ## 0.17.0 — 2026-12-08 — Two new arenas
 
 - **New arena: Smelter Nine** (6v6). A foundry hall built around a **slag pit**. Fall in and you're gone, and if someone knocked you in (a breach slug, a rocket, a grenade) the kill is theirs. A narrow pour bridge crosses the pit. A ladle hangs above it with the overshield, reached by jump pads from the lip. Drop off its ends onto the bridge, carefully. Around the pit: ingot stacks and a gallery on the casting floor (Rail Rifle up top), and mill beds, furnaces and the Arc Mortar in the rolling mill.

@@ -347,6 +347,29 @@ over the grey-box stand-ins (still the fallback, and `?art=box`).
 Next: Derek plays it; tune feel (movement speeds, damage, bot difficulty);
 then Milestone 2 (one base with an objective chain, roles, squads).
 
+## Roles status (2026-12-08, v0.18.0)
+
+Built: `src/sim/roles.ts` (`ROLES`, `ROLE_TUNING` in the dev panel's group
+**roles**), on in every match (`MatchSettings.roles`), off on the Firing Range.
+
+| Role | Spawns with | Ability (F) | Also |
+|---|---|---|---|
+| Assault | Scatter + Carbine, 2 Shards, +50 plating | **Bulwark**: +60 overshield, 28 s | |
+| Engineer | Carbine, 2 Tripmines | **Sentry** turret (160 hp, 30 m, 5.5 dmg at ~7/s, 90 s life, one each), 25 s | Generator repair ×2 |
+| Infiltrator | SMG, 2 Overloads | **Cloak** 7 s (bots spot ×0.12 beyond 3.5 m, silent steps; firing/throw/lunge breaks it; Rail thermal sees it), 18 s | Console hack ×1.6 |
+| Support | Carbine, 2 Haze | **Nanite pulse**: teammates in 9 m (line of sight) +40 integrity, +30 plating, +35% ammo; self half, 20 s | |
+
+- Role choice: menu **Role** (saved as `role` in `tethered.settings`) or 1–4
+  while down; applies at the next re-tether (`Player.nextRole`).
+- Bots: `teamRoles` gives each team a spread (8 a side: 3 Assault, 2 Engineer,
+  2 Support, 1 Infiltrator); `Bot.ability` decides when to use each; cloaked
+  bots hold fire past 9 m; bots shoot enemy Sentries (`sentryAim`).
+- Balance (4 × 4-min bot matches, Ore Terminal): K/D Assault 0.92,
+  Engineer 1.04, Infiltrator 1.21, Support 0.97. The first cut (Engineer with
+  the Scatter, Assault Carbine-only) had Engineers at 1.35 and Assault at 0.82.
+- Not yet: squads and bot orders, vehicles, deployable spawn points, revive,
+  role limits per team, role choice in the Firing Range.
+
 ## New arenas (2026-12-08, v0.17.0)
 
 - **Smelter Nine** (`smelter`, 6v6, 88 × 56 m, first to 120): a foundry hall

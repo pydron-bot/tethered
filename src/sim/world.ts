@@ -101,7 +101,7 @@ export interface Input {
   /** Throwable (held to cook, thrown on release): G, and B for the alt throw. */
   throw: boolean;
   throwAlt: boolean;
-  /** Role ability (Q), pressed this tick. */
+  /** Role ability (F), pressed this tick. */
   ability?: boolean;
 }
 
@@ -1465,7 +1465,7 @@ export class World {
 
   // ------------------------------------------------------------------ roles
 
-  /** Q: the role's ability (roles.ts), and the Infiltrator's cloak running down. */
+  /** F: the role's ability (roles.ts), and the Infiltrator's cloak running down. */
   private stepAbility(p: Player, inp: Input, dt: number): void {
     p.abilityCd = Math.max(0, p.abilityCd - dt);
     if (p.cloakT > 0) {

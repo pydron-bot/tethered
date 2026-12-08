@@ -1,5 +1,5 @@
 // Roles (Planetside-style classes). A frame's role sets its spawn primary and
-// throwable, its spawn plating and one ability on Q. Everyone also carries the
+// throwable, its spawn plating and one ability on F. Everyone also carries the
 // Arc Blade and Coil Pistol; the Hydra, Rail Rifle and Arc Mortar stay map
 // pickups. A new role choice applies at the next re-tether.
 //
@@ -42,7 +42,7 @@ export const ROLES: readonly RoleDef[] = [
     id: Role.Assault,
     key: 'assault',
     name: 'Assault',
-    blurb: 'Front line. Scatter Cannon and Pulse Carbine, Shard grenades, extra plating. Q: Bulwark, an instant overshield.',
+    blurb: 'Front line. Scatter Cannon and Pulse Carbine, Shard grenades, extra plating. F: Bulwark, an instant overshield.',
     primary: W.Scatter,
     also: [W.Carbine],
     throwable: T.Shard,
@@ -53,7 +53,7 @@ export const ROLES: readonly RoleDef[] = [
     id: Role.Engineer,
     key: 'engineer',
     name: 'Engineer',
-    blurb: 'Holds ground. Pulse Carbine, Tripmines. Q: deploy a Sentry turret. Repairs generators fast.',
+    blurb: 'Holds ground. Pulse Carbine, Tripmines. F: deploy a Sentry turret. Repairs generators fast.',
     primary: W.Carbine,
     also: [],
     throwable: T.Mine,
@@ -64,7 +64,7 @@ export const ROLES: readonly RoleDef[] = [
     id: Role.Infiltrator,
     key: 'infiltrator',
     name: 'Infiltrator',
-    blurb: 'Flanker. Flechette SMG, Overload grenades. Q: Cloak (firing breaks it). Hacks consoles fast.',
+    blurb: 'Flanker. Flechette SMG, Overload grenades. F: Cloak (firing breaks it). Hacks consoles fast.',
     primary: W.Smg,
     also: [],
     throwable: T.Overload,
@@ -75,7 +75,7 @@ export const ROLES: readonly RoleDef[] = [
     id: Role.Support,
     key: 'support',
     name: 'Support',
-    blurb: 'Keeps the squad going. Pulse Carbine, Haze. Q: Nanite pulse heals, re-plates and resupplies teammates nearby.',
+    blurb: 'Keeps the squad going. Pulse Carbine, Haze. F: Nanite pulse heals, re-plates and resupplies teammates nearby.',
     primary: W.Carbine,
     also: [],
     throwable: T.Haze,

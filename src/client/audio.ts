@@ -260,6 +260,41 @@ export class Audio {
           if (e.kind === 'shield') this.tone(o, 'sine', base * 2, base * 3, 0.5, 0.4, 0.12);
           break;
         }
+        case 'ability': {
+          // Roles: a rising charge (Bulwark), a soft deploy clank (Sentry), a falling shimmer (Cloak), a bright chord (Nanite pulse).
+          const o = this.out(e.p === me ? null : e.pos, e.kind === 'cloak' && e.p !== me ? 0.15 : 0.5);
+          if (!o) break;
+          if (e.kind === 'bulwark') {
+            this.tone(o, 'sawtooth', 160, 640, 0.35, 0.35);
+            this.tone(o, 'sine', 640, 1280, 0.4, 0.3, 0.1);
+          } else if (e.kind === 'sentry') {
+            this.tone(o, 'square', 220, 140, 0.08, 0.45);
+            this.hiss(o, 'bandpass', 2000, 900, 0.12, 0.5, 2, 0.05);
+            this.tone(o, 'square', 880, 880, 0.05, 0.3, 0.35);
+          } else if (e.kind === 'cloak') {
+            this.tone(o, 'sine', 2400, 300, 0.6, 0.35);
+            this.hiss(o, 'highpass', 6000, 2000, 0.5, 0.3);
+          } else {
+            for (const [i, f] of [523, 659, 784].entries()) this.tone(o, 'triangle', f, f * 1.01, 0.45, 0.35, i * 0.05);
+          }
+          break;
+        }
+        case 'sentryShot': {
+          const o = this.out(e.from, 0.35);
+          if (o) {
+            this.tone(o, 'square', 1400, 500, 0.04, 0.35);
+            this.hiss(o, 'highpass', 3000, 1500, 0.03, 0.4);
+          }
+          break;
+        }
+        case 'sentryDown': {
+          const o = this.out(e.pos, 0.6);
+          if (o) {
+            this.hiss(o, 'lowpass', 1800, 200, 0.5, 0.8);
+            this.tone(o, 'sawtooth', 300, 60, 0.4, 0.5);
+          }
+          break;
+        }
         case 'spawn': {
           if (e.p !== me) break;
           const o = this.out(null, 0.35);
