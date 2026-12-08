@@ -208,11 +208,13 @@ export function tailingsBasin(): GameMap {
     { x: -136, y: B + 8, z: 0 },
     { x: 136, y: B + 8, z: 0 },
   ];
-  // Runner bikes: four per side in the base yard, noses to the gate.
+  // Runner bikes: four per side lined up along the inside of the yard wall, off the
+  // spawn points, noses towards the gate.
   const vehicles: VehiclePad[] = [];
   for (const z of [-21, -11, 11, 21]) {
-    vehicles.push({ kind: 'bike', team: 1, pos: { x: 137, y: B, z }, yaw: Math.PI / 2 });
-    vehicles.push({ kind: 'bike', team: 0, pos: { x: -137, y: B, z }, yaw: -Math.PI / 2 });
+    const yaw = z > 0 ? 0 : Math.PI; // facing -z / +z: towards the gate at z 0
+    vehicles.push({ kind: 'bike', team: 1, pos: { x: 130.5, y: B, z }, yaw });
+    vehicles.push({ kind: 'bike', team: 0, pos: { x: -130.5, y: B, z }, yaw });
   }
 
   return { id: 'basin', name: 'Tailings Basin', boxes, spawns, pads: [], pickups, killY: -30, roamX: 110, lamps, teamSize: 8, scoreLimit: 100, terrain, vehicles };

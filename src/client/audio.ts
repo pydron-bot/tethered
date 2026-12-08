@@ -173,7 +173,12 @@ export class Audio {
         case 'explode': {
           const o = this.out(e.pos, 1.2);
           if (!o) break;
-          if (e.kind === 'rocket' || e.kind === 'shard' || e.kind === 'mine') {
+          if (e.kind === 'wreck') {
+            // A vehicle going up: a deep boom, then rattling debris.
+            this.hiss(o, 'lowpass', 1200, 60, 1.8, 1.8);
+            this.tone(o, 'sine', 55, 22, 1.2, 1.6);
+            this.hiss(o, 'bandpass', 2500, 900, 0.9, 0.6, 2, 0.15);
+          } else if (e.kind === 'rocket' || e.kind === 'shard' || e.kind === 'mine') {
             this.hiss(o, 'lowpass', 1600, 80, 1.1, 1.4);
             this.tone(o, 'sine', 70, 30, 0.7, 1.2);
             if (e.kind !== 'rocket') this.hiss(o, 'highpass', 5000, 2000, 0.3, 0.5);
@@ -285,6 +290,23 @@ export class Audio {
             this.tone(o, 'square', 1400, 500, 0.04, 0.35);
             this.hiss(o, 'highpass', 3000, 1500, 0.03, 0.4);
           }
+          break;
+        }
+        case 'enter':
+        case 'exit': {
+          const p = world.players[e.p];
+          const o = this.out(e.p === me ? null : p.pos, 0.4);
+          if (o) {
+            this.tone(o, 'square', e.type === 'enter' ? 140 : 220, e.type === 'enter' ? 260 : 110, 0.12, 0.4);
+            this.hiss(o, 'bandpass', 900, 400, 0.15, 0.4, 2);
+          }
+          break;
+        }
+        case 'vehicleHit': {
+          const v = world.vehicles.find((x) => x.id === e.id);
+          if (!v || e.attacker < 0) break;
+          const o = this.out(v.driver === me ? null : v.pos, v.driver === me ? 0.35 : 0.25);
+          if (o) this.tone(o, 'triangle', 1800 + Math.random() * 600, 900, 0.08, 0.5);
           break;
         }
         case 'sentryDown': {
@@ -514,6 +536,73 @@ export class Audio {
     if (!o) return;
     this.hiss(o, 'bandpass', 1900, 1500, 0.09, 0.8, 3);
     this.tone(o, 'square', 1200, 1200, 0.015, 0.3);
+  }
+
+  /**
+   * Engine hum: one voice for the vehicle you ride (or watch), one for the
+   * nearest other moving one. Pitch follows speed, loudness the throttle and
+   * distance. Call every frame.
+   */
+  private engines: { gain: GainNode; oscs: OscillatorNode[]; filter: BiquadFilterNode; pan: StereoPannerNode }[] = [];
+  setEngines(world: World, me: number, on = true): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    if (!world.vehicles.length && !this.engines.length) return;
+    while (this.engines.length < 2) {
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 500;
+      filter.Q.value = 2;
+      const pan = ctx.createStereoPanner();
+      const oscs = (['sawtooth', 'square', 'sine'] as const).map((type, i) => {
+        const o = ctx.createOscillator();
+        o.type = type;
+        o.frequency.value = 50;
+        const g = ctx.createGain();
+        g.gain.value = [0.35, 0.12, 0.6][i];
+        o.connect(g).connect(filter);
+        o.start();
+        return o;
+      });
+      filter.connect(gain).connect(pan).connect(this.master);
+      this.engines.push({ gain, oscs, filter, pan });
+    }
+    const mine = on ? (world.vehicles.find((v) => v.driver === me) ?? null) : null;
+    let other = null;
+    let otherD = 70;
+    for (const v of on ? world.vehicles : []) {
+      if (v === mine || v.driver < 0) continue;
+      const d = Math.hypot(v.pos.x - this.listener.x, v.pos.z - this.listener.z);
+      if (d < otherD) {
+        other = v;
+        otherD = d;
+      }
+    }
+    const t = ctx.currentTime;
+    [mine, other].forEach((v, i) => {
+      const e = this.engines[i];
+      if (!v) {
+        e.gain.gain.setTargetAtTime(0, t, 0.15);
+        return;
+      }
+      const sp = Math.hypot(v.vel.x, v.vel.z) / 25;
+      const f = 42 + sp * 70 + Math.max(0, v.throttle) * 8;
+      e.oscs[0].frequency.setTargetAtTime(f, t, 0.08);
+      e.oscs[1].frequency.setTargetAtTime(f * 2.01, t, 0.08);
+      e.oscs[2].frequency.setTargetAtTime(f * 0.5, t, 0.08);
+      e.filter.frequency.setTargetAtTime(350 + sp * 900 + Math.max(0, v.throttle) * 300, t, 0.1);
+      let level = 0.1 + sp * 0.12 + Math.max(0, v.throttle) * 0.06;
+      if (i === 1) {
+        level *= 1 / (1 + otherD / 12);
+        const dx = v.pos.x - this.listener.x;
+        const dz = v.pos.z - this.listener.z;
+        const d = Math.max(0.5, Math.hypot(dx, dz));
+        e.pan.pan.setTargetAtTime(Math.max(-0.85, Math.min(0.85, (dx * Math.cos(this.listener.yaw) - dz * Math.sin(this.listener.yaw)) / d)), t, 0.1);
+      } else e.pan.pan.setTargetAtTime(0, t, 0.1);
+      e.gain.gain.setTargetAtTime(level * 0.6, t, 0.1);
+    });
   }
 
   private drone: { gain: GainNode; level: number; nextPulse: number } | null = null;

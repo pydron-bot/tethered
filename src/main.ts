@@ -704,6 +704,9 @@ function frame(now: number): void {
   if (state === 'watch') stepWatch(gdt);
   // Who we're following: the human, a bot being watched, or nobody (orbit camera).
   const viewId = me >= 0 ? me : state === 'watch' ? watchId : -1;
+  // Vehicles: E / pad X get on or off only with a free one in reach or while riding (else alt-fire / reload).
+  const mine = state === 'playing' && me >= 0 ? world.players[me] : null;
+  input.canUse = !!mine && mine.alive && (mine.vehicle >= 0 || world.vehicleInReach(mine) !== null);
   // Through whose eyes (first person: viewmodel, own frame hidden).
   const eyesId = free ? -1 : me >= 0 ? me : state === 'watch' && watchView === 'first' ? watchId : -1;
   if (free && me >= 0) {
@@ -774,6 +777,7 @@ function frame(now: number): void {
     practiceMenu.update(dt);
   }
   audio.setTension(state === 'playing' || state === 'watch' ? tension(world) : 0);
+  audio.setEngines(world, viewId, state === 'playing' || state === 'watch');
   if (state === 'watch' && Math.floor(now / 500) !== Math.floor((now - dt * 1000) / 500)) updateSpecBar();
   requestAnimationFrame(frame);
 }

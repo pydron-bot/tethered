@@ -347,6 +347,14 @@ over the grey-box stand-ins (still the fallback, and `?art=box`).
 Next: Derek plays it; tune feel (movement speeds, damage, bot difficulty);
 then Milestone 2 (one base with an objective chain, roles, squads).
 
+## Vehicles: the Runner (2026-12-08, v0.22.0)
+
+First vehicle, on Tailings Basin (four per side in the base yards). A one-seat hover bike: 25 m/s (90 km/h) top speed, steers where you look (Halo-style: W throttle, S brake/reverse), E to get on/off (E is still alt-fire when no vehicle is in reach). No gun; the rider sits exposed and can be shot, and the bike takes bullets at 55%, blasts at 160%, Tripmines at 300%. It runs enemy frames down above 9 m/s (roadkill), hurts itself crashing into walls, and wrecks in a blast. Abandoned 40 s away from its pad, it's recalled; the pad rebuilds lost bikes after 20 s.
+
+Bots ride for trips over 60 m when one of their own bikes is close, follow the nav path at speed (width-aware look-ahead, slowing for bends), and get off near the destination or to fight; aggressive ones try one run-down first. 5-minute Basin matches: ~50-60 rides, median ~80-100 m, ~1 stuck. Batches (6 × 10 min): even, ~20 kills/min, roadkill ~4.5% of kills, pistol share down a bit (26% → 23%).
+
+Not yet: bikes don't collide with frames or each other (except ramming), bots don't shoot empty enemy bikes, no vehicle GLB (procedural model), no gunner seat. Next: the APC (driver + gunner, deploys as a mobile spawn).
+
 ## Marksman loadout (2026-12-08, v0.21.0)
 
 Derek picked the marksman idea from the Basin finding. Infiltrators get a second loadout, **Marksman**: a Rail Rifle (10 rounds) instead of the Flechette SMG; Overloads and Cloak stay (snipe, then cloak away). Menu **Loadout** under Role (shown only for roles that have one). Bots: 60% of Infiltrators on open maps, 25% in arenas. Basin batches: Rail kills 3.7% → 7.4%, pistol unchanged (~26%): the other roles' guns still fall off past 30 m, so bots switch to the pistol. Revisit once vehicles change ranges.

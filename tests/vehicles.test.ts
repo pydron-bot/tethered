@@ -44,6 +44,15 @@ describe('vehicles', () => {
     for (const v of w.vehicles) expect(v.health).toBe(B.health);
   });
 
+  it('Basin bike pads sit clear of the spawn points and of every box', () => {
+    const map = MAPS.basin();
+    const w = new World(map, { seed: 1 });
+    for (const pad of map.vehicles!) {
+      for (const team of map.spawns) for (const sp of team) expect(Math.hypot(sp.pos.x - pad.pos.x, sp.pos.z - pad.pos.z)).toBeGreaterThan(3);
+    }
+    for (const v of w.vehicles) expect(w.col.overlaps({ min: { x: v.pos.x - 0.7, y: v.pos.y + 0.05, z: v.pos.z - 1.3 }, max: { x: v.pos.x + 0.7, y: v.pos.y + 1, z: v.pos.z + 1.3 } })).toBeNull();
+  });
+
   it('E gets on a bike in reach, and the rider cannot shoot', () => {
     const { a, w, step, run, bike, events } = setup();
     step({ use: true });

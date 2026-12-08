@@ -1,6 +1,6 @@
 {
   "name": "tethered",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "private": true,
   "description": "TETHER: fast multiplayer browser FPS. Operators pilot combat frames; bots that play like people.",
   "type": "module",

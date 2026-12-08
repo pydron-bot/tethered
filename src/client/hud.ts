@@ -2,6 +2,7 @@
 // you're an operator watching a remote frame's feed.
 
 import { ROLES } from '../sim/roles.ts';
+import { VEHICLES } from '../sim/vehicles.ts';
 import { W, WEAPONS, CARBINE, PISTOL, BLADE, RULES, SMG, MORTAR, T, THROW, THROWABLES } from '../sim/weapons.ts';
 import { TEAM_NAMES, type GameEvent, type KillWeapon, type Player, type World } from '../sim/world.ts';
 import type { V3 } from '../sim/math.ts';
@@ -83,6 +84,8 @@ export class Hud {
   private slots: HTMLElement[] = [];
   private wNade: HTMLElement;
   private wAbility: HTMLElement;
+  /** Vehicles: the ride prompt, or the bike's health and speed while riding. */
+  private vPanel: HTMLElement;
   private blind: HTMLElement;
   private scope: HTMLElement;
   private center: HTMLElement;
@@ -123,6 +126,7 @@ export class Hud {
     this.blind = h('div', 'blind', root);
 
     this.cross = h('div', 'crosshair', root);
+    this.vPanel = h('div', 'vpanel', root);
     this.hit = h('div', 'hitmarker', root);
     this.dmgArcs = h('div', 'dmg-arcs', root);
 
@@ -341,6 +345,22 @@ export class Hud {
           this.wAbility.classList.toggle('ready', ready || me.cloakT > 0);
         }
         this.root.classList.toggle('cloaked', me.cloakT > 0);
+        // Vehicles: riding (health, speed, how to get off), or a free one in reach.
+        const key = this.pad ? 'X' : 'E';
+        const ride = me.vehicle >= 0 ? world.vehicleById(me.vehicle) : null;
+        const near = ride ? null : world.vehicleInReach(me);
+        this.root.classList.toggle('riding', !!ride);
+        if (ride) {
+          const T = VEHICLES[ride.kind];
+          const hp = Math.max(0, ride.health / T.health);
+          const bars = Math.round(hp * 10);
+          const kmh = Math.round(Math.hypot(ride.vel.x, ride.vel.z) * 3.6);
+          this.vPanel.innerHTML = `<b>${T.name.toUpperCase()}</b> <span class="vhp${hp < 0.3 ? ' low' : ''}">${'▮'.repeat(bars)}${'▯'.repeat(10 - bars)}</span> ${kmh} km/h · <i>${key}</i> GET OFF`;
+          this.vPanel.style.display = 'block';
+        } else if (near) {
+          this.vPanel.innerHTML = `<i>${key}</i> RIDE ${VEHICLES[near.kind].name.toUpperCase()}${near.team !== me.team && near.team >= 0 ? ' (ENEMY)' : ''}`;
+          this.vPanel.style.display = 'block';
+        } else this.vPanel.style.display = 'none';
         // Blade: the crosshair lights up in reach, red when the spine is exposed to a lunge.
         const inReach = me.weapon === W.Blade ? world.meleeTarget(me, BLADE.range) : null;
         const lungeAt = me.weapon === W.Blade && !inReach && me.lungeCd <= 0 ? world.meleeTarget(me, BLADE.lunge.range + BLADE.lunge.speed * BLADE.lunge.time) : null;

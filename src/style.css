@@ -154,6 +154,13 @@ body.touch .dev-links { display: none; }
 .rolepick b { color: var(--amber); margin-right: 4px; }
 .scoreboard .role { font-style: normal; font-size: 10px; letter-spacing: 0.1em; color: var(--dim); margin-left: 4px; }
 .hud.cloaked::after { content: ''; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 160px 30px rgba(120, 170, 255, 0.28); }
+/* Vehicles: ride prompt / bike readout above the bottom HUD; no crosshair or gun readout while riding. */
+.vpanel { position: absolute; left: 50%; bottom: 120px; transform: translateX(-50%); font-size: 13px; letter-spacing: 0.12em; color: #e8e4da; background: rgba(10, 12, 16, 0.55); padding: 6px 14px; border-radius: 3px; white-space: nowrap; display: none; }
+.vpanel i { font-style: normal; color: var(--amber); border: 1px solid var(--amber); border-radius: 3px; padding: 0 5px; margin-right: 4px; }
+.vpanel b { color: var(--amber); margin-right: 6px; }
+.vpanel .vhp { color: #7fffb0; letter-spacing: 0; }
+.vpanel .vhp.low { color: #ff6050; }
+.hud.riding .crosshair, .hud.riding .weapon { display: none; }
 /* Rail Rifle optics: a dark ring round a clear circle, with fine cross lines. */
 .scope { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(circle at 50% 50%, transparent 0, transparent 33vmin, rgba(4, 2, 10, 0.92) 34vmin); }
 .scope::before, .scope::after { content: ''; position: absolute; background: rgba(190, 140, 255, 0.55); }

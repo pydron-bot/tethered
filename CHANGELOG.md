@@ -7,6 +7,16 @@ that the top entry matches `package.json`.
 
 Entry format: `## x.y.z — YYYY-MM-DD — Title`, then `- ` bullet lines (plain text, `**bold**` allowed).
 
+## 0.22.0 — 2026-12-08 — Vehicles: the Runner
+
+- **First vehicle: the Runner hover bike** on Tailings Basin, four per side in each base yard. Walk up to one and press **E** (controller: **X**) to get on, and again to get off.
+- **Steer where you look.** **W** is the throttle, **S** brakes then reverses. The camera pulls back behind the bike while you ride. Top speed is about 90 km/h.
+- No gun on the bike, and the rider sits out in the open: shoot the rider or the bike. Rockets, mortars and Tripmines hit it hard. Bullets do less.
+- **Run them down.** At speed, the Runner flattens enemy frames in its path (**ROADKILL**). Crash into walls and it gets hurt; at 0 it blows up and throws the rider off.
+- Lost or abandoned bikes are rebuilt at their pad after a short wait.
+- **Bots ride too.** They grab a bike for long trips, hop off to fight, and the aggressive ones will try to run you over.
+- **E** is still alt-fire whenever you're not next to a vehicle.
+
 ## 0.21.0 — 2026-12-08 — Marksman
 
 - **Infiltrator Marksman loadout.** Pick **Loadout → Marksman** on the menu (under Role, when you're an Infiltrator) to spawn with a Rail Rifle and 10 rounds instead of the Flechette SMG. You keep Overloads and Cloak: take your shot, then disappear.
