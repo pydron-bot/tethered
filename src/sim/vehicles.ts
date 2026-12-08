@@ -135,6 +135,8 @@ export interface VehicleTuning {
   gun?: VehicleGun;
   /** Can deploy as a spawn point. */
   deploys?: boolean;
+  /** Damage × taken while deployed (anchored, the spawn bay open). */
+  deployedMult?: number;
 }
 
 /** Tuning per kind (read at use: the dev panel can change it). */
@@ -178,7 +180,7 @@ export const VEHICLES: Record<VehicleKind, VehicleTuning> = {
     length: 5.6,
     width: 2.9,
     hitHeight: 2.5,
-    health: 1600,
+    health: 1400,
     maxSpeed: 15,
     reverse: 6,
     accel: 5.5,
@@ -218,6 +220,7 @@ export const VEHICLES: Record<VehicleKind, VehicleTuning> = {
       turn: 4,
     },
     deploys: true,
+    deployedMult: 1.8,
   },
 };
 

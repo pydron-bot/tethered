@@ -353,6 +353,8 @@ export class Bot {
    * for, a ram run's end, and the stuck / reversing clocks while driving.
    */
   private rideBike = -1;
+  /** When it got in the vehicle it's driving (-1 on foot): a Bastion driver gives a gunner a moment to climb on. */
+  private mountT = -1;
   private rideDest: V3 | null = null;
   private ramUntil = 0;
   private driveStuckT = 0;
@@ -487,6 +489,7 @@ export class Bot {
   private onSpawn(): void {
     const me = this.me;
     this.rideBike = -1;
+    this.mountT = -1;
     this.rideDest = null;
     this.ramUntil = 0;
     this.yaw = me.yaw;
@@ -813,6 +816,12 @@ export class Bot {
       return;
     }
     if (this.goalKind !== 'roam' || !this.goal || distXZ(me.pos, this.goal) < 2.5) {
+      // The other side's deployed Bastion keeps feeding them frames: go and knock it out.
+      const carrier = w.vehicles.find((v) => !v.dead && v.deployed && v.team !== me.team);
+      if (carrier && this.rng.chance(0.35 + 0.3 * this.profile.tactics)) {
+        this.setGoal('roam', this.spotNear(carrier.pos, 10, 30, true) ?? carrier.pos);
+        return;
+      }
       const pk = this.bestPickup(['plating', 'armour', 'health', 'ammo', 'hydra', 'rail', 'mortar', 'shield'], 80, 0, true, true);
       if (pk >= 0 && this.rng.chance(0.6)) this.setGoal('roam', w.pickups[pk].def.pos);
       else {
@@ -953,6 +962,7 @@ export class Bot {
   /** Get off: the next goal is picked fresh. */
   private dismount(inp: Input, why: 'arrived' | 'damaged' | 'fight' | 'stuck' | 'lost'): Input {
     this.lastDismount = why;
+    this.mountT = -1;
     inp.use = true;
     this.rideBike = -1;
     this.rideDest = null;
@@ -977,6 +987,12 @@ export class Bot {
     const speed = Math.hypot(v.vel.x, v.vel.z);
     if (!this.rideDest) this.rideDest = this.goal ? { ...this.goal } : null;
     if (!this.rideDest) return this.dismount(inp, 'lost');
+    if (this.mountT < 0) this.mountT = w.time;
+    // A Bastion: wait a moment at the start for a gunner if a teammate is close by.
+    if (T.gun && v.gunner < 0 && w.time - this.mountT < 3.5 && w.players.some((q) => q.alive && q.team === me.team && q.vehicle < 0 && distXZ(q.pos, v.pos) < 16)) {
+      inp.yaw = v.yaw;
+      return inp;
+    }
     if (this.goalKind !== 'ride' || !this.goal || distXZ(this.goal, this.rideDest) > 1) {
       this.goalKind = 'ride';
       this.goal = { ...this.rideDest };

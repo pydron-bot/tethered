@@ -2152,7 +2152,7 @@ export class World {
   damageVehicle(v: Vehicle, amount: number, by: Player | null, crash = false): void {
     if (v.dead || amount <= 0) return;
     if (!crash && by && by.team === v.team && v.driver !== by.id) return;
-    const dmg = amount * (crash ? 1 : RULES.damageScale);
+    const dmg = amount * (crash ? 1 : RULES.damageScale * (v.deployed ? (tuningOf(v).deployedMult ?? 1) : 1));
     v.health -= dmg;
     this.events.push({ type: 'vehicleHit', id: v.id, attacker: by ? by.id : -1, damage: dmg });
     const crew = [v.driver, v.gunner].filter((i) => i >= 0).map((i) => this.players[i]);
