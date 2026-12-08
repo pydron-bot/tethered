@@ -664,6 +664,7 @@ export class Renderer {
     }
     for (const b of kit ? [] : this.world.map.boxes) {
       if (b.kind === 'hauler' && carts) continue; // drawn as ore carts (buildDressing)
+      if (b.kind === 'slag') continue; // drawn as a glowing pool below
       let mats: THREE.Material | THREE.Material[];
       const side = (top: THREE.Material, sides: THREE.Material, bottom = sides) => [sides, sides, top, bottom, sides, sides];
       const team = b.team >= 0 ? teamSteel[b.team] : towerMat;
@@ -742,6 +743,24 @@ export class Renderer {
       m.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
       this.addLevel(m);
     };
+    // Slag pits: a molten pool (bright enough to bloom), a darker crust skin on the
+    // pit walls just above it and a warm light, so the drop reads as deadly.
+    for (const b of this.world.map.boxes) {
+      if (b.kind !== 'slag') continue;
+      const w = b.max.x - b.min.x;
+      const d = b.max.z - b.min.z;
+      const pool = new THREE.Mesh(
+        new THREE.BoxGeometry(w, b.max.y - b.min.y, d),
+        new THREE.MeshStandardMaterial({ color: 0x1a0800, emissive: 0xff5a10, emissiveIntensity: 2.2, roughness: 0.6 }),
+      );
+      pool.position.set((b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, (b.min.z + b.max.z) / 2);
+      pool.userData.noAO = true;
+      pool.userData.slag = true;
+      this.addLevel(pool);
+      const glow = new THREE.PointLight(0xff6a20, 60, Math.max(w, d) * 1.4, 1.6);
+      glow.position.set(pool.position.x, b.max.y + 2.5, pool.position.z);
+      this.addLevel(glow);
+    }
     const mb = mapBounds(this.world.map);
     const sx = (mb.maxX - mb.minX) * 0.28;
     strip(0xff9a40, -sx, 7, mb.minZ + 0.1, sx, mb.minZ + 0.1);

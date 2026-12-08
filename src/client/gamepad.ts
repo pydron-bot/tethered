@@ -98,11 +98,29 @@ export class Pad {
   /** Buttons held when swallow() was called: ignored until let go (a menu press doesn't jump on arrival). */
   private eaten = new Set<number>();
   private axes: number[] = [0, 0, 0, 0];
+  /** Buttons seen down by sample() since the last poll (a tap shorter than a slow frame still counts). */
+  private latch: boolean[] = [];
 
   constructor(private source: PadSource) {}
 
-  /** Read the controller (once per frame). False when none is connected. */
-  poll(): boolean {
+  /**
+   * Between frames (main.ts calls this on a fast timer): remember any button
+   * seen down, so a press and release inside one long frame isn't lost.
+   */
+  sample(): void {
+    const gp = this.find();
+    if (!gp) return;
+    gp.buttons.forEach((b, i) => {
+      if (this.isDown(b, i)) this.latch[i] = true;
+    });
+  }
+
+  private isDown(b: { pressed: boolean; value: number }, i: number): boolean {
+    // Triggers are analog: pressed once pulled past PAD.trigger (a light touch doesn't fire).
+    return (i === BTN.LT || i === BTN.RT) && typeof b.value === 'number' ? b.value > PAD.trigger : !!b.pressed;
+  }
+
+  private find(): PadLike | null {
     let pads: readonly (PadLike | null)[] = [];
     try {
       pads = this.source() ?? [];
@@ -114,7 +132,15 @@ export class Pad {
       if (!p || !p.connected) continue;
       if (!gp || (p.mapping === 'standard' && gp.mapping !== 'standard')) gp = p;
     }
+    return gp;
+  }
+
+  /** Read the controller (once per frame). False when none is connected. */
+  poll(): boolean {
+    const gp = this.find();
     this.prev = this.cur;
+    const latch = this.latch;
+    this.latch = [];
     if (!gp) {
       this.present = false;
       this.cur = [];
@@ -123,8 +149,8 @@ export class Pad {
       return false;
     }
     this.present = true;
-    // Triggers are analog: pressed once pulled past PAD.trigger (a light touch doesn't fire).
-    this.cur = gp.buttons.map((b, i) => ((i === BTN.LT || i === BTN.RT) && typeof b.value === 'number' ? b.value > PAD.trigger : !!b.pressed));
+    // Down now, or down at some point since the last frame and not seen yet (the tap shows up for one frame).
+    this.cur = gp.buttons.map((b, i) => this.isDown(b, i) || (!!latch[i] && !this.prev[i]));
     for (const b of [...this.eaten]) if (!this.cur[b]) this.eaten.delete(b);
     this.axes = [0, 1, 2, 3].map((i) => (Number.isFinite(gp.axes[i]) ? gp.axes[i] : 0));
     return true;

@@ -213,12 +213,13 @@ describe('Deepcut Station (attack/defend)', () => {
     const m = new Match({ difficulty: 'normal', humanTeam: -1, seed: 2, map: 'deepcut' });
     const w = m.world;
     let objHits = 0;
-    while (!w.over && w.time < 1200) {
+    // Two full rounds run ~21 min of clock (5:45 + 4:35 a round) plus breaks.
+    while (!w.over && w.time < 1500) {
       m.step();
       for (const e of w.events) if (e.type === 'objHit') objHits++;
     }
     expect(w.over).toBe(true);
     expect(w.assault!.results.length).toBe(2);
     expect(objHits).toBeGreaterThan(20);
-  }, 60_000);
+  }, 90_000);
 });

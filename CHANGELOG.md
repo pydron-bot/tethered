@@ -7,13 +7,20 @@ that the top entry matches `package.json`.
 
 Entry format: `## x.y.z — YYYY-MM-DD — Title`, then `- ` bullet lines (plain text, `**bold**` allowed).
 
-## 0.17.0 — 2026-12-08 — Controllers
+## 0.18.0 — 2026-12-08 — Controllers
 
 - **Play with a game controller.** Xbox and PlayStation controllers work everywhere: menus, matches, the Firing Range and watching the bots. Open **Controller** on the menu to see the button layout.
 - **Phones and tablets can play.** Connect a controller (Bluetooth) and press any button on it, and the deploy buttons and the Firing Range appear. Without one, phones still watch the bots.
 - Left stick moves (click it to dodge), right stick looks (click it for the Arc Blade), triggers fire and aim, **Start** pauses, **B** backs out of menus.
 - New **Stick** setting for look speed (shown when a controller is connected). Invert Y works for the stick too.
 - Hints on screen show controller buttons while you're using one.
+
+## 0.17.0 — 2026-12-08 — Two new arenas
+
+- **New arena: Smelter Nine** (6v6). A foundry hall built around a **slag pit**. Fall in and you're gone, and if someone knocked you in (a breach slug, a rocket, a grenade) the kill is theirs. A narrow pour bridge crosses the pit. A ladle hangs above it with the overshield, reached by jump pads from the lip. Drop off its ends onto the bridge, carefully. Around the pit: ingot stacks and a gallery on the casting floor (Rail Rifle up top), and mill beds, furnaces and the Arc Mortar in the rolling mill.
+- **New arena: Railhead** (8v8). An open ore yard under the sky, with long sightlines. Two lines of parked hauler cars each side, and you have to cross them to reach the other base. A signal footbridge runs down the middle 6 m up with the Rail Rifle at its centre, reached by stairs at both ends and jump pads. The overshield hides under the bridge. Engine sheds in the south hold the Hydras, and there's a fuel depot in the north. Climb the step crates onto a hauler car for armour and a view.
+- Pick them from the **Map** list on the menu. They're in the map designer, balance lab and dev panel too.
+- Bots no longer dodge off ledges into pits, and they don't steer off course in mid-air after a jump pad.
 
 ## 0.16.0 — 2026-12-08 — A calmer pace
 

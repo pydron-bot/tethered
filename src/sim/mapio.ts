@@ -25,6 +25,7 @@ const BOX_KIND_SET: Record<BoxKind, true> = {
   rock: true,
   generator: true,
   console: true,
+  slag: true,
 };
 const PICKUP_KIND_SET: Record<PickupKind, true> = {
   health: true,

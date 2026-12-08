@@ -106,6 +106,8 @@ const input = new InputState(canvas);
 // Game controllers (src/client/gamepad.ts): play with a pad, menus included; on phones a pad unlocks playing.
 const pad = new Pad(() => (navigator.getGamepads?.() ?? []) as unknown as readonly (PadLike | null)[]);
 const padNav = new PadNav();
+// Read the pad between frames too: on a slow frame a quick tap would otherwise come and go unseen.
+setInterval(() => pad.sample(), 8);
 let padWas = false;
 const audio = new Audio();
 const awake = new ScreenAwake();

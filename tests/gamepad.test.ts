@@ -55,6 +55,21 @@ describe('gamepad', () => {
     expect(pad.down(BTN.RT)).toBe(true);
   });
 
+  it('still sees a tap that starts and ends between two frames', () => {
+    const g = fakePad();
+    const pad = new Pad(() => [g]);
+    pad.poll();
+    hold(g, BTN.Back);
+    pad.sample();
+    hold(g, BTN.Back, false);
+    pad.sample();
+    pad.poll();
+    expect(pad.pressed(BTN.Back)).toBe(true);
+    pad.poll();
+    expect(pad.down(BTN.Back)).toBe(false);
+    expect(pad.released(BTN.Back)).toBe(true);
+  });
+
   it('swallows a held press until it is let go (A to deploy is not a jump)', () => {
     const g = fakePad();
     const pad = new Pad(() => [g]);
