@@ -3,7 +3,7 @@
 // labels; mirrored (generated) entities are drawn faded and select their source.
 
 import { OBJECTIVES } from '../sim/assault.ts';
-import type { GameMap } from '../sim/map.ts';
+import type { GameMap, PickupKind } from '../sim/map.ts';
 import type { Box, V3 } from '../sim/math.ts';
 import { Collider } from '../sim/physics.ts';
 import { entBounds, entKey, findEnt, isGhost, KIND_HEIGHTS, PICKUP_RESPAWN, stageBox, translate, type EBox, type EntKey, type EntType, type EPad, type ESpawn, type GenRef } from './doc.ts';
@@ -15,13 +15,19 @@ const TEAM_CSS = ['#4f8cff', '#ff5a5a'];
 const GATE_CSS = '#b070ff';
 const OBJ_CSS = '#ffd27a';
 const SRC: Flip = { x: false, z: false };
-const PICKUP_CSS: Record<string, [string, string]> = {
+const PICKUP_CSS: Record<PickupKind, [string, string]> = {
   health: ['#5fd47a', 'H'],
   armour: ['#ffb347', 'A'],
   plating: ['#c9c2b0', 'P'],
   shield: ['#57d0ff', 'S'],
   hydra: ['#ff7a3d', 'R'],
   ammo: ['#d8c24a', 'M'],
+  rail: ['#b98cff', 'L'],
+  mortar: ['#7fe0c0', 'O'],
+  shard: ['#ff9a9a', 'G'],
+  overload: ['#f5f5f5', 'V'],
+  haze: ['#9aa3b5', 'Z'],
+  mine: ['#ff5a5a', 'T'],
 };
 
 interface Hit {
