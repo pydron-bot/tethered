@@ -44,6 +44,8 @@ interface Settings {
   map?: string;
   /** Role key (roles.ts) for your frame. */
   role?: string;
+  /** Take the role's alternative loadout (Infiltrator: Marksman) when it has one. */
+  marksman?: boolean;
 }
 
 const KEY = 'tethered.settings';
@@ -59,6 +61,8 @@ try {
 const save = () => localStorage.setItem(KEY, JSON.stringify(settings));
 /** Your role (roles.ts) from the settings; Assault if unset. */
 const myRole = (): number => roleByKey(settings.role) ?? 0;
+/** Loadout within the role: 1 = its `alt` (Marksman) when it has one and you picked it. */
+const myLoadout = (): number => (settings.marksman && ROLES[myRole()].alt ? 1 : 0);
 
 const params = new URLSearchParams(location.search);
 // ?autoplay: watch a bot's first-person view (no menu). Used for screenshots and as a demo.
@@ -179,7 +183,7 @@ function startMatch(team: number, opts?: MatchOptions): void {
     save();
   }
   audio.start();
-  match = createMatch(opts ?? { difficulty: settings.difficulty, humanTeam: team, humanRole: myRole(), seed: Math.floor(Math.random() * 1e9) });
+  match = createMatch(opts ?? { difficulty: settings.difficulty, humanTeam: team, humanRole: myRole(), humanLoadout: myLoadout(), seed: Math.floor(Math.random() * 1e9) });
   me = match.human;
   renderer.setWorld(match.world);
   hud.reset();
@@ -382,12 +386,31 @@ for (const r of ROLES) {
   roleSel.appendChild(o);
 }
 roleSel.value = ROLES[myRole()].key;
-const showRole = () => (roleNote.textContent = ROLES[myRole()].blurb);
+const loadSel = $('set-loadout') as HTMLSelectElement;
+const loadLabel = $('loadout-label');
+const showRole = () => {
+  const r = ROLES[myRole()];
+  roleNote.textContent = myLoadout() && r.alt ? r.alt.blurb : r.blurb;
+  // Loadout picker: only for roles with an alternative.
+  loadLabel.style.display = r.alt ? '' : 'none';
+  if (r.alt) {
+    loadSel.options[0].textContent = r.stdName ?? 'Standard';
+    loadSel.options[1].textContent = r.alt.name;
+    loadSel.value = String(myLoadout());
+  }
+};
+loadSel.addEventListener('change', () => {
+  settings.marksman = loadSel.value === '1';
+  save();
+  showRole();
+  if (me >= 0 && match.world.settings.roles) match.world.players[me].nextLoadout = myLoadout();
+});
 /** While down: the role your next frame re-tethers as (also kept as your menu choice). */
 function pickRole(i: number): void {
   if (me < 0) return;
   match.world.players[me].nextRole = i;
   settings.role = ROLES[i].key;
+  match.world.players[me].nextLoadout = myLoadout();
   roleSel.value = settings.role;
   save();
   showRole();
@@ -397,7 +420,10 @@ roleSel.addEventListener('change', () => {
   settings.role = roleSel.value;
   save();
   showRole();
-  if (me >= 0 && match.world.settings.roles) match.world.players[me].nextRole = myRole();
+  if (me >= 0 && match.world.settings.roles) {
+    match.world.players[me].nextRole = myRole();
+    match.world.players[me].nextLoadout = myLoadout();
+  }
 });
 const diff = $('set-diff') as HTMLSelectElement;
 const sens = $('set-sens') as HTMLInputElement;

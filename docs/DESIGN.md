@@ -347,6 +347,10 @@ over the grey-box stand-ins (still the fallback, and `?art=box`).
 Next: Derek plays it; tune feel (movement speeds, damage, bot difficulty);
 then Milestone 2 (one base with an objective chain, roles, squads).
 
+## Marksman loadout (2026-12-08, v0.21.0)
+
+Derek picked the marksman idea from the Basin finding. Infiltrators get a second loadout, **Marksman**: a Rail Rifle (10 rounds) instead of the Flechette SMG; Overloads and Cloak stay (snipe, then cloak away). Menu **Loadout** under Role (shown only for roles that have one). Bots: 60% of Infiltrators on open maps, 25% in arenas. Basin batches: Rail kills 3.7% → 7.4%, pistol unchanged (~26%): the other roles' guns still fall off past 30 m, so bots switch to the pistol. Revisit once vehicles change ranges.
+
 ## Roles status (2026-12-08, v0.18.0)
 
 Built: `src/sim/roles.ts` (`ROLES`, `ROLE_TUNING` in the dev panel's group

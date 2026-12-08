@@ -7,6 +7,11 @@ that the top entry matches `package.json`.
 
 Entry format: `## x.y.z — YYYY-MM-DD — Title`, then `- ` bullet lines (plain text, `**bold**` allowed).
 
+## 0.21.0 — 2026-12-08 — Marksman
+
+- **Infiltrator Marksman loadout.** Pick **Loadout → Marksman** on the menu (under Role, when you're an Infiltrator) to spawn with a Rail Rifle and 10 rounds instead of the Flechette SMG. You keep Overloads and Cloak: take your shot, then disappear.
+- Some bot Infiltrators go Marksman too, more often on open maps like Tailings Basin. Watch the ridgelines. The scoreboard tags them **MRK**.
+
 ## 0.20.0 — 2026-12-08 — Tailings Basin
 
 - **New map: Tailings Basin.** The first open map: 8 v 8 across a 320 m valley of real hills, banks and gullies instead of flat floors. Pick it from **Map** on the menu.

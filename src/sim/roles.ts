@@ -8,6 +8,7 @@
 //   (one each, World.sentries); repairs the shield generator faster.
 // - Infiltrator: Flechette SMG, Overloads. **Cloak**: near-invisible for a few
 //   seconds, silent footsteps; firing or throwing breaks it. Hacks faster.
+//   Marksman loadout (`alt`): a Rail Rifle with a few rounds instead of the SMG.
 // - Support: Pulse Carbine, Haze. **Nanite pulse**: heals, re-plates and
 //   resupplies every teammate close by (and itself, less).
 //
@@ -22,6 +23,16 @@ export const ROLE_COUNT = 4;
 
 export type AbilityKind = 'bulwark' | 'sentry' | 'cloak' | 'pulse';
 
+/** A role's second loadout (Player.loadout 1): swaps the primary, keeps the throwable and ability. */
+export interface AltLoadout {
+  key: 'marksman';
+  name: string;
+  blurb: string;
+  primary: number;
+  /** Rounds it spawns with (the primary's spawnAmmo may be 0: a pickup weapon). */
+  ammo: number;
+}
+
 export interface RoleDef {
   id: RoleId;
   /** Short id (settings, URLs, tests). */
@@ -35,6 +46,9 @@ export interface RoleDef {
   throwable: number;
   ability: AbilityKind;
   abilityName: string;
+  /** Name of the standard loadout, when the role also has an alternative. */
+  stdName?: string;
+  alt?: AltLoadout;
 }
 
 export const ROLES: readonly RoleDef[] = [
@@ -70,6 +84,14 @@ export const ROLES: readonly RoleDef[] = [
     throwable: T.Overload,
     ability: 'cloak',
     abilityName: 'Cloak',
+    stdName: 'Close (Flechette SMG)',
+    alt: {
+      key: 'marksman',
+      name: 'Marksman (Rail Rifle)',
+      blurb: 'Marksman: a Rail Rifle (10 rounds) instead of the SMG. Pick fights from far out, then cloak away.',
+      primary: W.Rail,
+      ammo: 10,
+    },
   },
   {
     id: Role.Support,
@@ -133,6 +155,13 @@ export const ROLE_TUNING = {
   /** Engineers count this many times over when repairing the shield generator. */
   engineerRepair: 2,
 };
+
+/** The primary (and its spawn ammo, or null for the weapon's own) a frame spawns with. */
+export function loadoutPrimary(role: number, loadout: number): { primary: number; also: number[]; ammo: number | null } {
+  const r = ROLES[role];
+  if (loadout === 1 && r.alt) return { primary: r.alt.primary, also: [], ammo: r.alt.ammo };
+  return { primary: r.primary, also: r.also, ammo: null };
+}
 
 /** Cooldown of a role's ability (s). */
 export function abilityCooldown(role: number): number {

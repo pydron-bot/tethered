@@ -28,6 +28,31 @@ function duel(ra: number, rb: number, d = 10) {
 }
 
 describe('loadouts', () => {
+  it('the Infiltrator Marksman spawns with a Rail Rifle instead of the SMG', () => {
+    const w = new World(flatMap(), { seed: 3, roles: true });
+    const m = w.addPlayer('M', 0, false, Role.Infiltrator, 1);
+    expect(m.has[W.Rail]).toBe(true);
+    expect(m.has[W.Smg]).toBe(false);
+    expect(m.ammo[W.Rail]).toBe(ROLES[Role.Infiltrator].alt!.ammo);
+    expect(m.weapon).toBe(W.Rail);
+    expect(m.nade).toBe(T.Overload);
+    // Roles without an alternative ignore the loadout.
+    const e = w.addPlayer('E', 1, false, Role.Engineer, 1);
+    expect(e.loadout).toBe(0);
+    expect(e.weapon).toBe(W.Carbine);
+  });
+
+  it('some bot Infiltrators go Marksman, more on open ground', () => {
+    let arena = 0;
+    let open = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      for (const p of new Match({ map: 'railhead', seed, difficulty: 'normal', humanTeam: -1 }).world.players) if (p.loadout === 1) arena++;
+      for (const p of new Match({ map: 'basin', seed, difficulty: 'normal', humanTeam: -1 }).world.players) if (p.loadout === 1) open++;
+    }
+    expect(arena).toBeGreaterThan(0);
+    expect(open).toBeGreaterThan(arena);
+  });
+
   it('each role spawns with blade, pistol, its primaries and its throwable', () => {
     for (const r of ROLES) {
       const { a } = duel(r.id, 0);

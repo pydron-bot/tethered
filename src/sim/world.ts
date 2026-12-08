@@ -3,7 +3,7 @@
 // World runs locally for solo play and on a server later. The renderer reads
 // state and the per-tick `events` list.
 
-import { abilityCooldown, ROLE_TUNING, ROLES, type AbilityKind } from './roles.ts';
+import { abilityCooldown, loadoutPrimary, ROLE_TUNING, ROLES, type AbilityKind } from './roles.ts';
 import { Assault, boxDist, OBJECTIVES, type AssaultEventKind } from './assault.ts';
 import { PICKUP_THROWABLE, PICKUP_WEAPON, type GameMap, type PickupDef, type PickupKind, type SpawnPoint } from './map.ts';
 import {
@@ -248,6 +248,9 @@ export interface Player {
   /** Role (roles.ts; set at spawn from `nextRole`), the role picked for the next re-tether, ability cooldown left. */
   role: number;
   nextRole: number;
+  /** Loadout within the role (0 standard, 1 the role's `alt`, e.g. Marksman), and the one for the next re-tether. */
+  loadout: number;
+  nextLoadout: number;
   abilityCd: number;
   /** Infiltrator cloak: seconds left (0 = visible). */
   cloakT: number;
@@ -440,7 +443,7 @@ export class World {
     if (this.assault) this.col.gates = this.assault.gates;
   }
 
-  addPlayer(name: string, team: number, bot: boolean, role = 0): Player {
+  addPlayer(name: string, team: number, bot: boolean, role = 0, loadout = 0): Player {
     const p: Player = {
       id: this.players.length,
       name,
@@ -504,6 +507,8 @@ export class World {
       slideQueued: false,
       role,
       nextRole: role,
+      loadout,
+      nextLoadout: loadout,
       abilityCd: 0,
       cloakT: 0,
     };
@@ -585,14 +590,17 @@ export class World {
     p.has = [...SPAWN_HAS];
     p.ammo = WEAPONS.map((w) => w.spawnAmmo);
     p.role = p.nextRole;
+    p.loadout = ROLES[p.role]?.alt ? p.nextLoadout : 0;
     p.abilityCd = 0;
     p.cloakT = 0;
     const role = this.settings.roles ? ROLES[p.role] : null;
     if (role) {
       // Blade, pistol and the role's primary; the other primaries are left at the door.
       p.has[W.Carbine] = p.has[W.Scatter] = p.has[W.Smg] = false;
-      p.has[role.primary] = true;
-      for (const w of role.also) p.has[w] = true;
+      const lo = loadoutPrimary(p.role, p.loadout);
+      p.has[lo.primary] = true;
+      if (lo.ammo !== null) p.ammo[lo.primary] = lo.ammo;
+      for (const w of lo.also) p.has[w] = true;
       p.armour += ROLE_TUNING.plating[role.key];
     }
     p.ricochetT = 0;
@@ -612,7 +620,7 @@ export class World {
     p.jumpBufT = 0;
     p.airT = 0;
     p.slideQueued = false;
-    p.weapon = role ? role.primary : W.Carbine;
+    p.weapon = role ? loadoutPrimary(p.role, p.loadout).primary : W.Carbine;
     p.switchT = 0;
     p.refireT = 0;
     p.empT = 0;
