@@ -29,7 +29,8 @@ import { findPath, nearestNode, type NavGraph, type NavLink } from './nav.ts';
 import { HEIGHT, MOVE } from './physics.ts';
 import { Rng } from './rng.ts';
 import { BLADE, HYDRA, MORTAR, PISTOL, RAIL, T, THROW, W, WEAPONS } from './weapons.ts';
-import { Dodge, idleInput, type Input, type Mine, type Player, type World } from './world.ts';
+import { Dodge, idleInput, SENTRY_HEAD, type Input, type Mine, type Player, type Sentry, type World } from './world.ts';
+import { ROLE_TUNING, ROLES } from './roles.ts';
 
 /**
  * Pitch to lob something launched at `speed` along the view plus `up` straight
@@ -358,6 +359,8 @@ export class Bot {
   private throwPlan: ThrowPlan | null = null;
   /** An enemy Tripmine we've spotted and mean to shoot off the wall. */
   private mineAim: Mine | null = null;
+  /** An enemy Sentry it's going to shoot down. */
+  private sentryAim: Sentry | null = null;
   /** Rail Rifle: charge to reach before letting go. */
   private railWant = 1;
 
@@ -434,8 +437,15 @@ export class Bot {
       // Winding up a throw: hands busy.
     } else if (!seen && this.genAim) this.shootGen(inp);
     else if ((!tgt || !seen) && this.mineAim) this.shootMine(inp);
+    else if ((!tgt || !seen) && this.sentryAim) this.shootSentry(inp);
     else this.shoot(tgt, seen, inp);
-    this.throwables(tgt, seen, inp);
+    if (me.cloakT <= 0) this.throwables(tgt, seen, inp);
+    this.ability(tgt, seen, inp);
+    // Cloaked: hold fire until close (or its back is turned), so the cloak lasts.
+    if (me.cloakT > 0 && tgt && seen && distXZ(me.pos, tgt.pos) > 9 && !this.backTurned(tgt)) {
+      inp.fire = false;
+      inp.alt = false;
+    }
     this.move(dt, tgt, seen, inp);
     this.evade(tgt, seen, inp);
     if (inp.dodge && !this.dodgeIsSafe(inp.dodge)) inp.dodge = 0;
@@ -458,6 +468,7 @@ export class Bot {
     this.genAim = null;
     this.throwPlan = null;
     this.mineAim = null;
+    this.sentryAim = null;
     this.aware.clear();
     this.seenAt.clear();
     this.glance = null;
@@ -511,7 +522,7 @@ export class Bot {
       // so do running footsteps, close by.
       const heard =
         (firing && (d < BOT_HEARING || (q.weapon === W.Rail && d < RAIL.revealRange))) ||
-        (d < P.steps && q.onGround && !crouched && q.slideT <= 0 && speed > P.stepSpeed);
+        (d < P.steps && q.onGround && !crouched && q.slideT <= 0 && speed > P.stepSpeed && q.cloakT <= 0);
       const hurtByQ = me.lastAttacker === q.id && w.time - me.lastAttackT < 0.5;
       if (!inFov && !heard && !hurtByQ) {
         this.fade(q.id, dt);
@@ -522,12 +533,15 @@ export class Bot {
       let seen = false;
       if (los && inFov && me.blindT < 0.4) {
         // Noticing takes a moment, except for someone we were just fighting or bumped into.
-        const known = w.time - (this.seenAt.get(q.id) ?? -99) < P.memory;
+        // A cloaked Infiltrator (roles.ts) is barely there unless it's right on top of us.
+        const cloaked = w.cloakedTo(q, eye);
+        const known = !cloaked && w.time - (this.seenAt.get(q.id) ?? -99) < P.memory;
         let a = this.aware.get(q.id) ?? 0;
+        if (cloaked) a = Math.min(a, 0.5);
         if (known || touch) a = 1;
         else {
           const expected = lookingFor.some((p) => dot(norm(sub({ x: p.x, y: p.y + 1, z: p.z }, eye)), toQ) > 0.94);
-          const rate = spotRate(this.profile.notice, { angle: Math.acos(clamp(cosOff, -1, 1)), dist: d, speed, crouched, firing, expected, scoped });
+          const rate = spotRate(this.profile.notice, { angle: Math.acos(clamp(cosOff, -1, 1)), dist: d, speed, crouched, firing, expected, scoped }) * (cloaked ? ROLE_TUNING.cloak.spotMult : 1);
           a = Math.min(1, a + rate * dt + (hurtByQ ? 0.35 : 0));
         }
         this.aware.set(q.id, a);
@@ -587,6 +601,22 @@ export class Bot {
     }
     // Caught something out of the corner of its eye: look at it properly.
     if (best < 0 && suspect) this.suspect = { at: w.center(suspect), until: w.time + 0.5 };
+    // Enemy Sentries in view (roles.ts): shoot them down when there's no frame to fight.
+    if (this.sentryAim && (this.sentryAim.dead || dist(eye, this.sentryAim.pos) > 40)) this.sentryAim = null;
+    if (!this.sentryAim && me.blindT < 0.4 && w.sentries.length > 0) {
+      for (const st of w.sentries) {
+        if (st.dead || st.team === me.team) continue;
+        const at = add(st.pos, { x: 0, y: SENTRY_HEAD * 0.6, z: 0 });
+        const d = dist(eye, at);
+        if (d > 35) continue;
+        // In view, or it's the one shooting at us.
+        const shootingMe = st.target === me.id;
+        if (!shootingMe && dot(norm(sub(at, eye)), view) < cosFov) continue;
+        if (!w.col.clear(eye, at)) continue;
+        this.sentryAim = st;
+        break;
+      }
+    }
     // Enemy Tripmines in view (the laser or the blinking light): shoot them off the wall.
     if (this.mineAim && (this.mineAim.dead || dist(eye, this.mineAim.pos) > 30)) this.mineAim = null;
     if (!this.mineAim && me.blindT < 0.4 && w.mines.length > 0) {
@@ -910,6 +940,67 @@ export class Bot {
     else if (on) inp.fire = true;
   }
 
+  private shootSentry(inp: Input): void {
+    const w = this.world;
+    const me = this.me;
+    const st = this.sentryAim!;
+    const eye = w.eye(me);
+    const at = add(st.pos, { x: 0, y: SENTRY_HEAD * 0.6, z: 0 });
+    const d = dist(eye, at);
+    const view = dirFromAngles(this.yaw, this.pitch);
+    const off = Math.acos(clamp(dot(view, norm(sub(at, eye))), -1, 1));
+    if (off < Math.atan2(0.4, d) + 0.02) inp.fire = me.weapon !== W.Rail;
+  }
+
+  /**
+   * Role abilities (roles.ts). Assault: Bulwark when a fight turns against it.
+   * Support: a Nanite pulse when teammates close by (or it) are hurt or low on
+   * ammo. Engineer: a Sentry where it's holding ground (or mid-fight, now and
+   * then). Infiltrator: Cloak to close in on someone or to slip away.
+   */
+  private ability(tgt: Player | null, seen: boolean, inp: Input): void {
+    const w = this.world;
+    const me = this.me;
+    if (!w.settings.roles || me.abilityCd > 0 || me.cloakT > 0) return;
+    const role = ROLES[me.role];
+    if (!role) return;
+    const hurt = w.time - me.hurtT < 1.5;
+    switch (role.ability) {
+      case 'bulwark': {
+        const pool = me.health + me.armour + me.shield;
+        if (tgt && seen && me.shield < 30 && (pool < 130 || (hurt && me.health < 80))) inp.ability = true;
+        break;
+      }
+      case 'pulse': {
+        let need = 0;
+        const c = w.center(me);
+        for (const q of w.players) {
+          if (!q.alive || q.team !== me.team || q === me) continue;
+          if (dist(c, w.center(q)) > ROLE_TUNING.pulse.radius * 0.9 || !w.col.clear(c, w.center(q))) continue;
+          if (q.health < 70 || q.armour < 25) need++;
+        }
+        if (need >= 2 || (need >= 1 && !seen) || me.health < 45) inp.ability = true;
+        break;
+      }
+      case 'sentry': {
+        if (!me.onGround || w.sentries.some((st) => st.owner === me.id)) break;
+        const holding = this.pathI >= this.path.length && (this.goalKind === 'guard' || this.goalKind === 'contest' || this.goalKind === 'roam' || this.goalKind === 'hunt');
+        const midFight = tgt && seen && distXZ(me.pos, tgt.pos) > 8 && this.rng.chance(0.01);
+        if ((holding && this.rng.chance(0.05)) || midFight) inp.ability = true;
+        break;
+      }
+      case 'cloak': {
+        // Closing on someone who hasn't seen us, heading for the fight or the objective, or getting out.
+        const k = this.goalKind;
+        const closing = !seen && this.lastKnown && w.time - this.lastKnownT < 3 && dist(me.pos, this.lastKnown) < 30;
+        const pushing = !seen && (k === 'hack' || k === 'attack') && this.goal && dist(me.pos, this.goal) < 35;
+        const escaping = k === 'cover' && hurt && me.health < 50;
+        if ((closing || pushing || escaping) && this.rng.chance(0.08)) inp.ability = true;
+        break;
+      }
+    }
+  }
+
   /**
    * Throwables. Shard at a target at mid range (or round the corner it went
    * behind), Overload before pushing in, Haze to cover a retreat, Tripmine on
@@ -1105,6 +1196,9 @@ export class Bot {
         this.wantWeapon = has(W.Hydra) && d > 6 ? W.Hydra : has(W.Mortar) && d > 6 ? W.Mortar : has(W.Carbine) ? W.Carbine : has(W.Smg) ? W.Smg : has(W.Scatter) ? W.Scatter : W.Pistol;
       } else if (this.mineAim) {
         this.wantWeapon = has(W.Carbine) ? W.Carbine : has(W.Smg) ? W.Smg : W.Pistol;
+      } else if (this.sentryAim) {
+        const d = dist(me.pos, this.sentryAim.pos);
+        this.wantWeapon = has(W.Hydra) && d > 6 ? W.Hydra : has(W.Carbine) ? W.Carbine : has(W.Smg) ? W.Smg : has(W.Scatter) && d < 12 ? W.Scatter : W.Pistol;
       } else {
         this.wantWeapon = has(W.Hydra) ? W.Hydra : has(W.Mortar) ? W.Mortar : has(W.Carbine) ? W.Carbine : has(W.Smg) ? W.Smg : has(W.Scatter) ? W.Scatter : W.Pistol;
       }
@@ -1184,6 +1278,8 @@ export class Bot {
       }
     } else if ((!tgt || !seen) && this.mineAim) {
       desired = anglesFromDir(sub(this.mineAim.pos, eye));
+    } else if ((!tgt || !seen) && this.sentryAim) {
+      desired = anglesFromDir(sub(add(this.sentryAim.pos, { x: 0, y: SENTRY_HEAD * 0.6, z: 0 }), eye));
     } else if (tgt && seen && w.time - this.acquiredAt > this.profile.reaction * 0.5) {
       // Reaction lag: the bot tracks a smoothed (late) estimate of where the target is.
       const actual = this.aimPoint(tgt);

@@ -106,6 +106,7 @@ export const ATTACK_ROW: Record<KillWeapon, number> = {
   shard: THROW_ROW,
   mine: THROW_ROW,
   fall: -1,
+  sentry: -1,
 };
 
 export interface RowStats {

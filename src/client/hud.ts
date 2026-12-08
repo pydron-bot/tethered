@@ -27,6 +27,7 @@ export const KILL_LABEL: Record<KillWeapon, string> = {
   sticky: 'STICKY',
   shard: 'SHARD',
   mine: 'TRIPMINE',
+  sentry: 'SENTRY',
 };
 
 const PICKUP_LABEL: Record<string, string> = {

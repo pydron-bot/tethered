@@ -3,6 +3,7 @@
 // World runs locally for solo play and on a server later. The renderer reads
 // state and the per-tick `events` list.
 
+import { abilityCooldown, ROLE_TUNING, ROLES, type AbilityKind } from './roles.ts';
 import { Assault, boxDist, OBJECTIVES, type AssaultEventKind } from './assault.ts';
 import { PICKUP_THROWABLE, PICKUP_WEAPON, type GameMap, type PickupDef, type PickupKind, type SpawnPoint } from './map.ts';
 import {
@@ -10,6 +11,7 @@ import {
   clamp,
   copy,
   cross,
+  anglesFromDir,
   dirFromAngles,
   dist,
   distXZ,
@@ -19,6 +21,7 @@ import {
   scale,
   sub,
   v3,
+  wrapAngle,
   type Box,
   type V3,
 } from './math.ts';
@@ -98,6 +101,8 @@ export interface Input {
   /** Throwable (held to cook, thrown on release): G, and B for the alt throw. */
   throw: boolean;
   throwAlt: boolean;
+  /** Role ability (Q), pressed this tick. */
+  ability?: boolean;
 }
 
 /** Spread/bloom factor for a player's current ADS blend: 1 at the hip, `full` fully aimed. */
@@ -138,7 +143,9 @@ export type KillWeapon =
   | 'mortar'
   | 'sticky'
   | 'shard'
-  | 'mine';
+  | 'mine'
+  /** An Engineer's Sentry turret (credited to the Engineer). */
+  | 'sentry';
 
 /** Everything that bursts: projectiles, grenades, mines. */
 export type BlastKind = 'rocket' | 'emp' | 'mortar' | 'sticky' | 'shard' | 'overload' | 'haze' | 'mine';
@@ -238,8 +245,39 @@ export interface Player {
   jumpBufT: number;
   airT: number;
   slideQueued: boolean;
+  /** Role (roles.ts; set at spawn from `nextRole`), the role picked for the next re-tether, ability cooldown left. */
+  role: number;
+  nextRole: number;
+  abilityCd: number;
+  /** Infiltrator cloak: seconds left (0 = visible). */
+  cloakT: number;
   /** Dev-panel cheats (src/dev/cheats.ts). Undefined for every normal frame. */
   cheat?: Cheats;
+}
+
+/** An Engineer's deployed auto-turret. */
+export interface Sentry {
+  id: number;
+  owner: number;
+  team: number;
+  /** Base, on the ground. The head (muzzle) is at `pos.y + SENTRY_HEAD`. */
+  pos: V3;
+  yaw: number;
+  pitch: number;
+  health: number;
+  born: number;
+  refireT: number;
+  /** Frame it is tracking (-1 none) and since when (reaction delay). */
+  target: number;
+  targetT: number;
+  dead: boolean;
+}
+
+/** Sentry geometry: head height above its base, and its hit box half-size. */
+export const SENTRY_HEAD = 1.05;
+export const SENTRY_HALF = 0.45;
+export function sentryBox(s: { pos: V3 }): Box {
+  return { min: { x: s.pos.x - SENTRY_HALF, y: s.pos.y, z: s.pos.z - SENTRY_HALF }, max: { x: s.pos.x + SENTRY_HALF, y: s.pos.y + SENTRY_HEAD + 0.3, z: s.pos.z + SENTRY_HALF } };
 }
 
 /** Per-frame dev cheats. Only the dev panel sets these, and only on the human's frame. */
@@ -331,6 +369,10 @@ export type GameEvent =
   | { type: 'load'; p: number; n: number }
   | { type: 'bounce'; pos: V3 }
   | { type: 'reload'; p: number }
+  // Roles (roles.ts): an ability went off; a Sentry fired, or went down.
+  | { type: 'ability'; p: number; kind: AbilityKind; pos: V3 }
+  | { type: 'sentryShot'; id: number; from: V3; to: V3 }
+  | { type: 'sentryDown'; id: number; pos: V3; by: number }
   | { type: 'matchEnd'; winner: number }
   // Attack / defend (assault.ts): objective moments, and hits on the generator.
   | { type: 'assault'; what: AssaultEventKind; team: number; stage: number }
@@ -346,9 +388,11 @@ export interface MatchSettings {
   scoreLimit: number;
   timeLimit: number;
   seed: number;
+  /** Roles on (roles.ts): role loadouts and abilities. Off: everyone carries every primary, no abilities. */
+  roles: boolean;
 }
 
-export const DEFAULT_SETTINGS: MatchSettings = { teamSize: 8, scoreLimit: 80, timeLimit: 600, seed: 1 };
+export const DEFAULT_SETTINGS: MatchSettings = { teamSize: 8, scoreLimit: 80, timeLimit: 600, seed: 1, roles: false };
 
 export class World {
   readonly map: GameMap;
@@ -361,6 +405,7 @@ export class World {
   projectiles: Projectile[] = [];
   mines: Mine[] = [];
   clouds: Cloud[] = [];
+  sentries: Sentry[] = [];
   pickups: Pickup[];
   events: GameEvent[] = [];
   score = [0, 0];
@@ -395,7 +440,7 @@ export class World {
     if (this.assault) this.col.gates = this.assault.gates;
   }
 
-  addPlayer(name: string, team: number, bot: boolean): Player {
+  addPlayer(name: string, team: number, bot: boolean, role = 0): Player {
     const p: Player = {
       id: this.players.length,
       name,
@@ -457,6 +502,10 @@ export class World {
       jumpBufT: 0,
       airT: 0,
       slideQueued: false,
+      role,
+      nextRole: role,
+      abilityCd: 0,
+      cloakT: 0,
     };
     this.players.push(p);
     this.spawn(p);
@@ -497,6 +546,7 @@ export class World {
     this.stepProjectiles(dt);
     this.stepMines();
     this.stepClouds();
+    this.stepSentries(dt);
     this.stepPickups(dt);
     if (this.assault) this.assault.step(this, dt);
     else if (this.time >= this.settings.timeLimit) this.endMatch();
@@ -534,11 +584,22 @@ export class World {
     p.shield = 0;
     p.has = [...SPAWN_HAS];
     p.ammo = WEAPONS.map((w) => w.spawnAmmo);
+    p.role = p.nextRole;
+    p.abilityCd = 0;
+    p.cloakT = 0;
+    const role = this.settings.roles ? ROLES[p.role] : null;
+    if (role) {
+      // Blade, pistol and the role's primary; the other primaries are left at the door.
+      p.has[W.Carbine] = p.has[W.Scatter] = p.has[W.Smg] = false;
+      p.has[role.primary] = true;
+      for (const w of role.also) p.has[w] = true;
+      p.armour += ROLE_TUNING.plating[role.key];
+    }
     p.ricochetT = 0;
     p.ricochetCd = 0;
     p.railCharge = 0;
-    p.nade = T.Shard;
-    p.nades = THROW.spawnShards;
+    p.nade = role ? role.throwable : T.Shard;
+    p.nades = role ? ROLE_TUNING.nades[role.key] : THROW.spawnShards;
     p.cookT = -1;
     p.throwCd = 0;
     p.blindT = 0;
@@ -551,7 +612,7 @@ export class World {
     p.jumpBufT = 0;
     p.airT = 0;
     p.slideQueued = false;
-    p.weapon = W.Carbine;
+    p.weapon = role ? role.primary : W.Carbine;
     p.switchT = 0;
     p.refireT = 0;
     p.empT = 0;
@@ -698,6 +759,7 @@ export class World {
 
     this.stepWeapon(p, inp, dt);
     this.stepThrow(p, inp, dt);
+    this.stepAbility(p, inp, dt);
     p.prevAlt = inp.alt;
     p.prevFire = inp.fire;
   }
@@ -1264,6 +1326,18 @@ export class World {
         victim = null;
       }
     }
+    // Enemy Sentries take hitscan fire.
+    let sentryHit: Sentry | null = null;
+    for (const s of this.sentries) {
+      if (s.dead || s.team === p.team) continue;
+      const h = rayBox(from, dir, sentryBox(s), maxT);
+      if (h) {
+        maxT = h.t;
+        sentryHit = s;
+        victim = null;
+        mineHit = null;
+      }
+    }
     const end = add(from, scale(dir, maxT));
     this.events.push({ type: 'tracer', p: p.id, from, to: end, weapon, alt });
     const scaled = (dmg: number): number => {
@@ -1274,6 +1348,11 @@ export class World {
     };
     if (mineHit) {
       this.detonateMine(mineHit);
+      return { pos: end, wall: null, dist: already + maxT };
+    }
+    if (sentryHit) {
+      this.events.push({ type: 'impact', pos: end, normal: scale(dir, -1), weapon });
+      this.damageSentry(sentryHit, scaled(damage), p);
       return { pos: end, wall: null, dist: already + maxT };
     }
     if (victim) {
@@ -1352,6 +1431,7 @@ export class World {
     victim.fanning = false;
     victim.railCharge = 0;
     victim.blindT = 0;
+    victim.cloakT = 0;
     // Its sticky charges fizzle; a grenade it was cooking drops, still live.
     for (const pr of this.projectiles) if (pr.kind === 'sticky' && pr.owner === victim.id) pr.dead = true;
     if (victim.cookT >= 0 && (victim.nade === T.Shard || victim.nade === T.Overload)) {
@@ -1381,6 +1461,162 @@ export class World {
     this.over = true;
     this.winner = winner ?? (this.score[0] === this.score[1] ? -1 : this.score[0] > this.score[1] ? 0 : 1);
     this.events.push({ type: 'matchEnd', winner: this.winner });
+  }
+
+  // ------------------------------------------------------------------ roles
+
+  /** Q: the role's ability (roles.ts), and the Infiltrator's cloak running down. */
+  private stepAbility(p: Player, inp: Input, dt: number): void {
+    p.abilityCd = Math.max(0, p.abilityCd - dt);
+    if (p.cloakT > 0) {
+      p.cloakT = Math.max(0, p.cloakT - dt);
+      // Firing, swinging the blade or winding up a throw drops the cloak.
+      if (p.lastFireT >= this.time - 1e-6 || p.cookT >= 0 || p.lungeT > 0) p.cloakT = 0;
+    }
+    if (!this.settings.roles || !inp.ability) return;
+    const role = ROLES[p.role];
+    if (!role) return;
+    // The cloak toggles off early on a second press (no refund).
+    if (role.ability === 'cloak' && p.cloakT > 0) {
+      p.cloakT = 0;
+      return;
+    }
+    if (p.abilityCd > 0) return;
+    switch (role.ability) {
+      case 'bulwark':
+        p.shield = Math.min(100, p.shield + ROLE_TUNING.bulwark.shield);
+        break;
+      case 'cloak':
+        p.cloakT = ROLE_TUNING.cloak.duration;
+        break;
+      case 'pulse':
+        this.nanitePulse(p);
+        break;
+      case 'sentry':
+        if (!this.deploySentry(p)) return;
+        break;
+    }
+    p.abilityCd = abilityCooldown(p.role);
+    this.events.push({ type: 'ability', p: p.id, kind: role.ability, pos: copy(p.pos) });
+  }
+
+  /** Is a frame cloaked (to someone at `from`; the shimmer shows up close)? */
+  cloakedTo(q: Player, from: V3): boolean {
+    return q.cloakT > 0 && dist(from, this.center(q)) > ROLE_TUNING.cloak.closeRange;
+  }
+
+  /** Support: heal, re-plate and resupply teammates in reach (line of sight), itself at a reduced share. */
+  private nanitePulse(p: Player): void {
+    const P = ROLE_TUNING.pulse;
+    const c = this.center(p);
+    for (const q of this.players) {
+      if (!q.alive || q.team !== p.team) continue;
+      const self = q === p;
+      if (!self && (dist(c, this.center(q)) > P.radius || !this.col.clear(c, this.center(q)))) continue;
+      const k = self ? P.selfMult : 1;
+      q.health = Math.min(100, q.health + P.health * k);
+      q.armour = Math.min(100, q.armour + P.plating * k);
+      for (let i = 0; i < WEAPONS.length; i++) {
+        const w = WEAPONS[i];
+        if (q.has[i] && w.maxAmmo > 0) q.ammo[i] = Math.min(w.maxAmmo, q.ammo[i] + Math.ceil(w.maxAmmo * P.ammo * k));
+      }
+    }
+  }
+
+  /** Engineer: put a Sentry down in front (or at its feet). One each: a new one replaces the old. */
+  private deploySentry(p: Player): boolean {
+    if (!p.onGround) return false;
+    const fwd = { x: -Math.sin(p.yaw), z: -Math.cos(p.yaw) };
+    let spot: V3 | null = null;
+    for (const r of [1.4, 0.9]) {
+      const at = { x: p.pos.x + fwd.x * r, y: p.pos.y + 0.6, z: p.pos.z + fwd.z * r };
+      const g = this.col.groundBelow(at, 1.4);
+      if (g === null) continue;
+      const base = { x: at.x, y: g, z: at.z };
+      if (this.col.overlaps(sentryBox({ pos: { ...base, y: base.y + 0.02 } }))) continue;
+      if (!this.col.clear(this.eye(p), add(base, v3(0, SENTRY_HEAD, 0)))) continue;
+      spot = base;
+      break;
+    }
+    if (!spot) return false;
+    for (const s of this.sentries) if (s.owner === p.id && !s.dead) s.dead = true;
+    this.sentries.push({ id: this.nextProj++, owner: p.id, team: p.team, pos: spot, yaw: p.yaw, pitch: 0, health: ROLE_TUNING.sentry.health, born: this.time, refireT: 0.6, target: -1, targetT: 0, dead: false });
+    return true;
+  }
+
+  damageSentry(s: Sentry, amount: number, by: Player | null): void {
+    if (s.dead || amount <= 0) return;
+    s.health -= amount * RULES.damageScale;
+    if (s.health <= 0) {
+      s.dead = true;
+      this.events.push({ type: 'sentryDown', id: s.id, pos: copy(s.pos), by: by ? by.id : -1 });
+    }
+  }
+
+  /** Sentries: track the nearest enemy frame they can see, open up after a beat. */
+  private stepSentries(dt: number): void {
+    const S = ROLE_TUNING.sentry;
+    for (const s of this.sentries) {
+      if (s.dead) continue;
+      const owner = this.players[s.owner];
+      if (this.time - s.born > S.life || !owner || owner.team !== s.team) {
+        s.dead = true;
+        this.events.push({ type: 'sentryDown', id: s.id, pos: copy(s.pos), by: -1 });
+        continue;
+      }
+      const head = add(s.pos, v3(0, SENTRY_HEAD, 0));
+      let best: Player | null = null;
+      let bestD = S.range;
+      for (const q of this.players) {
+        if (!q.alive || q.team === s.team || q.cheat?.ignored) continue;
+        const d = dist(head, this.center(q));
+        if (d > bestD || this.cloakedTo(q, head)) continue;
+        if (!this.col.clear(head, this.center(q)) || this.hazeBlocks(head, this.center(q))) continue;
+        best = q;
+        bestD = d;
+      }
+      if (!best) {
+        s.target = -1;
+        continue;
+      }
+      if (s.target !== best.id) {
+        s.target = best.id;
+        s.targetT = this.time;
+      }
+      const want = anglesFromDir(sub(this.center(best), head));
+      const turn = S.turn * dt;
+      s.yaw += clamp(wrapAngle(want.yaw - s.yaw), -turn, turn);
+      s.pitch += clamp(want.pitch - s.pitch, -turn, turn);
+      s.refireT -= dt;
+      const off = Math.abs(wrapAngle(want.yaw - s.yaw)) + Math.abs(want.pitch - s.pitch);
+      if (s.refireT > 0 || off > 0.12 || this.time - s.targetT < S.reaction) continue;
+      s.refireT = S.refire;
+      const dir = this.spreadDir(dirFromAngles(s.yaw, s.pitch), S.spread);
+      const wall = this.col.ray(head, dir, S.range + 2);
+      let maxT = wall ? wall.t : S.range + 2;
+      let victim: Player | null = null;
+      let isHead = false;
+      for (const q of this.players) {
+        if (!q.alive || q.team === s.team) continue;
+        const h1 = rayBox(head, dir, headBox(q), maxT);
+        if (h1) {
+          maxT = h1.t;
+          victim = q;
+          isHead = true;
+        }
+        const h2 = rayBox(head, dir, torsoBox(q), maxT);
+        if (h2) {
+          maxT = h2.t;
+          victim = q;
+          isHead = false;
+        }
+      }
+      const end = add(head, scale(dir, maxT));
+      this.events.push({ type: 'sentryShot', id: s.id, from: head, to: end });
+      if (victim) this.damage(victim, S.damage * (isHead ? 1.5 : 1), owner, 'sentry', isHead);
+      else if (wall) this.events.push({ type: 'impact', pos: end, normal: wall.normal, weapon: W.Carbine });
+    }
+    if (this.sentries.some((s) => s.dead)) this.sentries = this.sentries.filter((s) => !s.dead);
   }
 
   // ------------------------------------------------------------ projectiles
@@ -1548,6 +1784,14 @@ export class World {
       }
       this.damage(q, b.damage * f * (self ? RULES.selfDamage : 1), owner, b.kill, false);
     }
+    // Enemy Sentries in the blast.
+    for (const s of this.sentries) {
+      if (s.dead || (owner && s.team === owner.team)) continue;
+      const dd = boxDist(pos, sentryBox(s));
+      if (dd > b.radius) continue;
+      const f = 1 - (1 - b.edge) * (dd / b.radius);
+      this.damageSentry(s, b.damage * f * (kind === 'emp' ? 3 : 1), owner);
+    }
     // Blasts set off Tripmines nearby.
     for (const m of this.mines) if (!m.dead && dist(m.pos, pos) < b.radius * 0.8 && this.col.clear(pos, add(m.pos, scale(m.normal, 0.1)))) this.detonateMine(m);
     // Attack / defend: splash on the shield generator (EMP charges overload it).
@@ -1665,8 +1909,8 @@ export class World {
         break;
       }
       case 'ammo':
-        give(W.Carbine, WEAPONS[W.Carbine].pickupAmmo);
-        give(W.Scatter, WEAPONS[W.Scatter].pickupAmmo);
+        if (p.has[W.Carbine]) give(W.Carbine, WEAPONS[W.Carbine].pickupAmmo);
+        if (p.has[W.Scatter]) give(W.Scatter, WEAPONS[W.Scatter].pickupAmmo);
         if (p.has[W.Smg]) give(W.Smg, WEAPONS[W.Smg].pickupAmmo);
         if (p.has[W.Hydra]) give(W.Hydra, 6);
         if (p.has[W.Rail]) give(W.Rail, 3);
