@@ -1888,8 +1888,10 @@ export class World {
       }
     } else v.roll *= Math.max(0, 1 - dt * 4);
     if (v.onGround) {
-      if (throttle > 0) fwd = fwd < 0 ? Math.min(0, fwd + T.brake * dt) : Math.min(T.maxSpeed, fwd + T.accel * throttle * dt);
-      else if (throttle < 0) fwd = fwd > 0 ? Math.max(0, fwd - T.brake * -throttle * dt) : Math.max(-T.reverse, fwd - T.accel * 0.6 * -throttle * dt);
+      // Against the motion it brakes first (hard), then drives the other way. (Through
+      // zero, never clamped at it: a speck of backwards drift must not pin it there.)
+      if (throttle > 0) fwd = fwd < -0.05 ? fwd + T.brake * dt : Math.min(T.maxSpeed, Math.max(0, fwd) + T.accel * throttle * dt);
+      else if (throttle < 0) fwd = fwd > 0.05 ? fwd - T.brake * -throttle * dt : Math.max(-T.reverse, Math.min(0, fwd) - T.accel * 0.6 * -throttle * dt);
       else fwd = fwd > 0 ? Math.max(0, fwd - T.coast * dt) : Math.min(0, fwd + T.coast * dt);
       side *= Math.max(0, 1 - T.grip * dt);
       v.vel.x = f.x * fwd + r.x * side;

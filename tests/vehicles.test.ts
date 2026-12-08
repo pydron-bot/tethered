@@ -7,6 +7,7 @@ import { box } from '../src/sim/math.ts';
 import { VEHICLES } from '../src/sim/vehicles.ts';
 import { W } from '../src/sim/weapons.ts';
 import { idleInput, World, type GameEvent, type Input } from '../src/sim/world.ts';
+import { Match } from '../src/sim/match.ts';
 import { flatMap } from './flatmap.ts';
 
 const B = VEHICLES.bike;
@@ -178,6 +179,37 @@ describe('vehicles', () => {
     expect(w.vehicles.length).toBe(1);
     expect(w.vehicles[0].id).not.toBe(id);
     expect(Math.hypot(w.vehicles[0].pos.x, w.vehicles[0].pos.z)).toBeLessThan(0.01);
+  });
+
+  it('a speck of backwards drift does not pin it at a standstill', () => {
+    const { step, run, bike } = setup();
+    step({ use: true, yaw: -Math.PI / 2 });
+    bike().vel = { x: -1e-7, y: 0, z: 0 };
+    run(1, { mz: 1, yaw: -Math.PI / 2 });
+    expect(bike().vel.x).toBeGreaterThan(5);
+  });
+
+  it('bots ride the bikes out of base and across the Basin', { timeout: 60000 }, () => {
+    const m = new Match({ map: 'basin', seed: 3, difficulty: 'normal', humanTeam: -1 });
+    let enters = 0;
+    let far = 0;
+    const from = new Map<number, { x: number; z: number }>();
+    for (let i = 0; i < 90 * 60; i++) {
+      m.step();
+      for (const e of m.world.events) {
+        const p = m.world.players[(e as { p: number }).p];
+        if (e.type === 'enter') {
+          enters++;
+          from.set(e.p, { x: p.pos.x, z: p.pos.z });
+        }
+        if (e.type === 'exit') {
+          const f = from.get(e.p);
+          if (f && Math.hypot(p.pos.x - f.x, p.pos.z - f.z) > 50) far++;
+        }
+      }
+    }
+    expect(enters).toBeGreaterThanOrEqual(6);
+    expect(far).toBeGreaterThanOrEqual(3);
   });
 
   it('round-trips vehicle pads through the map JSON', () => {
