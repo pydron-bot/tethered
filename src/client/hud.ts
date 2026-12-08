@@ -6,7 +6,7 @@ import { W, WEAPONS, CARBINE, PISTOL, BLADE, RULES, SMG, MORTAR, T, THROW, THROW
 import { TEAM_NAMES, type GameEvent, type KillWeapon, type Player, type World } from '../sim/world.ts';
 import type { V3 } from '../sim/math.ts';
 import { renderDebrief } from './debrief.ts';
-import { orders, progressLine, resultLines, roundLine, toBeatLine } from './objective.ts';
+import { baseLine, orders, progressLine, resultLines, roundLine, toBeatLine } from './objective.ts';
 import { TEAM_COLORS } from './models.ts';
 
 export const KILL_LABEL: Record<KillWeapon, string> = {
@@ -29,6 +29,7 @@ export const KILL_LABEL: Record<KillWeapon, string> = {
   shard: 'SHARD',
   mine: 'TRIPMINE',
   sentry: 'SENTRY',
+  turret: 'BASE TURRET',
 };
 
 const PICKUP_LABEL: Record<string, string> = {
@@ -223,7 +224,12 @@ export class Hud {
     const row = document.createElement('div');
     row.className = 'feedrow';
     row.dataset.killer = String(k ? k.id : -1);
-    row.innerHTML = k && k !== v ? `${name(k)} <em>${KILL_LABEL[weapon]}${head ? ' ◎' : ''}</em> ${name(v)}` : `${name(v)} <em>${weapon === 'fall' ? 'FELL' : 'SELF'}</em>`;
+    row.innerHTML =
+      k && k !== v
+        ? `${name(k)} <em>${KILL_LABEL[weapon]}${head ? ' ◎' : ''}</em> ${name(v)}`
+        : weapon === 'turret'
+          ? `<em>${KILL_LABEL.turret}${head ? ' ◎' : ''}</em> ${name(v)}`
+          : `${name(v)} <em>${weapon === 'fall' ? 'FELL' : 'SELF'}</em>`;
     this.feed.prepend(row);
     while (this.feed.children.length > 6) this.feed.lastChild!.remove();
     setTimeout(() => row.classList.add('fade'), 5000);
@@ -401,10 +407,12 @@ export class Hud {
     const pr = progressLine(a);
     const n = a.def.stages.length;
     const beat = toBeatLine(a);
-    const html =
+    let html =
       `<div class="obj-top">ROUND ${a.round + 1}/2 · STAGE ${Math.min(a.stage + 1, n)}/${n} · ${a.stageDef.name.toUpperCase()}${beat ? ` · <span class="beat">${beat}</span>` : ''}</div>` +
       `<div class="obj-orders t${viewer < 0 ? a.attackers : viewer}">${orders(a, viewer)}</div>` +
       `<div class="obj-bar ${pr.state}"><i style="width:${(pr.value * 100).toFixed(1)}%"></i><span>${pr.label}</span></div>`;
+    const base = baseLine(a, viewer);
+    if (base) html += `<div class="obj-base">${base}</div>`;
     if (this.obj.innerHTML !== html) this.obj.innerHTML = html;
     this.obj.classList.toggle('attack', viewer >= 0 && a.isAttacker(viewer));
     this.obj.classList.toggle('defend', viewer >= 0 && !a.isAttacker(viewer));
@@ -420,7 +428,7 @@ export class Hud {
       const label = `${o.kind === 'generator' ? 'GEN' : 'CONSOLE'}${d >= 0 ? ` ${d} m` : ''}`;
       if (this.objMarker.textContent !== label) this.objMarker.textContent = label;
       this.objMarker.classList.toggle('attack', viewer >= 0 && a.isAttacker(viewer));
-      this.objMarker.classList.toggle('alert', pr.state === 'hacking' || pr.state === 'contested' || (o.kind === 'generator' && world.time - a.genHitT < 1));
+      this.objMarker.classList.toggle('alert', pr.state === 'hacking' || pr.state === 'contested' || pr.state === 'resecuring' || (o.kind === 'generator' && world.time - a.genHitT < 1));
     }
   }
 

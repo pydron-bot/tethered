@@ -2,7 +2,7 @@
 // numbers, compare two batches (A/B), bin heat points, export CSV / text.
 // Pure functions, no DOM: unit-tested in tests/lab.test.ts.
 
-import type { Histogram, MatchReport } from '../sim/report.ts';
+import type { BaseCounts, Histogram, MatchReport } from '../sim/report.ts';
 import { KILL_WEAPONS, LIFE_BIN, TTK_BIN } from '../sim/report.ts';
 
 export const TEAM_LABELS = ['Local 9', 'Cassius Ore'] as const;
@@ -84,6 +84,8 @@ export interface AssaultSummary {
   stoppedProgress: number[];
   /** Matches decided by stages, by time (both finished) or by progress at the same stage, or drawn. */
   decidedBy: { stages: number; time: number; progress: number; draw: number };
+  /** Base systems and the console hold: mean per match. */
+  base: BaseCounts;
 }
 
 export interface Summary {
@@ -467,9 +469,13 @@ export function summarizeAssault(reports: MatchReport[]): AssaultSummary {
   const pSum = new Array<number>(n).fill(0);
   const decidedBy = { stages: 0, time: 0, progress: 0, draw: 0 };
   let rounds = 0;
+  const base: BaseCounts = { tubesDown: 0, turretsDown: 0, repaired: 0, powerDown: 0, powerUp: 0, hacked: 0, resecured: 0 };
+  let matches = 0;
   for (const r of reports) {
     const a = r.assault;
     if (!a) continue;
+    matches++;
+    if (a.base) for (const k of Object.keys(base) as (keyof BaseCounts)[]) base[k] += a.base[k];
     a.rounds.forEach((rr, i) => {
       rounds++;
       for (let s = 0; s < rr.stages; s++) {
@@ -495,6 +501,7 @@ export function summarizeAssault(reports: MatchReport[]): AssaultSummary {
     stoppedAt: stopped,
     stoppedProgress: stopped.map((s, i) => ratio(pSum[i], s)),
     decidedBy,
+    base: Object.fromEntries(Object.entries(base).map(([k, v]) => [k, ratio(v, matches)])) as unknown as BaseCounts,
   };
 }
 
@@ -522,6 +529,11 @@ export function textSummary(s: Summary, label = '', tuning: Record<string, numbe
     L.push(`  stopped at: ${a.stoppedAt.map((k, i) => `stage ${i + 1} ×${k} (progress ${pct(a.stoppedProgress[i])})`).join(' · ')}`);
     const d = a.decidedBy;
     L.push(`  decided by: stages ${d.stages} · time ${d.time} · progress ${d.progress} · draws ${d.draw}`);
+    const b = a.base;
+    if (b.tubesDown + b.turretsDown + b.hacked > 0)
+      L.push(
+        `  per match: tubes shot out ${b.tubesDown.toFixed(1)} · turrets ${b.turretsDown.toFixed(1)} · repaired ${b.repaired.toFixed(1)} · power cut ${b.powerDown.toFixed(1)} / rebuilt ${b.powerUp.toFixed(1)} · consoles hacked ${b.hacked.toFixed(1)} / resecured ${b.resecured.toFixed(1)}`,
+      );
   }
   const quiet = s.pickups.filter((p) => p.takenPerMatch < 1);
   if (quiet.length) L.push(`rarely taken pickups: ${quiet.map((p) => `${p.kind} (${p.pos[0]}, ${p.pos[2]})`).join(', ')}`);

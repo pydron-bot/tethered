@@ -34,6 +34,8 @@ export const KILL_WEAPONS: readonly KillWeapon[] = [
   'shard',
   'mine',
   'fall',
+  'sentry',
+  'turret',
 ];
 
 /** Time-to-kill histogram: bins of TTK_BIN seconds, the last one open-ended. */
@@ -120,6 +122,19 @@ export interface AssaultReport {
   rounds: RoundResult[];
   /** Per round: seconds into the round each completed stage fell. */
   stageTimes: number[][];
+  /** Base systems and the console hold, counted over the match (absent in old reports). */
+  base?: BaseCounts;
+}
+
+/** Attack / defend moments per match: tubes / turrets shot out and repaired, power cut and rebuilt, hacks and resecures. */
+export interface BaseCounts {
+  tubesDown: number;
+  turretsDown: number;
+  repaired: number;
+  powerDown: number;
+  powerUp: number;
+  hacked: number;
+  resecured: number;
 }
 
 export interface MatchReport {
@@ -256,6 +271,7 @@ function run(opts: ReportOptions): MatchReport {
   const asMax = as ? as.def.stages.reduce((t, st) => t + st.time, 0) * 2 + OBJECTIVES.intermission + 30 : 0;
   const maxTicks = Math.ceil(Math.max(opts.seconds, asMax) / TICK) + 2;
   const stageTimes: number[][] = [];
+  const base: BaseCounts = { tubesDown: 0, turretsDown: 0, repaired: 0, powerDown: 0, powerUp: 0, hacked: 0, resecured: 0 };
   while (!w.over && w.tick < maxTicks) {
     m.step();
     const now = w.time;
@@ -264,6 +280,14 @@ function run(opts: ReportOptions): MatchReport {
         case 'assault':
           if (e.what === 'roundStart') stageTimes.push([]);
           else if (e.what === 'objectiveDown' && as) stageTimes[stageTimes.length - 1]?.push(r1(as.elapsed));
+          else if (e.what === 'sysDown' && as) {
+            if (as.systems[e.sys]?.kind === 'tube') base.tubesDown++;
+            else base.turretsDown++;
+          } else if (e.what === 'sysUp') base.repaired++;
+          else if (e.what === 'powerDown') base.powerDown++;
+          else if (e.what === 'powerUp') base.powerUp++;
+          else if (e.what === 'hacked') base.hacked++;
+          else if (e.what === 'resecured') base.resecured++;
           break;
         case 'spawn':
           lifeStart[e.p] = now;
@@ -421,7 +445,7 @@ function run(opts: ReportOptions): MatchReport {
     ticks: w.tick,
     simMs: Math.round(simMs),
     ...(as
-      ? { assault: { stages: as.def.stages.length, rounds: as.results.map((r) => ({ ...r, time: r1(r.time), progress: r2(r.progress) })), stageTimes } }
+      ? { assault: { stages: as.def.stages.length, rounds: as.results.map((r) => ({ ...r, time: r1(r.time), progress: r2(r.progress) })), stageTimes, base } }
       : {}),
   };
 }

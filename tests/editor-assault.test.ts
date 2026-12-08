@@ -46,8 +46,11 @@ describe('attack/defend in the map designer', () => {
     expect(d.boxes.find((b) => b.uid === d.stages[0].box)?.kind).toBe('generator');
     expect(d.boxes.find((b) => b.uid === d.stages[1].box)?.kind).toBe('console');
     expect(d.boxes.length).toBe(m.boxes.length);
-    // Every spawn serves exactly one stage here; the back gates never open.
-    expect(d.spawns.every((s) => s.stages?.length === 1)).toBe(true);
+    // Every spawn serves a stage (the rear yard is the defenders' fallback in both); the back gates never open.
+    expect(d.spawns.every((s) => s.stages?.length)).toBe(true);
+    // Tubes and turrets are the map's own boxes, named; tube spawns are the defender spawns next to them.
+    expect(d.boxes.filter((b) => b.kind === 'tube').map((b) => b.name)).toEqual(['North tube', 'South tube', 'North gallery tube', 'South gallery tube']);
+    expect(d.boxes.filter((b) => b.kind === 'turret').length).toBe(4);
     expect(d.gates.filter((g) => g.opens === 0).length).toBe(2);
     expect(d.gates.filter((g) => g.opens === d.stages[1].uid).length).toBe(3);
     expect(mapToJSON(buildMap(d).map)).toBe(mapToJSON(m));

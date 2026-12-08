@@ -4,7 +4,7 @@
 // state and the per-tick `events` list.
 
 import { abilityCooldown, loadoutPrimary, ROLE_TUNING, ROLES, type AbilityKind } from './roles.ts';
-import { Assault, boxDist, OBJECTIVES, type AssaultEventKind } from './assault.ts';
+import { Assault, boxDist, OBJECTIVES, type AssaultEventKind, type BaseSystem } from './assault.ts';
 import { PICKUP_THROWABLE, PICKUP_WEAPON, type GameMap, type PickupDef, type PickupKind, type SpawnPoint } from './map.ts';
 import {
   add,
@@ -145,7 +145,9 @@ export type KillWeapon =
   | 'shard'
   | 'mine'
   /** An Engineer's Sentry turret (credited to the Engineer). */
-  | 'sentry';
+  | 'sentry'
+  /** A base turret (attack/defend; nobody's credited). */
+  | 'turret';
 
 /** Everything that bursts: projectiles, grenades, mines. */
 export type BlastKind = 'rocket' | 'emp' | 'mortar' | 'sticky' | 'shard' | 'overload' | 'haze' | 'mine';
@@ -378,7 +380,9 @@ export type GameEvent =
   | { type: 'sentryDown'; id: number; pos: V3; by: number }
   | { type: 'matchEnd'; winner: number }
   // Attack / defend (assault.ts): objective moments, and hits on the generator.
-  | { type: 'assault'; what: AssaultEventKind; team: number; stage: number }
+  | { type: 'assault'; what: AssaultEventKind; team: number; stage: number; sys: number }
+  /** A base turret fired (`sys` = index into Assault.systems). */
+  | { type: 'turretShot'; sys: number; from: V3; to: V3 }
   | { type: 'objHit'; p: number; damage: number; pos: V3 }
   // Feats (feats.ts): streaks, multi-kills, paybacks... and announcer moments.
   | { type: 'feat'; p: number; feat: FeatKind; n: number; other: number }
@@ -552,6 +556,7 @@ export class World {
     this.stepMines();
     this.stepClouds();
     this.stepSentries(dt);
+    if (this.assault) this.stepTurrets(dt);
     this.stepPickups(dt);
     if (this.assault) this.assault.step(this, dt);
     else if (this.time >= this.settings.timeLimit) this.endMatch();
@@ -1376,10 +1381,22 @@ export class World {
     if (wall) {
       this.events.push({ type: 'impact', pos: end, normal: wall.normal, weapon });
       // Attack / defend: the shot hit the shield generator.
-      const gen = this.assault?.shootable(p.team);
+      const a = this.assault;
+      const gen = a?.shootable(p.team);
       if (gen) {
         const h = rayBox(from, dir, gen, wall.t + 0.01);
-        if (h && h.t >= wall.t - 0.01) this.assault!.damageGen(this, p, scaled(damage), 'shot', end);
+        if (h && h.t >= wall.t - 0.01) a!.damageGen(this, p, scaled(damage), 'shot', end);
+      }
+      // ...or a base system (spawn tube, turret).
+      if (a) {
+        for (const s of a.systems) {
+          if (!a.targetable(s, p.team)) continue;
+          const h = rayBox(from, dir, s.box, wall.t + 0.01);
+          if (h && h.t >= wall.t - 0.01) {
+            a.damageSystem(this, s, p, scaled(damage), 'shot', end);
+            break;
+          }
+        }
       }
     }
     return { pos: end, wall, dist: already + maxT };
@@ -1433,7 +1450,8 @@ export class World {
     victim.alive = false;
     victim.health = 0;
     victim.deaths++;
-    victim.respawnAt = this.time + RULES.respawnTime + (this.assault && !this.assault.isAttacker(victim.team) ? OBJECTIVES.defenderDelay : 0);
+    const a = this.assault;
+    victim.respawnAt = this.time + RULES.respawnTime + (a && !a.isAttacker(victim.team) ? OBJECTIVES.defenderDelay + (a.held ? OBJECTIVES.holdDelay : 0) : 0);
     victim.load = 0;
     victim.lungeT = 0;
     victim.fanning = false;
@@ -1627,6 +1645,84 @@ export class World {
     if (this.sentries.some((s) => s.dead)) this.sentries = this.sentries.filter((s) => !s.dead);
   }
 
+  /** Attack/defend base turrets: powered ones in their stages track the nearest attacker they can see and open up after a beat. */
+  private stepTurrets(dt: number): void {
+    const a = this.assault!;
+    const T = OBJECTIVES.turret;
+    a.systems.forEach((s, i) => {
+      if (s.kind !== 'turret') return;
+      if (!a.systemActive(s)) {
+        s.target = -1;
+        return;
+      }
+      const best = this.turretTarget(s, T.range);
+      if (!best) {
+        s.target = -1;
+        return;
+      }
+      if (s.target !== best.id) {
+        s.target = best.id;
+        s.targetT = this.time;
+      }
+      this.turretFire(s, best, T, dt, (from, to) => this.events.push({ type: 'turretShot', sys: i, from, to }));
+    });
+  }
+
+  /** The nearest attacker a base turret can see. */
+  private turretTarget(s: BaseSystem, range: number): Player | null {
+    let best: Player | null = null;
+    let bestD = range;
+    for (const q of this.players) {
+      if (!q.alive || q.team !== this.assault!.attackers || q.cheat?.ignored) continue;
+      const c = this.center(q);
+      const d = dist(s.head, c);
+      if (d > bestD || this.cloakedTo(q, s.head)) continue;
+      // Only inside its field of fire.
+      if (Math.abs(wrapAngle(anglesFromDir(sub(c, s.head)).yaw - s.rest)) > s.arc) continue;
+      if (!this.col.clear(s.head, c) || this.hazeBlocks(s.head, c)) continue;
+      best = q;
+      bestD = d;
+    }
+    return best;
+  }
+
+  /** Turn a turret head towards `tgt` and fire once it's on target (hitscan, no credit). */
+  private turretFire(s: BaseSystem, tgt: Player, T: typeof OBJECTIVES.turret, dt: number, shot: (from: V3, to: V3) => void): void {
+    const head = s.head;
+    const want = anglesFromDir(sub(this.center(tgt), head));
+    const turn = T.turn * dt;
+    s.yaw += clamp(wrapAngle(want.yaw - s.yaw), -turn, turn);
+    s.pitch += clamp(want.pitch - s.pitch, -turn, turn);
+    s.refireT -= dt;
+    const off = Math.abs(wrapAngle(want.yaw - s.yaw)) + Math.abs(want.pitch - s.pitch);
+    if (s.refireT > 0 || off > 0.12 || this.time - s.targetT < T.reaction) return;
+    s.refireT = T.refire;
+    const dir = this.spreadDir(dirFromAngles(s.yaw, s.pitch), T.spread);
+    const wall = this.col.ray(head, dir, T.range + 2);
+    let maxT = wall ? wall.t : T.range + 2;
+    let victim: Player | null = null;
+    let isHead = false;
+    for (const q of this.players) {
+      if (!q.alive || q.team !== tgt.team) continue;
+      const h1 = rayBox(head, dir, headBox(q), maxT);
+      if (h1) {
+        maxT = h1.t;
+        victim = q;
+        isHead = true;
+      }
+      const h2 = rayBox(head, dir, torsoBox(q), maxT);
+      if (h2) {
+        maxT = h2.t;
+        victim = q;
+        isHead = false;
+      }
+    }
+    const end = add(head, scale(dir, maxT));
+    shot(head, end);
+    if (victim) this.damage(victim, T.damage * (isHead ? 1.5 : 1), null, 'turret', isHead);
+    else if (wall) this.events.push({ type: 'impact', pos: end, normal: wall.normal, weapon: W.Carbine });
+  }
+
   // ------------------------------------------------------------ projectiles
 
   private launch(p: Player, kind: ProjectileKind, vel: V3, fuse = 0, alt = false): void {
@@ -1809,6 +1905,17 @@ export class World {
       if (dd <= b.radius) {
         const f = 1 - (1 - b.edge) * (dd / b.radius);
         this.assault!.damageGen(this, owner, b.damage * f, kind === 'emp' ? 'emp' : 'blast', pos);
+      }
+    }
+    // ...and on base systems.
+    const a = this.assault;
+    if (a && owner) {
+      for (const s of a.systems) {
+        if (!a.targetable(s, owner.team)) continue;
+        const dd = boxDist(pos, s.box);
+        if (dd > b.radius) continue;
+        const f = 1 - (1 - b.edge) * (dd / b.radius);
+        a.damageSystem(this, s, owner, b.damage * f, kind === 'emp' ? 'emp' : 'blast', pos);
       }
     }
   }

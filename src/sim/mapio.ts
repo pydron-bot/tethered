@@ -3,7 +3,7 @@
 // sim, the browser game and Node tools (tools/botmatch.ts --map file.json) can
 // all load custom maps. No DOM, no three.js.
 
-import type { AssaultDef, ObjectiveKind } from './assault.ts';
+import type { AssaultDef, ObjectiveKind, TurretDef } from './assault.ts';
 import type { BoxKind, GameMap, JumpPad, MapBox, PickupDef, PickupKind, SpawnPoint } from './map.ts';
 import type { Box, V3 } from './math.ts';
 import type { Terrain } from './terrain.ts';
@@ -26,6 +26,8 @@ const BOX_KIND_SET: Record<BoxKind, true> = {
   rock: true,
   generator: true,
   console: true,
+  tube: true,
+  turret: true,
   slag: true,
 };
 const PICKUP_KIND_SET: Record<PickupKind, true> = {
@@ -259,7 +261,35 @@ function parseAssault(v: unknown): AssaultDef {
     if (!Number.isInteger(opensAt) || opensAt < 0) throw new MapFormatError(`${p}.opensAt`, 'expected a stage number');
     return { box: boxOf(raw.box, `${p}.box`), opensAt };
   });
-  return { stages, gates };
+  // Base systems (optional): spawn tubes and turrets, each with the stages it works in.
+  const stageList = (raw: unknown, p: string): number[] => {
+    const list = arr(raw, p, 16, true).map((x, k) => num(x, `${p}[${k}]`));
+    if (!list.every((x) => Number.isInteger(x) && x >= 0)) throw new MapFormatError(p, 'expected stage numbers');
+    return list;
+  };
+  const named = (raw: Record<string, unknown>, fallback: string) => (typeof raw.name === 'string' ? raw.name.slice(0, 40) : fallback);
+  const out: AssaultDef = { stages, gates };
+  if (v.tubes !== undefined) {
+    out.tubes = arr(v.tubes, 'assault.tubes', 32, true).map((raw, i) => {
+      const p = `assault.tubes[${i}]`;
+      if (!isObj(raw)) throw new MapFormatError(p, 'expected {name, box, spawns, stages}');
+      return { name: named(raw, `Tube ${i + 1}`), box: boxOf(raw.box, `${p}.box`), spawns: spawnList(raw.spawns, `${p}.spawns`), stages: stageList(raw.stages, `${p}.stages`) };
+    });
+  }
+  if (v.turrets !== undefined) {
+    out.turrets = arr(v.turrets, 'assault.turrets', 32, true).map((raw, i) => {
+      const p = `assault.turrets[${i}]`;
+      if (!isObj(raw)) throw new MapFormatError(p, 'expected {name, box, stages}');
+      const t: TurretDef = { name: named(raw, `Turret ${i + 1}`), box: boxOf(raw.box, `${p}.box`), stages: stageList(raw.stages, `${p}.stages`) };
+      if (raw.arc !== undefined) {
+        const arc = num(raw.arc, `${p}.arc`);
+        if (!(arc > 0 && arc <= 180)) throw new MapFormatError(`${p}.arc`, 'expected 0 < arc <= 180 degrees');
+        t.arc = arc;
+      }
+      return t;
+    });
+  }
+  return out;
 }
 
 /** Round away float noise (47.199999999999996 -> 47.2) and -0. */
@@ -317,12 +347,19 @@ export function mapToJSON(map: GameMap): string {
       (st) =>
         `{\n        "name": ${j(st.name)},\n        "time": ${j(st.time)},\n        "objective": {"kind":${j(st.objective.kind)},"name":${j(st.objective.name)},"box":{${boxs(st.objective.box)}},"pos":${v3s(st.objective.pos)}},\n        "attackSpawns": ${sp(st.attackSpawns)},\n        "defendSpawns": ${sp(st.defendSpawns)}\n      }`,
     );
-    out.push(
-      `  "assault": {\n    "stages": ${lines(stages, '      ')},\n    "gates": ${lines(
+    const parts = [
+      `    "stages": ${lines(stages, '      ')}`,
+      `    "gates": ${lines(
         a.gates.map((g) => `{"box":{${boxs(g.box)}},"opensAt":${j(g.opensAt)}}`),
         '      ',
-      )}\n  }`,
-    );
+      )}`,
+    ];
+    if (a.tubes) {
+      const tubes = a.tubes.map((t) => `{\n        "name": ${j(t.name)},\n        "box": {${boxs(t.box)}},\n        "stages": ${j(t.stages)},\n        "spawns": ${sp(t.spawns)}\n      }`);
+      parts.push(`    "tubes": ${lines(tubes, '      ')}`);
+    }
+    if (a.turrets) parts.push(`    "turrets": ${lines(a.turrets.map((t) => `{"name":${j(t.name)},"box":{${boxs(t.box)}},"stages":${j(t.stages)}${t.arc !== undefined ? `,"arc":${j(t.arc)}` : ''}}`), '      ')}`);
+    out.push(`  "assault": {\n${parts.join(',\n')}\n  }`);
   }
   return `{\n${out.join(',\n')}\n}\n`;
 }

@@ -117,7 +117,9 @@ export class Renderer {
     cores: { stage: number; mesh: THREE.Mesh; light: THREE.PointLight; c: THREE.Vector3 }[];
     screens: { stage: number; mesh: THREE.Mesh }[];
     ring: THREE.Mesh | null;
-  } = { gates: [], cores: [], screens: [], ring: null };
+    /** Base systems (Assault.systems order): a status light per tube / turret, the turret's gun head. */
+    systems: { light: THREE.MeshStandardMaterial; head: THREE.Group | null; c: THREE.Vector3 }[];
+  } = { gates: [], cores: [], screens: [], ring: null, systems: [] };
   /** Team whose colours dress each end of an attack/defend map (rebuilt when sides swap). */
   private dressedFor = -1;
   /** Jump-pad glow materials (pulsed). */
@@ -282,7 +284,7 @@ export class Renderer {
    * State-driven: updateObjectives() shows / colours them every frame.
    */
   private buildObjectives(): void {
-    this.objs = { gates: [], cores: [], screens: [], ring: null };
+    this.objs = { gates: [], cores: [], screens: [], ring: null, systems: [] };
     const a = this.world.assault;
     if (!a) return;
     for (const g of a.gates) {
@@ -327,6 +329,53 @@ export class Renderer {
         this.addLevel(ring);
       }
     });
+    // Base systems: spawn tubes get a glowing band and cap, turrets a gun head that tracks its target.
+    const dark = new THREE.MeshStandardMaterial({ color: 0x2b2e33, metalness: 0.5, roughness: 0.55 });
+    const barrel = new THREE.MeshStandardMaterial({ color: 0x15171a, metalness: 0.7, roughness: 0.35 });
+    for (const sys of a.systems) {
+      const b = sys.box;
+      const w = b.max.x - b.min.x;
+      const d = b.max.z - b.min.z;
+      const c = new THREE.Vector3((b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, (b.min.z + b.max.z) / 2);
+      const light = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: 0x3fe0ff, emissiveIntensity: 1.5 });
+      if (sys.kind === 'tube') {
+        const band = new THREE.Mesh(new THREE.BoxGeometry(w + 0.06, 0.22, d + 0.06), light);
+        band.position.set(c.x, b.min.y + 1.2, c.z);
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(Math.min(w, d) * 0.3, Math.min(w, d) * 0.36, 0.25, 16), light);
+        cap.position.set(c.x, b.max.y + 0.12, c.z);
+        band.userData.noAO = cap.userData.noAO = true;
+        this.addLevel(band);
+        this.addLevel(cap);
+        this.objs.systems.push({ light, head: null, c });
+      } else {
+        const head = new THREE.Group();
+        head.position.set(sys.head.x, sys.head.y, sys.head.z);
+        head.rotation.order = 'YXZ';
+        const plate = new THREE.MeshStandardMaterial({ color: TEAM_COLORS[a.defenders].plate, metalness: 0.45, roughness: 0.5 });
+        const body = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.42, 0.8), plate);
+        head.add(body);
+        const yoke = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.3, 10), dark);
+        yoke.position.y = -0.3;
+        head.add(yoke);
+        for (const x of [-0.18, 0.18]) {
+          const br = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.9, 8), barrel);
+          br.rotation.x = Math.PI / 2;
+          br.position.set(x, -0.03, -0.75);
+          head.add(br);
+        }
+        const eye = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.08, 0.02), light);
+        eye.position.set(0, 0.08, -0.41);
+        head.add(eye);
+        const back = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.06, 0.02), light);
+        back.position.set(0, 0.08, 0.41);
+        head.add(back);
+        head.traverse((o) => {
+          if ((o as THREE.Mesh).isMesh) o.castShadow = true;
+        });
+        this.addLevel(head);
+        this.objs.systems.push({ light, head, c });
+      }
+    }
   }
 
   /** Per frame: gates up or down, the generator's health, the console's hack state. */
@@ -346,8 +395,10 @@ export class Renderer {
     });
     for (const k of this.objs.cores) {
       const mat = k.mesh.material as THREE.MeshStandardMaterial;
-      const live = k.stage === a.stage && a.phase !== 'intermission';
-      const dead = k.stage < a.stage;
+      // The generator powering the base now: the objective, or a fallen one being rebuilt (dark until power's back).
+      const power = k.stage === a.powerStage && a.phase !== 'intermission';
+      const live = power && (k.stage === a.stage || a.powerOn);
+      const dead = k.stage < a.stage && !live;
       const hp = live ? a.genHealth / Math.max(1, a.genMax) : dead ? 0 : 1;
       const hit = live && this.world.time - a.genHitT < 0.15;
       mat.emissive.setHex(hit ? 0xffffff : hp < 0.35 ? 0xff5030 : 0x3fe0ff);
@@ -364,6 +415,20 @@ export class Renderer {
       mat.emissive.setHex(done ? att : live && a.hackers > 0 ? (a.contesters > 0 ? 0xffffff : att) : 0xffb347);
       mat.emissiveIntensity = done ? 1.2 : live && a.hackers > 0 ? 1.2 + Math.sin(this.time * 10) * 0.6 : 1.3;
     }
+    // Base systems: lit in the defenders' colour while working; dim without power or out of their stage; dark and smoking when shot out.
+    a.systems.forEach((sys, i) => {
+      const v = this.objs.systems[i];
+      if (!v) return;
+      const active = a.systemActive(sys);
+      const hit = this.world.time - sys.hitT < 0.15;
+      v.light.emissive.setHex(hit ? 0xffffff : sys.down ? 0x401008 : def);
+      v.light.emissiveIntensity = sys.down ? 0.3 : active ? (sys.kind === 'turret' && sys.target >= 0 ? 2.6 + Math.sin(this.time * 20) * 1.2 : 1.6 + Math.sin(this.time * 3 + i) * 0.4) : 0.12;
+      if (v.head) {
+        // A dead turret slumps; an idle one rests facing out.
+        v.head.rotation.set(sys.down ? -0.5 : sys.pitch, sys.yaw, sys.down ? 0.3 : 0);
+      }
+      if (sys.down && Math.random() < 0.08) this.smoke(v.head ? v.head.position : v.c, 1, 0.5, 1.8, 0x2a2a2a);
+    });
     const ring = this.objs.ring;
     if (ring) {
       const live = a.objective.kind === 'console' && a.phase === 'play' && a.stage < a.def.stages.length;
@@ -720,6 +785,8 @@ export class Renderer {
           break;
         case 'generator':
         case 'console':
+        case 'tube':
+        case 'turret':
           // Drawn as live objective props (buildObjectives); the collision box stays plain underneath.
           mats = side(haz, pillarMat);
           break;
@@ -1046,6 +1113,13 @@ export class Renderer {
           this.particle(from, new THREE.Vector3(), 0xffd090, 0.08, 0.4, 0.05);
           break;
         }
+        case 'turretShot': {
+          const from = new THREE.Vector3(e.from.x, e.from.y, e.from.z);
+          const a = w.assault;
+          this.beam(from, new THREE.Vector3(e.to.x, e.to.y, e.to.z), a && a.defenders === 1 ? 0xff7a50 : 0x70c8ff, 0.03, 0.06);
+          this.particle(from, new THREE.Vector3(), 0xffd090, 0.14, 0.4, 0.05);
+          break;
+        }
         case 'sentryDown': {
           const pos = new THREE.Vector3(e.pos.x, e.pos.y + 0.8, e.pos.z);
           this.burst(pos, 24, 0xffc070, 8, 0.5, 0.12, 12);
@@ -1079,6 +1153,14 @@ export class Renderer {
         }
         case 'assault': {
           // The generator blows. `stage` is the stage that fell (events fire before it advances).
+          // A base system shot out: a smaller blast.
+          const sv = e.what === 'sysDown' ? this.objs.systems[e.sys] : undefined;
+          if (sv) {
+            const pos = sv.head ? sv.head.position.clone() : sv.c.clone();
+            this.burst(pos, 36, 0xffc070, 10, 0.6, 0.14, 12);
+            this.smoke(pos, 10, 1.6, 2.2);
+            this.flash(pos, 0xffa050, 30, 0.3);
+          }
           const k = e.what === 'objectiveDown' ? this.objs.cores.find((c) => c.stage === e.stage) : undefined;
           if (k) {
             this.burst(k.c, 60, 0x7fe8ff, 16, 0.8, 0.2, 8);

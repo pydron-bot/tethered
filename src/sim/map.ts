@@ -37,6 +37,9 @@ export type BoxKind =
   /** Attack/defend objectives: the shield generator and the control console (solid; see assault.ts). */
   | 'generator'
   | 'console'
+  /** Attack/defend base systems (assault.ts): a defenders' spawn tube, a base turret (solid). */
+  | 'tube'
+  | 'turret'
   /** Molten slag at the bottom of a pit: sits below `killY`, so falling in is fatal. Never walkable (nav skips it). */
   | 'slag';
 
@@ -865,8 +868,10 @@ export function railhead(): GameMap {
  * - The outer wall (x -24..-22, 4 m, merlons on top) with three open gaps and a
  *   walkway behind it (armour and plating at its ends).
  * - The courtyard (x -19..30): **stage 1, the shield generator** under a canopy,
- *   screened from the main gap by a blast wall. Defenders spawn in its back
- *   corners and in the hall; attackers spawn back at staging.
+ *   screened from the main gap by a blast wall. Defenders re-tether at two spawn
+ *   tubes in its back corners (with both shot out: the rear yard); two base
+ *   turrets on the outer wall walkway cover the approach. All run on the
+ *   generator's power. Attackers spawn back at staging.
  * - The hall (x 30..62): **stage 2, the control console** on a dais, galleries
  *   (overshield south, armour north). Its three front doors are shield gates that
  *   open when the generator falls; its two back doors to the defenders' rear yard
@@ -1018,6 +1023,21 @@ export function deepcutStation(): GameMap {
     add(mb('pillar', -1, box(x, 0, z, x + 1, H, z + 1)));
   add(mb('crate', -1, box(35, 0, -12, 37, 1.6, -10)), mb('crate', -1, box(35, 0, 10, 37, 1.6, 12)), mb('cover', -1, box(42, 0, -2, 43, 1.2, 2)));
 
+  // ---- Base systems (assault.ts): spawn tubes and turrets, powered by the generator.
+  // Courtyard tubes (stage 1) in the back corners, wall turrets (stage 1) in merlon gaps
+  // on the walkway, gallery tubes and dais turrets (stage 2: only if the power's rebuilt).
+  const tubeN = box(27, 0, 29, 29, 2.8, 31);
+  const tubeS = box(27, 0, -31, 29, 2.8, -29);
+  const tubeGN = box(54, 4, 14, 56, 6.8, 16);
+  const tubeGS = box(54, 4, -16, 56, 6.8, -14);
+  // Tall enough that the gun housing clears the parapet (wall top y 4): what shoots over it can be shot.
+  const turWN = box(-22, 3, 10.75, -20.8, 5.2, 12.25);
+  const turWS = box(-22, 3, -19.25, -20.8, 5.2, -17.75);
+  const turDN = box(56.6, 1, 4, 57.8, 2.3, 5.2);
+  const turDS = box(56.6, 1, -5.2, 57.8, 2.3, -4);
+  for (const b of [tubeN, tubeS, tubeGN, tubeGS]) add(mb('tube', -1, b));
+  for (const b of [turWN, turWS, turDN, turDS]) add(mb('turret', -1, b));
+
   // ---- Rear yard (defenders' ground).
   add(
     mb('crate', -1, box(68, 0, -4, 71, 2.6, 4)),
@@ -1033,7 +1053,10 @@ export function deepcutStation(): GameMap {
   const def = (x: number, y: number, z: number): SpawnPoint => ({ pos: { x, y, z }, yaw: Math.PI / 2 });
   const staging = [...[-12, -6, 0, 6, 12].flatMap((z) => [att(-106, z), att(-101, z)]), att(-98, 18), att(-98, -18)];
   const relay = [att(-15, -20), att(-15, -16), att(-15, 16), att(-15, 20), att(-11, -4), att(-11, 4), att(-11, -24), att(-11, 24), att(-6, -30), att(-6, 30)];
-  const yardDef = [def(26, 0, 24), def(26, 0, 30), def(26, 0, 36), def(26, 0, -24), def(26, 0, -30), def(26, 0, -36), def(36, 0, -6), def(36, 0, 6), def(40, 0, -3), def(40, 0, 3), def(36, 0, 0)];
+  const tubeNDef = [def(25.5, 0, 24), def(25.5, 0, 30), def(25.5, 0, 36), def(28, 0, 33.5)];
+  const tubeSDef = [def(25.5, 0, -24), def(25.5, 0, -30), def(25.5, 0, -36), def(28, 0, -33.5)];
+  const galNDef = [def(52, 4, 13.5), def(52, 4, 15.5), def(49, 4, 14.5)];
+  const galSDef = [def(52, 4, -13.5), def(52, 4, -15.5), def(49, 4, -14.5)];
   const rearDef = [def(78, 0, -12), def(78, 0, -6), def(78, 0, 6), def(78, 0, 12), def(84, 0, -8), def(84, 0, 0), def(84, 0, 8), def(72, 0, 28), def(72, 0, -28), def(88, 0, 16), def(88, 0, -16)];
 
   const assault: AssaultDef = {
@@ -1043,11 +1066,12 @@ export function deepcutStation(): GameMap {
         time: 345,
         objective: { kind: 'generator', name: 'Shield generator', box: gen, pos: { x: 8, y: 0, z: 3.5 } },
         attackSpawns: staging,
-        defendSpawns: yardDef,
+        // Fallback: with both courtyard tubes down, the defenders come from the rear yard.
+        defendSpawns: rearDef,
       },
       {
         name: 'Control hall',
-        time: 275,
+        time: 295,
         objective: { kind: 'console', name: 'Control console', box: con, pos: { x: 53.5, y: 1, z: 0 } },
         attackSpawns: relay,
         defendSpawns: rearDef,
@@ -1060,6 +1084,18 @@ export function deepcutStation(): GameMap {
       // The back doors to the rear yard never open to attackers.
       { box: box(61, 0, -12, 62, 3.5, -8), opensAt: 99 },
       { box: box(61, 0, 8, 62, 3.5, 12), opensAt: 99 },
+    ],
+    tubes: [
+      { name: 'North tube', box: tubeN, spawns: tubeNDef, stages: [0] },
+      { name: 'South tube', box: tubeS, spawns: tubeSDef, stages: [0] },
+      { name: 'North gallery tube', box: tubeGN, spawns: galNDef, stages: [1] },
+      { name: 'South gallery tube', box: tubeGS, spawns: galSDef, stages: [1] },
+    ],
+    turrets: [
+      { name: 'North wall turret', box: turWN, stages: [0] },
+      { name: 'South wall turret', box: turWS, stages: [0] },
+      { name: 'North dais turret', box: turDN, stages: [1] },
+      { name: 'South dais turret', box: turDS, stages: [1] },
     ],
   };
 
@@ -1089,7 +1125,7 @@ export function deepcutStation(): GameMap {
   pk('overload', -71, 2.5, 29, 25);
   pk('haze', -31, 0, 9, 25);
   pk('shard', -81, 0, -11, 20);
-  pk('shard', 29, 0, -31, 20);
+  pk('shard', 29, 0, -35, 20);
   pk('mine', 59, 0, -31, 30);
 
   const lamps: V3[] = [
@@ -1107,7 +1143,7 @@ export function deepcutStation(): GameMap {
     boxes,
     spawns: [
       [...staging, ...relay],
-      [...yardDef, ...rearDef],
+      [...tubeNDef, ...tubeSDef, ...galNDef, ...galSDef, ...rearDef],
     ],
     pads: [],
     pickups,

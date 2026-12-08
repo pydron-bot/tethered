@@ -104,6 +104,8 @@ const LOOKS: Record<BoxKind, Partial<Record<Face, Look>> & { side: Look }> = {
   rock: { top: { surface: 'concrete', tint: 0x7a6a5a }, side: { surface: 'concrete', tint: 0x5e5046 } },
   generator: { top: { surface: 'plate', tint: 0x4a5058 }, side: { surface: 'tank', tint: 0x5a6068 } },
   console: { top: { surface: 'plate', tint: 0x2e3136 }, side: { surface: 'plate', tint: 0x3a3d42 } },
+  tube: { top: { surface: 'plate', tint: 0x4a5058 }, side: { surface: 'tank', tint: 0x6a7078 } },
+  turret: { top: { surface: 'plate', tint: 0x3a3d42 }, side: { surface: 'plate', tint: 0x4a5058 } },
   // Drawn by the renderer as a glowing pool (render.ts buildSlag); dressMap skips it.
   slag: { side: { surface: 'concrete', tint: 0x302018 } },
 };

@@ -287,6 +287,8 @@ export class Radio {
         const v = w.players[e.victim];
         const k = e.killer >= 0 ? w.players[e.killer] : null;
         this.lowWarned.delete(e.victim);
+        // Cut down by a base turret: nothing to say about it.
+        if (e.weapon === 'turret') break;
         if (!k || k === v) {
           this.maybe(w, v, e.weapon === 'fall' ? 'fall' : 'suicide', -1, 0);
         } else {

@@ -8,7 +8,7 @@
 // look), not by aiming like a machine: aim has reaction lag, turn-rate limits,
 // overshoot on big flicks and wandering error.
 
-import { OBJECTIVES } from './assault.ts';
+import { boxCenter, OBJECTIVES, type BaseSystem } from './assault.ts';
 import type { PickupKind } from './map.ts';
 import {
   add,
@@ -24,13 +24,14 @@ import {
   sub,
   wrapAngle,
   type V3,
+  type Box,
 } from './math.ts';
 import { findPath, nearestNode, type NavGraph, type NavLink } from './nav.ts';
 import { HEIGHT, MOVE } from './physics.ts';
 import { Rng } from './rng.ts';
 import { BLADE, HYDRA, MORTAR, PISTOL, RAIL, T, THROW, W, WEAPONS } from './weapons.ts';
 import { Dodge, idleInput, SENTRY_HEAD, type Input, type Mine, type Player, type Sentry, type World } from './world.ts';
-import { ROLE_TUNING, ROLES } from './roles.ts';
+import { Role, ROLE_TUNING, ROLES } from './roles.ts';
 
 /**
  * Pitch to lob something launched at `speed` along the view plus `up` straight
@@ -102,9 +103,9 @@ export interface BotProfile {
 
 /** Per-difficulty bot skill (mutable: the dev tuning panel edits it; read at bot creation). */
 export const BOT_DIFF: Record<Difficulty, Omit<BotProfile, 'name' | 'aggression'>> = {
-  easy: { reaction: 0.5, turnRate: 4.5, aimError: 0.085, evasion: 0.2, headHunter: 0.05, tactics: 0.15, lead: 0.45, notice: 2.5 },
-  normal: { reaction: 0.32, turnRate: 7.5, aimError: 0.06, evasion: 0.5, headHunter: 0.25, tactics: 0.55, lead: 0.8, notice: 4 },
-  hard: { reaction: 0.2, turnRate: 11, aimError: 0.03, evasion: 0.85, headHunter: 0.5, tactics: 0.9, lead: 1, notice: 6 },
+  easy: { reaction: 0.75, turnRate: 3.5, aimError: 0.12, evasion: 0.1, headHunter: 0, tactics: 0.1, lead: 0.35, notice: 1.6 },
+  normal: { reaction: 0.46, turnRate: 5.5, aimError: 0.085, evasion: 0.35, headHunter: 0.1, tactics: 0.45, lead: 0.65, notice: 2.8 },
+  hard: { reaction: 0.26, turnRate: 9, aimError: 0.042, evasion: 0.75, headHunter: 0.35, tactics: 0.85, lead: 0.95, notice: 4.8 },
 };
 
 /**
@@ -353,8 +354,13 @@ export class Bot {
   private objSpotT = 0;
   /** "round:stage" the spot was picked for (a new stage resets it). */
   private objKey = '';
-  /** Point on the generator to shoot at when nobody's in sight, or null. */
+  /** Point on the generator (or a base turret / spawn tube) to shoot at when nobody's in sight, or null; how close the aim must be (m). */
   private genAim: V3 | null = null;
+  private genAimR = 1.4;
+  /** The base system this bot is going after / repairing, its spot and when to re-pick it. */
+  private sysRef: BaseSystem | null = null;
+  private sysSpot: V3 | null = null;
+  private sysSpotT = 0;
   /** A throwable being wound up (see ThrowPlan). */
   private throwPlan: ThrowPlan | null = null;
   /** An enemy Tripmine we've spotted and mean to shoot off the wall. */
@@ -466,6 +472,8 @@ export class Bot {
     this.dodged.clear();
     this.objSpot = null;
     this.genAim = null;
+    this.sysRef = null;
+    this.sysSpot = null;
     this.throwPlan = null;
     this.mineAim = null;
     this.sentryAim = null;
@@ -719,6 +727,9 @@ export class Bot {
       else this.goal = null; // hold and strafe
       return;
     }
+    // Base systems: flankers go after turrets and tubes, Engineers fix them.
+    const sys = this.systemGoal();
+    if (sys) return this.setGoal(sys.kind, sys.pos);
     // ...and over hunting and roaming, for the bots on the objective.
     if (obj && this.job === 'obj') return this.setGoal(obj.kind, obj.pos);
     // 4. Hunt the last place an enemy was seen or heard (until we've been there and found nothing).
@@ -738,7 +749,10 @@ export class Bot {
     // 5. Roam towards something useful (attack/defend: around the objective).
     if (obj) {
       if (this.goalKind !== 'roam' || !this.goal || distXZ(me.pos, this.goal) < 2.5) {
-        const spot = this.spotNear(w.assault!.objective.pos, 8, 30, false);
+        // Attackers keep close to the objective (the push; with nothing better to do, they join the hack); defenders range wider.
+        const atk = w.assault!.isAttacker(me.team);
+        if (atk && w.assault!.objective.kind === 'console') return this.setGoal('hack', this.hackSpot());
+        const spot = this.spotNear(w.assault!.objective.pos, atk ? 3 : 8, atk ? 15 : 30, false);
         this.setGoal('roam', spot ?? obj.pos);
       }
       return;
@@ -812,6 +826,73 @@ export class Bot {
     return { kind: 'guard', pos: this.objSpot };
   }
 
+  /**
+   * Base systems. Attackers on the loose go after working turrets, then spawn
+   * tubes. Defending Engineers fix shot-up ones, and a loose Engineer rebuilds
+   * a fallen generator to get the power back.
+   */
+  private systemGoal(): { kind: GoalKind; pos: V3 } | null {
+    const w = this.world;
+    const a = w.assault;
+    const me = this.me;
+    if (!a || a.phase !== 'play') return null;
+    const keep = (s: BaseSystem | null, pick: () => V3 | null): V3 | null => {
+      if (s !== this.sysRef || !this.sysSpot || w.time > this.sysSpotT) {
+        this.sysRef = s;
+        this.sysSpot = pick();
+        this.sysSpotT = w.time + 8 + this.rng.next() * 6;
+      }
+      return this.sysSpot;
+    };
+    if (a.isAttacker(me.team)) {
+      if (this.job !== 'flex') return null;
+      let best: BaseSystem | null = null;
+      let bestD = 70;
+      for (const s of a.systems) {
+        if (!a.targetable(s, me.team) || !a.systemActive(s)) continue;
+        const c = boxCenter(s.box);
+        // Past a turret (on its blind side): leave it, go for the tubes.
+        if (s.kind === 'turret' && Math.abs(wrapAngle(anglesFromDir(sub(me.pos, s.head)).yaw - s.rest)) > s.arc) continue;
+        const d = distXZ(me.pos, c) * (s.kind === 'turret' ? 0.7 : 1);
+        if (d < bestD && this.reachable(c)) {
+          best = s;
+          bestD = d;
+        }
+      }
+      if (!best) return null;
+      const b = best.box;
+      const spot = keep(best, () => this.spotNear(boxCenter(b), 4, 16, true));
+      return spot ? { kind: 'attack', pos: spot } : null;
+    }
+    const fixer = w.settings.roles ? me.role === Role.Engineer : this.job === 'flex';
+    if (!fixer) return null;
+    let best: BaseSystem | null = null;
+    let bestD = 70;
+    for (const s of a.systems) {
+      if (s.health >= s.max * 0.95 || (!s.down && w.time - s.hitT < OBJECTIVES.repairDelay)) continue;
+      // Only ones that still matter this round.
+      if (!s.stages.some((k) => k >= a.stage)) continue;
+      const d = distXZ(me.pos, boxCenter(s.box)) * (s.down ? 0.8 : 1);
+      if (d < bestD) {
+        best = s;
+        bestD = d;
+      }
+    }
+    if (best) {
+      const b = best.box;
+      const spot = keep(best, () => this.repairSpot(b));
+      return spot ? { kind: 'contest', pos: spot } : null;
+    }
+    // The generator has fallen and the base is dark: one Engineer (the first one alive) goes to rebuild it.
+    const rebuilder = w.players.find((p) => p.alive && p.bot && p.team === me.team && (!w.settings.roles || p.role === Role.Engineer));
+    if (rebuilder === me && a.genFallen && (!a.powerOn || a.genHealth < a.genMax * 0.7)) {
+      const b = a.def.stages[a.powerStage].objective.box;
+      const spot = keep(null, () => this.repairSpot(b));
+      return spot ? { kind: 'contest', pos: spot } : null;
+    }
+    return null;
+  }
+
   /** A spot in the console's hack zone (spread a little so hackers don't stack). */
   private hackSpot(): V3 {
     const o = this.world.assault!.objective;
@@ -820,10 +901,8 @@ export class Bot {
     return { x: o.pos.x + Math.cos(k) * r, y: o.pos.y, z: o.pos.z + Math.sin(k) * r };
   }
 
-  /** Next to the generator, on this bot's own side of it. */
-  private repairSpot(): V3 {
-    const o = this.world.assault!.objective;
-    const b = o.box;
+  /** Next to the generator (or another box to repair), on this bot's own side of it. */
+  private repairSpot(b: Box = this.world.assault!.objective.box): V3 {
     const k = (this.id * 2.39996) % (Math.PI * 2);
     const cx = (b.min.x + b.max.x) / 2;
     const cz = (b.min.z + b.max.z) / 2;
@@ -874,7 +953,7 @@ export class Bot {
       if (!a.gateBlocks(i, this.me.team)) continue;
       const g = a.gates[i];
       const side = Math.sign(a.stageDef.attackSpawns[0].pos.x - g.min.x);
-      if (side < 0 ? pos.x < g.max.x : pos.x > g.min.x) return false;
+      if (side < 0 ? pos.x > g.min.x : pos.x < g.max.x) return false;
     }
     return true;
   }
@@ -882,22 +961,45 @@ export class Bot {
   /** Links this bot can't use: shield gates closed to its side. */
   private blocked = (l: NavLink): boolean => !!this.world.assault?.gateBlocks(l.gate!, this.me.team);
 
-  /** Attackers: a point on the generator in range with a clear shot, else null. */
+  /**
+   * Attackers: something of the base to shoot when nobody's in sight: a working
+   * turret (the one shooting at us first), the generator, a working spawn tube;
+   * dead-power ones only up close. A point on it in range with a clear shot, else null.
+   */
   private findGenAim(): V3 | null {
     const w = this.world;
     const me = this.me;
-    const gen = w.assault?.shootable(me.team);
-    if (!gen) return null;
+    const a = w.assault;
+    if (!a) return null;
     const eye = w.eye(me);
-    const c = { x: (gen.min.x + gen.max.x) / 2, y: gen.min.y + (gen.max.y - gen.min.y) * 0.55, z: (gen.min.z + gen.max.z) / 2 };
-    const to = sub(c, eye);
-    const d = Math.hypot(to.x, to.y, to.z);
-    if (d > 32) return null;
-    const dir = scale(to, 1 / d);
-    const h = rayBox(eye, dir, gen, d + 2);
-    const wall = w.col.ray(eye, dir, d + 2);
-    if (!h || !wall || Math.abs(wall.t - h.t) > 0.05) return null;
-    return c;
+    const cands: { box: Box; range: number; r: number; pri: number }[] = [];
+    const gen = a.shootable(me.team);
+    if (gen) cands.push({ box: gen, range: 32, r: 1.4, pri: a.genFallen ? 1 : 3.5 });
+    for (const s of a.systems) {
+      if (!a.targetable(s, me.team)) continue;
+      const r = Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) * 0.4;
+      // A turret only matters from inside its field of fire (behind it, it's no threat).
+      const facing = s.kind !== 'turret' || Math.abs(wrapAngle(anglesFromDir(sub(eye, s.head)).yaw - s.rest)) <= s.arc;
+      if (a.systemActive(s) && facing) cands.push({ box: s.box, range: s.kind === 'turret' ? 36 : 30, r, pri: s.kind === 'turret' ? (s.target === me.id ? 4 : 3) : 2 });
+      else cands.push({ box: s.box, range: 12, r, pri: 0 });
+    }
+    if (!cands.length) return null;
+    const scored = cands.map((c) => {
+      // Turrets: the gun housing on top (the base may be behind cover).
+      const at = boxCenter(c.box, c.box === gen ? 0.55 : 0.8);
+      return { c, at, d: dist(eye, at) };
+    });
+    scored.sort((x, y) => y.c.pri - x.c.pri || x.d - y.d);
+    for (const { c, at, d } of scored) {
+      if (d > c.range) continue;
+      const dir = scale(sub(at, eye), 1 / d);
+      const h = rayBox(eye, dir, c.box, d + 2);
+      const wall = w.col.ray(eye, dir, d + 2);
+      if (!h || !wall || Math.abs(wall.t - h.t) > 0.05) continue;
+      this.genAimR = c.r;
+      return at;
+    }
+    return null;
   }
 
   /** Nobody in sight: pour fire into the generator (Hydra or EMP when it has them). */
@@ -910,7 +1012,7 @@ export class Bot {
     const view = dirFromAngles(this.yaw, this.pitch);
     const off = Math.acos(clamp(dot(view, norm(sub(p, eye))), -1, 1));
     if (me.load > 0) inp.alt = true;
-    if (off > Math.atan2(1.4, d) + 0.02) return;
+    if (off > Math.atan2(this.genAimR, d) + 0.02) return;
     if (me.weapon === W.Hydra) {
       if (d > 5) inp.fire = true;
     } else if (me.weapon === W.Carbine) {

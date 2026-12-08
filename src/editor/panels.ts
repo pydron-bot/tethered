@@ -27,6 +27,8 @@ import {
   type EPickup,
   type ESpawn,
   type EStage,
+  spawnTube,
+  TUBE_REACH,
 } from './doc.ts';
 import { fmt, padFlight } from './geom.ts';
 import type { EditorState } from './state.ts';
@@ -92,14 +94,19 @@ const stageLabel = (d: EditorDoc, uid: number) => {
   return i < 0 ? '?' : `${i + 1} · ${d.stages[i].name}`;
 };
 
-/** A row of stage toggles for some spawns: on when every one of them serves that stage. */
-function stageToggles(st: EditorState, keys: EntKey[]): HTMLElement {
+/**
+ * A row of stage toggles for some spawns (or turret boxes): on when every one of them serves that stage.
+ * `allByDefault`: no stage list means every stage (turrets).
+ */
+function stageToggles(st: EditorState, keys: EntKey[], allByDefault = false): HTMLElement {
   const d = st.doc;
   const wrap = el('div', 'stage-toggles');
-  const spawns = keys.map((k) => findEnt(d, k) as ESpawn | undefined).filter((x): x is ESpawn => !!x);
+  type Staged = { stages?: number[] };
+  const spawns = keys.map((k) => findEnt(d, k) as Staged | undefined).filter((x): x is Staged => !!x);
+  const has = (p: Staged, uid: number) => (p.stages === undefined && allByDefault) || !!p.stages?.includes(uid);
   d.stages.forEach((sg, i) => {
-    const all = spawns.every((p) => p.stages?.includes(sg.uid));
-    const some = spawns.some((p) => p.stages?.includes(sg.uid));
+    const all = spawns.every((p) => has(p, sg.uid));
+    const some = spawns.some((p) => has(p, sg.uid));
     const lab = el('label', 'check');
     const cb = document.createElement('input');
     cb.type = 'checkbox';
@@ -108,9 +115,9 @@ function stageToggles(st: EditorState, keys: EntKey[]): HTMLElement {
     cb.addEventListener('change', () =>
       st.change((x) => {
         for (const k of keys) {
-          const p = findEnt(x, k) as ESpawn | undefined;
+          const p = findEnt(x, k) as Staged | undefined;
           if (!p) continue;
-          const set = new Set(p.stages ?? []);
+          const set = new Set(p.stages ?? (allByDefault ? x.stages.map((s) => s.uid) : []));
           if (cb.checked) set.add(sg.uid);
           else set.delete(sg.uid);
           // Keep doc order so the built spawn lists are stable.
@@ -294,6 +301,30 @@ export function renderInspector(root: HTMLElement, st: EditorState, hooks: Panel
           st.select([entKey('stage', uid)]);
         });
         root.append(el('div', 'note', `A ${b.kind} that no stage uses yet.`), btn);
+      }
+      if (b.kind === 'tube' || b.kind === 'turret') {
+        const kv2 = el('div', 'kv');
+        const name = document.createElement('input');
+        name.type = 'text';
+        name.maxLength = 40;
+        name.placeholder = b.kind === 'tube' ? 'Tube' : 'Turret';
+        name.value = b.name ?? '';
+        name.addEventListener('change', () => st.change((d) => ((findEnt(d, key) as EBox).name = name.value.trim() || undefined)));
+        kv2.append(el('span', '', 'Name'), name);
+        root.append(kv2);
+      }
+      if (b.kind === 'tube') {
+        const mine = st.doc.spawns.filter((p) => spawnTube(st.doc, p) === b);
+        const stages = [...new Set(mine.flatMap((p) => p.stages ?? []))].map((u) => stageLabel(st.doc, u));
+        root.append(
+          mine.length
+            ? el('div', 'note', `Spawn tube: ${mine.length} defender spawn${mine.length === 1 ? '' : 's'} within ${TUBE_REACH} m re-tether here while it stands and has power (stages ${stages.join(', ') || 'none'}). Shot out, the defenders fall back to their other spawns of the stage.`)
+            : el('div', 'note warn', `Spawn tube with no defender spawns within ${TUBE_REACH} m: it does nothing. Put defender spawns next to it.`),
+        );
+      } else if (b.kind === 'turret') {
+        root.append(el('div', 'label', 'Fights in stages'));
+        root.append(stageToggles(st, [key], true));
+        root.append(el('div', 'note', 'Base turret: fires on attackers in front of it (facing the attackers\' spawns of its first stage) while it has power. Attackers shoot it out; defending Engineers repair it.'));
       }
     }
   } else if (type === 'spawn') {

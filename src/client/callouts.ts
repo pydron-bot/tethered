@@ -333,6 +333,28 @@ export class Callouts {
         break;
       case 'hackStop':
         break;
+      case 'hacked':
+        this.queueBanner(attacking ? `${objectiveNoun(a)} HACKED · HOLD THE ZONE` : `${objectiveNoun(a)} HACKED · ${def} RESECURE IT`, true);
+        break;
+      case 'resecured':
+        this.queueBanner(`${objectiveNoun(a)} RESECURED · ${def}`, true);
+        break;
+      case 'sysDown': {
+        const s = a.systems[e.sys];
+        if (s) this.queueBanner(`${s.name.toUpperCase()} DESTROYED${s.kind === 'tube' && !a.systems.some((x) => x.kind === 'tube' && a.systemActive(x)) && a.systems.some((x) => x.kind === 'tube' && x.stages.includes(a.stage)) ? ' · DEFENDERS FALL BACK' : ''}`);
+        break;
+      }
+      case 'sysUp': {
+        const s = a.systems[e.sys];
+        if (s && !attacking) this.queueBanner(`${s.name.toUpperCase()} BACK ONLINE`);
+        break;
+      }
+      case 'powerDown':
+        this.queueBanner(`BASE POWER CUT · ${atk}`, true);
+        break;
+      case 'powerUp':
+        this.queueBanner(`BASE POWER RESTORED · ${def}`, true);
+        break;
       case 'roundEnd': {
         const r = a.results[a.results.length - 1];
         if (r) this.queueBanner(`ROUND ${a.results.length} OVER · ${roundLine(a, r)}`, true);

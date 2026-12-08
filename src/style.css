@@ -381,6 +381,12 @@ body.watching .weapon { bottom: 110px; }
 .obj-bar.hit i, .obj-bar.hacking i { background: #ff5a40; }
 .obj-bar.contested i { background: #b070ff; }
 .obj-bar.hacking, .obj-bar.contested { animation: blink 0.8s infinite; }
+.obj-bar.held i { background: #ff8a40; }
+.obj-bar.resecuring i { background: #5ad0ff; }
+.obj-bar.resecuring { animation: blink 0.6s infinite; }
+.obj-base { margin-top: 4px; color: var(--dim); font-size: 10px; }
+.obj-base b.on { color: #8fe08f; font-weight: 400; }
+.obj-base b.off { color: #ff6a50; font-weight: 400; }
 .obj-marker { position: absolute; left: 0; top: 0; margin: -10px 0 0 -40px; width: 80px; text-align: center; font-size: 11px; letter-spacing: 0.1em; color: #ffd27a; text-shadow: 0 0 3px #000; pointer-events: none; }
 .obj-marker::before { content: '◆'; display: block; font-size: 16px; }
 .obj-marker.attack { color: #ff8a6a; }

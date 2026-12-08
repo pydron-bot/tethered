@@ -5,7 +5,7 @@ import { boxDistXZ } from '../sim/assault.ts';
 import type { GameMap } from '../sim/map.ts';
 import { distXZ, type V3 } from '../sim/math.ts';
 import { buildNav, findPath, markGates, nearestNode, type NavGraph } from '../sim/nav.ts';
-import { isObjectiveKind, stageBox, stageSpawns, type Built, type EditorDoc } from './doc.ts';
+import { isObjectiveKind, spawnTube, stageBox, stageSpawns, TUBE_REACH, type Built, type EditorDoc } from './doc.ts';
 import { bodyBox, Collider, HEIGHT } from '../sim/physics.ts';
 import { padFlight } from './geom.ts';
 import { checkSymmetry, type Flip } from './symmetry.ts';
@@ -266,6 +266,21 @@ export function stageChecks(d: EditorDoc, built: Built): Issue[] {
     const index = flat.findIndex((r) => r.uid === sp.uid);
     out.push({ sev: 'warn', code: 'spawn-nostage', msg: `${sp.team === 0 ? 'Attacker' : 'Defender'} spawn ${at(sp.pos)} isn't used by any stage`, pos: sp.pos, ref: index >= 0 ? { type: 'spawn', index } : undefined });
   }
+  // Base systems: a tube needs defender spawns next to it; a turret needs a stage to fight in.
+  d.boxes.forEach((b) => {
+    if (b.kind !== 'tube' && b.kind !== 'turret') return;
+    const c = { x: (b.min.x + b.max.x) / 2, y: b.max.y, z: (b.min.z + b.max.z) / 2 };
+    const index = built.boxes.findIndex((r) => r.uid === b.uid);
+    const ref = index >= 0 ? { type: 'box' as const, index } : undefined;
+    if (b.kind === 'tube' && !d.spawns.some((p) => spawnTube(d, p) === b))
+      out.push({ sev: 'warn', code: 'tube-nospawn', msg: `Spawn tube ${at(c)} has no defender spawns within ${TUBE_REACH} m: it does nothing`, pos: c, ref });
+    if (b.kind === 'turret' && b.stages && !b.stages.length) out.push({ sev: 'warn', code: 'turret-nostage', msg: `Turret ${at(c)} fights in no stage`, pos: c, ref });
+  });
+  // A stage whose every defender spawn is at a tube has no fallback: with the tubes down they spawn at the tubes anyway.
+  d.stages.forEach((sg, si) => {
+    const def = stageSpawns(d, sg, 1);
+    if (def.length && def.every((p) => spawnTube(d, p))) out.push({ sev: 'info', code: 'tube-nofallback', msg: `Stage ${si + 1} (${sg.name}): every defender spawn is at a tube, so there's no fallback when they're shot out`, pos: sg.pos, ref: { type: 'stage', index: si } });
+  });
   d.gates.forEach((g, gi) => {
     const i = d.stages.findIndex((s) => s.uid === g.opens);
     const c = { x: (g.min.x + g.max.x) / 2, y: g.min.y, z: (g.min.z + g.max.z) / 2 };

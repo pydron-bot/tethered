@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { OBJECTIVES, stopwatchWinner, type AssaultDef, type RoundResult } from '../src/sim/assault.ts';
 import { makeMap, type GameMap } from '../src/sim/map.ts';
+import { Role } from '../src/sim/roles.ts';
 import { mapToJSON, parseMap } from '../src/sim/mapio.ts';
 import { box } from '../src/sim/math.ts';
 import { Match } from '../src/sim/match.ts';
@@ -102,7 +103,7 @@ describe('attack / defend', () => {
     expect(w.col.clear({ x: 18, y: 1, z: 0 }, { x: 24, y: 1, z: 0 })).toBe(false);
   });
 
-  it('hacking: uncontested progress, contest pauses it, done completes the round', () => {
+  it('hacking: uncontested progress, contest pauses it; hacked, then held, completes the round', () => {
     const { w, atk, def, run } = setup();
     const a = w.assault!;
     a.genHealth = 1;
@@ -119,6 +120,11 @@ describe('attack / defend', () => {
     expect(a.hack).toBeCloseTo(p3, 3);
     def.pos = { x: 38, y: 0, z: 10 };
     run(Math.round(OBJECTIVES.hackTime / TICK));
+    // Hacked: now the hold.
+    expect(a.held).toBe(true);
+    expect(a.results.length).toBe(0);
+    expect(a.progress()).toBeGreaterThanOrEqual(0.5);
+    run(Math.round((OBJECTIVES.holdTime + 0.2) / TICK));
     expect(a.results.length).toBe(1);
     expect(a.results[0]).toMatchObject({ attackers: 0, stages: 2, done: true });
     expect(a.phase).toBe('intermission');
@@ -148,7 +154,8 @@ describe('attack / defend', () => {
     run(5, {}, { yaw: -Math.PI / 2, fire: true });
     expect(a.stage).toBe(1);
     expect(w.over).toBe(false);
-    a.hack = 0.999;
+    a.held = true;
+    a.holdT = OBJECTIVES.holdTime - 0.01;
     def.pos = { x: 29.5, y: 0, z: 0 };
     atk.pos = { x: 38, y: 0, z: 10 };
     run(5);
@@ -192,6 +199,180 @@ describe('attack / defend', () => {
   });
 });
 
+/** The test map plus base systems: a spawn tube by the defenders' stage-1 spawn, a turret facing the attackers. */
+function systemsMap(): GameMap {
+  const m = testMap();
+  const a = m.assault!;
+  const tube = box(16, 0, 12, 18, 2.8, 14);
+  const tur = box(12, 0, -9, 13, 1.4, -8);
+  m.boxes.push({ ...tube, kind: 'tube', team: -1 }, { ...tur, kind: 'turret', team: -1 });
+  const tubeSpawn = { pos: { x: 15, y: 0, z: 16 }, yaw: Math.PI / 2 };
+  a.tubes = [{ name: 'Tube', box: tube, spawns: [tubeSpawn], stages: [0] }];
+  a.turrets = [{ name: 'Turret', box: tur, stages: [0, 1] }];
+  m.spawns[1].push(tubeSpawn);
+  return m;
+}
+
+function sysSetup(roles = false) {
+  const w = new World(systemsMap(), { seed: 1, roles });
+  const atk = w.addPlayer('A', 0, false);
+  const def = w.addPlayer('D', 1, false, Role.Engineer);
+  const run = (ticks: number, a: Partial<Input> = {}, d: Partial<Input> = {}) => {
+    for (let i = 0; i < ticks; i++) w.step([{ ...idleInput(atk.yaw, atk.pitch), ...a }, { ...idleInput(def.yaw, def.pitch), ...d }]);
+  };
+  run(1);
+  return { w, a: w.assault!, atk, def, run };
+}
+
+describe('base systems (spawn tubes, turrets, power)', () => {
+  it('defenders re-tether at a live tube; with it shot out, at the stage fallback; an Engineer brings it back', () => {
+    const { w, a, atk, def, run } = sysSetup(true);
+    const tube = a.systems.find((s) => s.kind === 'tube')!;
+    expect(def.pos).toMatchObject({ x: 15, z: 16 });
+    // The attacker shoots it out from the side (yaw 0 = facing -z).
+    atk.pos = { x: 17, y: 0, z: 24 };
+    run(Math.round(4 / TICK), { yaw: 0, pitch: -0.05, fire: true });
+    expect(tube.down).toBe(true);
+    expect(a.spawnPoints(def.team)[0].pos).toMatchObject({ x: 15, z: 10 });
+    w.damage(def, 500, atk, 'carbine', false);
+    run(Math.round((def.respawnAt - w.time + 0.1) / TICK));
+    expect(def.alive).toBe(true);
+    expect(def.pos).toMatchObject({ x: 15, z: 10 });
+    // Engineers repair it; back online at onlineAt.
+    atk.pos = { x: -30, y: 0, z: -30 };
+    def.pos = { x: 15.5, y: 0, z: 13 };
+    run(Math.round((OBJECTIVES.repairDelay + (OBJECTIVES.systems.onlineAt * tube.max) / OBJECTIVES.systems.repairRate + 0.5) / TICK));
+    expect(tube.down).toBe(false);
+    expect(a.spawnPoints(def.team)[0].pos).toMatchObject({ x: 15, z: 16 });
+  });
+
+  it('only Engineers repair systems when roles are on', () => {
+    const w = new World(systemsMap(), { seed: 1, roles: true });
+    w.addPlayer('A', 0, false);
+    const def = w.addPlayer('D', 1, false, Role.Assault);
+    w.step([]);
+    const tube = w.assault!.systems[0];
+    tube.health = 10;
+    tube.down = true;
+    def.pos = { x: 15.5, y: 0, z: 13 };
+    for (let i = 0; i < Math.round(8 / TICK); i++) w.step([]);
+    expect(tube.health).toBe(10);
+  });
+
+  it('a turret fires on attackers in its field of fire, not behind it, and stops when shot out', () => {
+    const { w, a, atk, run } = sysSetup();
+    const tur = a.systems.find((s) => s.kind === 'turret')!;
+    const shots = () => {
+      let n = 0;
+      for (let i = 0; i < Math.round(3 / TICK); i++) {
+        run(1);
+        for (const e of w.events) if (e.type === 'turretShot') n++;
+      }
+      return n;
+    };
+    // Behind it (east): nothing.
+    atk.pos = { x: 25, y: 0, z: -8.5 };
+    expect(shots()).toBe(0);
+    // In front (west): it opens up, and the hits are base-turret damage.
+    atk.pos = { x: 0, y: 0, z: -8.5 };
+    let hits = 0;
+    for (let i = 0; i < Math.round(3 / TICK); i++) {
+      run(1);
+      for (const e of w.events) if (e.type === 'hit' && e.kind === 'turret') hits++;
+    }
+    expect(hits).toBeGreaterThan(0);
+    // Blasts hurt it; shot out, it's silent.
+    w.explode({ x: 11.8, y: 0.7, z: -8.5 }, 'rocket', atk);
+    expect(tur.health).toBeLessThan(tur.max);
+    tur.health = 1;
+    w.explode({ x: 11.8, y: 0.7, z: -8.5 }, 'rocket', atk);
+    expect(tur.down).toBe(true);
+    atk.health = 100;
+    expect(shots()).toBe(0);
+  });
+
+  it('power: the generator falling darks the base; defenders rebuild the wreck; attackers can cut it again', () => {
+    const { w, a, atk, def, run } = sysSetup();
+    const tur = a.systems.find((s) => s.kind === 'turret')!;
+    expect(a.powered).toBe(true);
+    a.genHealth = 1;
+    atk.pos = { x: 0, y: 0, z: 0 };
+    run(5, { yaw: -Math.PI / 2, fire: true });
+    expect(a.stage).toBe(1);
+    expect(a.powered).toBe(false);
+    expect(a.genFallen).toBe(true);
+    expect(a.systemActive(tur)).toBe(false);
+    // A defender at the wreck rebuilds it: power's back at restoreAt.
+    atk.pos = { x: -30, y: 0, z: 30 };
+    def.pos = { x: 12, y: 0, z: 0 };
+    const need = OBJECTIVES.repairDelay + (OBJECTIVES.restoreAt * a.genMax) / OBJECTIVES.repairRate + 0.5;
+    run(Math.round(need / TICK));
+    expect(a.powered).toBe(true);
+    expect(a.systemActive(tur)).toBe(true);
+    expect(a.stage).toBe(1);
+    // Shooting the rebuilt generator out again cuts the power (and takes no stage).
+    def.pos = { x: 30, y: 0, z: 30 };
+    a.genHealth = 1;
+    atk.pos = { x: 0, y: 0, z: 0 };
+    run(5, { yaw: -Math.PI / 2, fire: true });
+    expect(a.powered).toBe(false);
+    expect(a.stage).toBe(1);
+    expect(w.score[0]).toBe(1);
+  });
+
+  it('hold: defenders resecure a hacked console; attackers in the zone wind it back; overtime plays on', () => {
+    const { w, a, atk, def, run } = sysSetup();
+    a.genHealth = 1;
+    atk.pos = { x: 0, y: 0, z: 0 };
+    run(5, { yaw: -Math.PI / 2, fire: true });
+    a.hack = 0.999;
+    atk.pos = { x: 29.5, y: 0, z: 1 };
+    def.pos = { x: 38, y: 0, z: 10 };
+    run(3);
+    expect(a.held).toBe(true);
+    // Defender alone in the zone: resecure builds...
+    atk.pos = { x: 0, y: 0, z: 20 };
+    def.pos = { x: 29.5, y: 0, z: -1 };
+    run(Math.round((OBJECTIVES.resecureTime * 0.5) / TICK));
+    const r = a.resecure;
+    expect(r).toBeGreaterThan(0.4);
+    // ...an attacker alone winds it back.
+    def.pos = { x: 38, y: 0, z: 10 };
+    atk.pos = { x: 29.5, y: 0, z: 1 };
+    run(Math.round(1 / TICK));
+    expect(a.resecure).toBeLessThan(r);
+    // The clock runs out mid-hold: overtime.
+    a.clock = 0.05;
+    run(10);
+    expect(a.overtime).toBe(true);
+    expect(a.results.length).toBe(0);
+    // Defenders re-tether slower while it's held.
+    w.damage(def, 500, atk, 'carbine', false);
+    expect(def.respawnAt - w.time).toBeGreaterThan(OBJECTIVES.defenderDelay + OBJECTIVES.holdDelay);
+    // Resecured in overtime: the round ends there.
+    run(Math.round((def.respawnAt - w.time + 0.1) / TICK));
+    a.holdT = 0;
+    atk.pos = { x: 0, y: 0, z: 20 };
+    def.pos = { x: 29.5, y: 0, z: -1 };
+    run(Math.round((OBJECTIVES.resecureTime + 1) / TICK));
+    expect(a.held).toBe(false);
+    expect(a.results.length).toBe(1);
+    expect(a.results[0]).toMatchObject({ stages: 1, done: false });
+  });
+
+  it('map JSON keeps tubes and turrets (and rejects bad stage lists)', () => {
+    const m = systemsMap();
+    m.assault!.turrets![0].arc = 60;
+    const back = parseMap(mapToJSON(m));
+    expect(back.assault!.tubes!.length).toBe(1);
+    expect(back.assault!.turrets![0].arc).toBe(60);
+    expect(mapToJSON(back)).toBe(mapToJSON(m));
+    const bad = JSON.parse(mapToJSON(m));
+    bad.assault.turrets[0].stages = [-1];
+    expect(() => parseMap(bad)).toThrow(/stage/);
+  });
+});
+
 describe('Deepcut Station (attack/defend)', () => {
   const map = makeMap('deepcut');
   const nav = buildNav(map);
@@ -204,6 +385,10 @@ describe('Deepcut Station (attack/defend)', () => {
       const obj = nearestNode(nav, st.objective.pos);
       for (const sp of st.attackSpawns) expect(findPath(nav, nearestNode(nav, sp.pos), obj, undefined, closed), `stage ${si} attack spawn ${sp.pos.x},${sp.pos.z}`).not.toBeNull();
       for (const sp of st.defendSpawns) expect(findPath(nav, nearestNode(nav, sp.pos), obj), `stage ${si} defend spawn ${sp.pos.x},${sp.pos.z}`).not.toBeNull();
+      for (const t of a.tubes ?? []) {
+        if (!t.stages.includes(si)) continue;
+        for (const sp of t.spawns) expect(findPath(nav, nearestNode(nav, sp.pos), obj), `stage ${si} ${t.name} ${sp.pos.x},${sp.pos.z}`).not.toBeNull();
+      }
       // The defenders' rear yard stays shut to attackers.
       expect(findPath(nav, nearestNode(nav, st.attackSpawns[0].pos), nearestNode(nav, { x: 80, y: 0, z: 0 }), undefined, closed)).toBeNull();
     });

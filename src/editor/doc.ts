@@ -8,7 +8,7 @@
 // Pure data + functions (no DOM), so it's unit-tested in Node.
 
 import type { BoxKind, GameMap, JumpPad, MapBox, PickupDef, PickupKind, SpawnPoint } from '../sim/map.ts';
-import type { AssaultDef, ObjectiveKind } from '../sim/assault.ts';
+import type { AssaultDef, ObjectiveKind, TubeDef, TurretDef } from '../sim/assault.ts';
 import type { Box, V3 } from '../sim/math.ts';
 import { boxKey, flipMapBox, flipPad, flipPickup, flipPoint, flipTeam, flipYaw, pairUp, padKey, pickupKey, pointKey, spawnKey, type Flip } from './symmetry.ts';
 
@@ -17,6 +17,35 @@ export const ENT_TYPES: EntType[] = ['box', 'spawn', 'pickup', 'pad', 'lamp', 'g
 
 export interface EBox extends MapBox {
   uid: number;
+  /** Attack/defend turret boxes: uids of the stages it fights in (undefined: every stage). */
+  stages?: number[];
+  /** Attack/defend tube / turret boxes: the name the HUD uses ("North tube"). */
+  name?: string;
+}
+
+/** Attack/defend: defender spawns within this many m (sideways, and 3 m up or down) of a `tube` box re-tether at that tube. */
+export const TUBE_REACH = 6;
+
+/** Distance from a spawn to a tube box, sideways (Infinity if it's more than 3 m above or below it). */
+export function tubeReach(p: V3, b: Box): number {
+  if (p.y < b.min.y - 3 || p.y > b.max.y + 3) return Infinity;
+  return Math.hypot(Math.max(b.min.x - p.x, 0, p.x - b.max.x), Math.max(b.min.z - p.z, 0, p.z - b.max.z));
+}
+
+/** The tube box a defender spawn belongs to (the nearest within TUBE_REACH), or undefined. */
+export function spawnTube(d: EditorDoc, p: ESpawn): EBox | undefined {
+  if (p.team !== 1) return undefined;
+  let best: EBox | undefined;
+  let bestD = TUBE_REACH;
+  for (const b of d.boxes) {
+    if (b.kind !== 'tube') continue;
+    const r = tubeReach(p.pos, b);
+    if (r <= bestD) {
+      best = b;
+      bestD = r;
+    }
+  }
+  return best;
 }
 export interface ESpawn {
   uid: number;
@@ -223,7 +252,31 @@ export function stageSpawns(d: EditorDoc, s: EStage, team: number): ESpawn[] {
 export function buildAssault(d: EditorDoc): AssaultDef | null {
   if (d.mode !== 'assault' || !d.stages.length) return null;
   const sp = (p: ESpawn): SpawnPoint => ({ pos: { ...p.pos }, yaw: p.yaw });
-  return {
+  const stageIndex = (uids: number[]) => d.stages.map((s, i) => (uids.includes(s.uid) ? i : -1)).filter((i) => i >= 0);
+  // Base systems: a tube serves the defender spawns next to it, in their stages; a turret its own stage list.
+  const tubeOf = new Map<ESpawn, EBox>();
+  for (const p of d.spawns) {
+    const t = spawnTube(d, p);
+    if (t) tubeOf.set(p, t);
+  }
+  const tubes: TubeDef[] = [];
+  const turrets: TurretDef[] = [];
+  let nTube = 0;
+  let nTurret = 0;
+  for (const b of d.boxes) {
+    const box: Box = { min: { ...b.min }, max: { ...b.max } };
+    if (b.kind === 'tube') {
+      const mine = d.spawns.filter((p) => tubeOf.get(p) === b);
+      nTube++;
+      if (!mine.length) continue;
+      const uids = [...new Set(mine.flatMap((p) => p.stages ?? []))];
+      tubes.push({ name: b.name ?? `Tube ${nTube}`, box, spawns: mine.map(sp), stages: stageIndex(uids) });
+    } else if (b.kind === 'turret') {
+      nTurret++;
+      turrets.push({ name: b.name ?? `Turret ${nTurret}`, box, stages: b.stages ? stageIndex(b.stages) : d.stages.map((_s, i) => i) });
+    }
+  }
+  const out: AssaultDef = {
     stages: d.stages.map((s) => {
       const b = stageBox(d, s);
       const kind: ObjectiveKind = b?.kind === 'console' ? 'console' : 'generator';
@@ -235,7 +288,12 @@ export function buildAssault(d: EditorDoc): AssaultDef | null {
         time: s.time,
         objective: { kind, name: s.objName, box, pos: { ...s.pos } },
         attackSpawns: stageSpawns(d, s, 0).map(sp),
-        defendSpawns: stageSpawns(d, s, 1).map(sp),
+        // The fallback: defender spawns that aren't at a tube (all of them if every one is).
+        defendSpawns: (() => {
+          const all = stageSpawns(d, s, 1);
+          const loose = all.filter((p) => !tubeOf.has(p));
+          return (loose.length ? loose : all).map(sp);
+        })(),
       };
     }),
     gates: d.gates.map((g) => {
@@ -243,6 +301,9 @@ export function buildAssault(d: EditorDoc): AssaultDef | null {
       return { box: { min: { ...g.min }, max: { ...g.max } }, opensAt: i < 0 ? NEVER : i };
     }),
   };
+  if (tubes.length) out.tubes = tubes;
+  if (turrets.length) out.turrets = turrets;
+  return out;
 }
 
 // ------------------------------------------------------------------ fold
@@ -373,6 +434,34 @@ function assaultIntoDoc(d: EditorDoc, a: AssaultDef): void {
     });
   }
   for (const g of a.gates) d.gates.push({ uid: d.nextUid++, min: { ...g.box.min }, max: { ...g.box.max }, opens: d.stages[g.opensAt]?.uid ?? 0 });
+  // Base systems: tube and turret boxes (added if the map lacks them), tube spawns in the tube's stages.
+  const sysBox = (kind: 'tube' | 'turret', box: Box): EBox => {
+    let b = d.boxes.find((x) => x.kind === kind && sameBox(x, box));
+    if (!b) {
+      b = { uid: d.nextUid++, kind, team: -1, min: { ...box.min }, max: { ...box.max } };
+      d.boxes.push(b);
+    }
+    return b;
+  };
+  const uidsOf = (stages: number[]) => stages.map((i) => d.stages[i]?.uid).filter((u): u is number => u !== undefined);
+  for (const t of a.tubes ?? []) {
+    sysBox('tube', t.box).name = t.name;
+    for (const p of t.spawns) {
+      const match = (x: ESpawn) => x.team === 1 && near(x.pos.x, p.pos.x) && near(x.pos.y, p.pos.y) && near(x.pos.z, p.pos.z) && near(x.yaw, p.yaw);
+      let e = d.spawns.find(match);
+      if (!e) {
+        e = { uid: d.nextUid++, team: 1, pos: { ...p.pos }, yaw: p.yaw };
+        d.spawns.push(e);
+      }
+      const set = new Set([...(e.stages ?? []), ...uidsOf(t.stages)]);
+      e.stages = d.stages.map((s) => s.uid).filter((u) => set.has(u));
+    }
+  }
+  for (const t of a.turrets ?? []) {
+    const b = sysBox('turret', t.box);
+    b.name = t.name;
+    if (t.stages.length !== a.stages.length || t.stages.some((s, i) => s !== i)) b.stages = uidsOf(t.stages);
+  }
 }
 
 /**
@@ -513,7 +602,7 @@ function renumber(d: EditorDoc): void {
     g.uid = uid++;
     g.opens = stageUid.get(g.opens) ?? 0;
   }
-  for (const sp of d.spawns) if (sp.stages) sp.stages = sp.stages.map((u) => stageUid.get(u)).filter((u): u is number => u !== undefined);
+  for (const sp of [...d.spawns, ...d.boxes]) if (sp.stages) sp.stages = sp.stages.map((u) => stageUid.get(u)).filter((u): u is number => u !== undefined);
   d.nextUid = uid;
 }
 function count(d: EditorDoc): number {
@@ -604,7 +693,7 @@ export function removeEnts(d: EditorDoc, keys: Iterable<EntKey>): void {
   // Drop references to what's gone (undo brings them back with the rest).
   const stages = new Set(d.stages.map((s) => s.uid));
   const boxes = new Set(d.boxes.map((b) => b.uid));
-  for (const sp of d.spawns) if (sp.stages) sp.stages = sp.stages.filter((u) => stages.has(u));
+  for (const sp of [...d.spawns, ...d.boxes]) if (sp.stages) sp.stages = sp.stages.filter((u) => stages.has(u));
   for (const g of d.gates) if (g.opens && !stages.has(g.opens)) g.opens = 0;
   for (const s of d.stages) if (s.box && !boxes.has(s.box)) s.box = 0;
 }
@@ -627,6 +716,8 @@ export const KIND_HEIGHTS: Record<BoxKind, [number | null, number]> = {
   rock: [null, 3],
   generator: [null, 3.2],
   console: [null, 1.3],
+  tube: [null, 2.8],
+  turret: [null, 1.3],
   slag: [-6, 2.4],
 };
 

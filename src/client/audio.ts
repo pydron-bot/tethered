@@ -287,6 +287,14 @@ export class Audio {
           }
           break;
         }
+        case 'turretShot': {
+          const o = this.out(e.from, 0.45);
+          if (o) {
+            this.tone(o, 'square', 900, 300, 0.05, 0.4);
+            this.hiss(o, 'highpass', 2200, 1200, 0.04, 0.45);
+          }
+          break;
+        }
         case 'sentryDown': {
           const o = this.out(e.pos, 0.6);
           if (o) {
@@ -404,6 +412,33 @@ export class Audio {
           } else if (e.what === 'hackStop') {
             const o = this.out(null, 0.15);
             if (o) this.tone(o, 'triangle', 600, 300, 0.25, 0.4);
+          } else if (e.what === 'hacked' || e.what === 'resecured') {
+            // Hacked: a rising sweep then the klaxon; resecured: falling.
+            const up = e.what === 'hacked';
+            const o = this.out(null, 0.3);
+            if (o) {
+              this.tone(o, 'sawtooth', up ? 300 : 1200, up ? 1200 : 300, 0.5, 0.35);
+              for (let i = 0; i < 4; i++) this.tone(o, 'square', i % 2 ? 620 : 830, i % 2 ? 620 : 830, 0.16, 0.3, 0.5 + i * 0.18);
+            }
+          } else if (e.what === 'sysDown') {
+            const s = world.assault?.systems[e.sys];
+            const o = this.out(s ? s.head : null, 0.7);
+            if (o) {
+              this.hiss(o, 'lowpass', 2400, 120, 0.9, 1);
+              this.tone(o, 'sawtooth', 220, 40, 0.7, 0.6);
+            }
+          } else if (e.what === 'sysUp') {
+            const s = world.assault?.systems[e.sys];
+            const o = this.out(s ? s.head : null, 0.4);
+            if (o) this.tone(o, 'sine', 200, 900, 0.5, 0.4);
+          } else if (e.what === 'powerDown' || e.what === 'powerUp') {
+            // The base spooling down / up.
+            const down = e.what === 'powerDown';
+            const o = this.out(null, 0.35);
+            if (o) {
+              this.tone(o, 'sawtooth', down ? 220 : 50, down ? 40 : 220, 1.6, 0.5);
+              this.hiss(o, 'lowpass', down ? 1500 : 200, down ? 100 : 1500, 1.4, 0.4);
+            }
           }
           break;
         }
