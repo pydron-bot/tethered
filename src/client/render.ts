@@ -19,6 +19,7 @@ import { Post, type Quality } from './post.ts';
 import { HDR, Marks, Shockwaves, Sparks } from './fx.ts';
 import { RoleFx } from './rolefx.ts';
 import { HOVER, VehicleFx } from './vehiclefx.ts';
+import { muzzleOf, tuningOf } from '../sim/vehicles.ts';
 import { buildEnvironment, buildSky, fogColor, Skyline } from './sky.ts';
 
 export interface ViewSpec {
@@ -1143,6 +1144,18 @@ export class Renderer {
           else this.beam(from, to, 0xffa040, 0.02, 0.06);
           break;
         }
+        case 'vehicleShot': {
+          // The Bastion's autocannon: a heavy tracer, a muzzle flash, a puff where it lands.
+          const v = w.vehicleById(e.id);
+          const from = new THREE.Vector3(e.from.x, e.from.y, e.from.z);
+          const to = new THREE.Vector3(e.to.x, e.to.y, e.to.z);
+          this.beam(from, to, v?.team === 1 ? 0xffb070 : 0xa0e0ff, 0.05, 0.08);
+          this.particle(from, new THREE.Vector3(), 0xffe0a0, 0.25, 0.6, 0.06);
+          this.particle(to, new THREE.Vector3(0, 1.5, 0), 0xffc070, 0.25, 0.3, 0.15);
+          this.flash(from, 0xffc070, 10, 0.06);
+          this.vehicleFx.recoil(e.id);
+          break;
+        }
         case 'sentryShot': {
           const s = w.sentries.find((x) => x.id === e.id);
           const from = new THREE.Vector3(e.from.x, e.from.y, e.from.z);
@@ -1249,7 +1262,7 @@ export class Renderer {
             this.burst(pos, 14, 0xffb060, 10, 0.4, 0.15, 10);
             this.smoke(pos, 9, 1.5, 1.6);
             this.flash(pos, 0xff9040, 40, 0.3);
-          } else if (e.kind === 'wreck') {
+          } else if (e.kind === 'wreck' || e.kind === 'bigwreck') {
             // A vehicle going up: fireball, burning debris, a pall of smoke.
             for (let i = 0; i < 22; i++) {
               const v = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.9 + 0.1, Math.random() - 0.5).normalize().multiplyScalar(6 + Math.random() * 10);
@@ -1274,7 +1287,7 @@ export class Renderer {
           }
           if (e.kind !== 'emp') this.blastMarks(pos, e.radius, e.kind === 'mortar' || e.kind === 'sticky' ? 0x8fd0ff : 0xffa050, e.kind === 'shard' || e.kind === 'mine' || e.kind === 'rocket');
           const d = this.camera.position.distanceTo(pos);
-          const big = e.kind === 'rocket' || e.kind === 'wreck' || e.kind === 'shard' || e.kind === 'mine' || e.kind === 'sticky' || e.kind === 'mortar';
+          const big = e.kind === 'rocket' || e.kind === 'wreck' || e.kind === 'bigwreck' || e.kind === 'shard' || e.kind === 'mine' || e.kind === 'sticky' || e.kind === 'mortar';
           this.shake = Math.max(this.shake, (big ? 0.5 : 0.25) * Math.max(0, 1 - d / 14));
           break;
         }
@@ -1382,10 +1395,11 @@ export class Renderer {
       const f = this.frames[p.id];
       if (!f) continue;
       // Riding: you see your own frame from the chase camera.
-      const show = p.alive && !(me && p.id === me.id && p.vehicle < 0);
+      const ride = p.vehicle >= 0 ? w.vehicleById(p.vehicle) : null;
+      // (Inside an armoured hull: not seen at all.)
+      const show = p.alive && !(me && p.id === me.id && p.vehicle < 0) && !(ride && tuningOf(ride).enclosed);
       f.root.visible = show;
       if (!show) continue;
-      const ride = p.vehicle >= 0 ? w.vehicleById(p.vehicle) : null;
       if (ride) {
         // Sat on the bike: follows its smoothed pose, faces its nose, crouched over the bars.
         const q = this.vehicleFx.pose(ride, alpha);
@@ -1493,20 +1507,28 @@ export class Renderer {
     const myRide = me && me.alive && me.vehicle >= 0 ? w.vehicleById(me.vehicle) : null;
     if (me && myRide) {
       // Riding: a chase camera behind and above, aimed where you look (that's where it steers).
+      // On a Bastion's gun: just over the turret, looking down the gun line (the crosshair is the aim).
       const q = this.vehicleFx.pose(myRide, alpha);
-      const target = { x: q.x, y: q.y + 2.3, z: q.z };
-      const pitch = Math.max(-0.6, Math.min(0.5, view.pitch));
+      const gunner = me.seat === 1 && !!tuningOf(myRide).gun;
+      const apc = myRide.kind === 'apc';
+      let target = { x: q.x, y: q.y + (apc ? 3.4 : 2.3), z: q.z };
+      if (gunner) {
+        const mz = muzzleOf(myRide);
+        target = { x: mz.x + (q.x - myRide.pos.x), y: mz.y + (q.y - myRide.pos.y) + 0.75, z: mz.z + (q.z - myRide.pos.z) };
+      }
+      const pitch = Math.max(gunner ? -0.45 : -0.6, Math.min(gunner ? 0.7 : 0.5, view.pitch));
       const fx = -Math.sin(view.yaw) * Math.cos(pitch);
       const fy = Math.sin(pitch);
       const fz = -Math.cos(view.yaw) * Math.cos(pitch);
-      const back = { x: -fx, y: -fy + 0.42, z: -fz };
+      const back = { x: -fx, y: -fy + (gunner ? 0.12 : 0.42), z: -fz };
       const bl = Math.hypot(back.x, back.y, back.z);
       const bd = { x: back.x / bl, y: back.y / bl, z: back.z / bl };
-      const hit = w.col.ray(target, bd, 6.5);
-      const want = hit ? Math.max(1.2, hit.t - 0.4) : 6.5;
+      const far = gunner ? 3.2 : apc ? 10 : 6.5;
+      const hit = w.col.ray(target, bd, far);
+      const want = hit ? Math.max(1.2, hit.t - 0.4) : far;
       this.rideCamD += (want - this.rideCamD) * Math.min(1, dt * (want < this.rideCamD ? 20 : 3));
       cam.position.set(target.x + bd.x * this.rideCamD, target.y + bd.y * this.rideCamD, target.z + bd.z * this.rideCamD);
-      cam.rotation.set(pitch - 0.16, view.yaw, 0);
+      cam.rotation.set(pitch - (gunner ? 0.03 : 0.16), view.yaw, 0);
       this.eyeH = me.height - 0.2;
     } else if (me) {
       const x = lerp(me.prevPos.x, me.pos.x, alpha);

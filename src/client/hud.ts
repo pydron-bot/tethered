@@ -356,16 +356,28 @@ export class Hud {
         const key = this.pad ? 'X' : 'E';
         const ride = me.vehicle >= 0 ? world.vehicleById(me.vehicle) : null;
         const near = ride ? null : world.vehicleInReach(me);
-        this.root.classList.toggle('riding', !!ride);
+        const gunning = !!ride && me.seat === 1;
+        this.root.classList.toggle('riding', !!ride && !gunning);
+        this.root.classList.toggle('gunning', gunning);
         if (ride) {
           const T = VEHICLES[ride.kind];
           const hp = Math.max(0, ride.health / T.health);
           const bars = Math.round(hp * 10);
           const kmh = Math.round(Math.hypot(ride.vel.x, ride.vel.z) * 3.6);
-          this.vPanel.innerHTML = `<b>${T.name.toUpperCase()}</b> <span class="vhp${hp < 0.3 ? ' low' : ''}">${'▮'.repeat(bars)}${'▯'.repeat(10 - bars)}</span> ${kmh} km/h · <i>${key}</i> GET OFF`;
+          const fk = this.pad ? 'Y' : 'F';
+          let extra = `${kmh} km/h`;
+          if (gunning) {
+            // The gun's heat: a bar that turns red, OVERHEAT while it cools off.
+            const heat = Math.round(ride.heat * 10);
+            extra = ride.overheated ? '<span class="vheat hot">OVERHEAT</span>' : `GUN <span class="vheat${ride.heat > 0.7 ? ' hot' : ''}">${'▮'.repeat(heat)}${'▯'.repeat(10 - heat)}</span>`;
+          } else if (ride.deployed) extra = `<span class="vdep">DEPLOYED · SPAWN POINT</span> · <i>${fk}</i> PACK UP`;
+          else if (T.deploys) extra += Math.hypot(ride.vel.x, ride.vel.z) < 1.5 ? ` · <i>${fk}</i> DEPLOY` : ' · STOP TO DEPLOY';
+          this.vPanel.innerHTML = `<b>${T.name.toUpperCase()}${T.gun ? (gunning ? ' GUNNER' : ' DRIVER') : ''}</b> <span class="vhp${hp < 0.3 ? ' low' : ''}">${'▮'.repeat(bars)}${'▯'.repeat(10 - bars)}</span> ${extra} · <i>${key}</i> GET OFF`;
           this.vPanel.style.display = 'block';
         } else if (near) {
-          this.vPanel.innerHTML = `<i>${key}</i> RIDE ${VEHICLES[near.kind].name.toUpperCase()}${near.team !== me.team && near.team >= 0 ? ' (ENEMY)' : ''}`;
+          const seat = world.freeSeat(near, me);
+          const verb = near.kind === 'apc' ? (seat === 1 ? 'MAN THE GUN ON' : 'DRIVE') : 'RIDE';
+          this.vPanel.innerHTML = `<i>${key}</i> ${verb} ${VEHICLES[near.kind].name.toUpperCase()}${near.team !== me.team && near.team >= 0 ? ' (ENEMY)' : ''}`;
           this.vPanel.style.display = 'block';
         } else this.vPanel.style.display = 'none';
         // Blade: the crosshair lights up in reach, red when the spine is exposed to a lunge.

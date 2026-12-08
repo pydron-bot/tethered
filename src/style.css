@@ -160,7 +160,10 @@ body.touch .dev-links { display: none; }
 .vpanel b { color: var(--amber); margin-right: 6px; }
 .vpanel .vhp { color: #7fffb0; letter-spacing: 0; }
 .vpanel .vhp.low { color: #ff6050; }
-.hud.riding .crosshair, .hud.riding .weapon { display: none; }
+.hud.riding .crosshair, .hud.riding .weapon, .hud.gunning .weapon { display: none; }
+.vpanel .vheat { color: #ffd070; letter-spacing: 0; }
+.vpanel .vheat.hot { color: #ff6050; }
+.vpanel .vdep { color: #7fffb0; }
 /* Rail Rifle optics: a dark ring round a clear circle, with fine cross lines. */
 .scope { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(circle at 50% 50%, transparent 0, transparent 33vmin, rgba(4, 2, 10, 0.92) 34vmin); }
 .scope::before, .scope::after { content: ''; position: absolute; background: rgba(190, 140, 255, 0.55); }

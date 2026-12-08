@@ -7,6 +7,14 @@ that the top entry matches `package.json`.
 
 Entry format: `## x.y.z — YYYY-MM-DD — Title`, then `- ` bullet lines (plain text, `**bold**` allowed).
 
+## 0.24.0 — 2026-12-08 — Vehicles: the Bastion APC
+
+- **New vehicle: the Bastion APC** on Tailings Basin, one per side, parked in each base yard by the gate. A six-wheeled armoured carrier with **two seats**: the first one in drives, the second mans the roof gun. Same keys as the Runner: **E** (controller **X**) to get in and out.
+- **Armoured crew.** Inside a Bastion you can't be shot, blown up or stabbed. Everything hits the hull instead. Bullets barely scratch it. Rockets, mortars, Tripmines and another Bastion's gun are what bring it down. When it blows, both crew are thrown out and hurt.
+- **The roof gun.** The gunner aims with the mouse, and the turret swings round after their aim. Fire for a twin autocannon that hits frames hard and vehicles harder. Hold it too long and it **overheats**. Watch the heat bar.
+- **Deploy it as a forward spawn.** Stop and press **F** (controller **Y**): legs come down, the beacon pulses, and your side can **respawn beside it**. No spawn while an enemy is right at it. A deployed Bastion can't move (**F** again packs it up). It isn't recalled, but it takes extra damage while deployed.
+- **Bots crew it.** A bot drives it out, waits a moment for a gunner, and deploys it partway to the enemy. Gunners track and shoot. The other side sends people to knock it out.
+- Long hulls don't clip: the Bastion's nose and tail stop at walls.
 ## 0.23.0 — 2026-12-08 — Base defences, the console hold, Deepcut rework, easier bots
 
 - **Spawn tubes.** On Deepcut Station the defenders re-tether at spawn tubes beside the courtyard, then in the control hall's galleries. Shoot the tubes out and they have to fall back to the rear yard: a long run back. Explosives and EMP chew through them.
