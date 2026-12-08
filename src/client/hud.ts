@@ -33,6 +33,7 @@ export const KILL_LABEL: Record<KillWeapon, string> = {
   turret: 'BASE TURRET',
   roadkill: 'ROADKILL',
   wreck: 'WRECK',
+  apcgun: 'BASTION',
 };
 
 const PICKUP_LABEL: Record<string, string> = {

@@ -379,6 +379,8 @@ export class Bot {
   private mineAim: Mine | null = null;
   /** An enemy Sentry it's going to shoot down. */
   private sentryAim: Sentry | null = null;
+  /** An empty enemy vehicle in view (a deployed Bastion above all): shoot it up when there's no frame to fight. */
+  private vehAim: Vehicle | null = null;
   /** Rail Rifle: charge to reach before letting go. */
   private railWant = 1;
 
@@ -437,7 +439,7 @@ export class Bot {
       this.perceive();
       this.genAim = this.findGenAim();
     }
-    if (me.vehicle >= 0) return this.drive(dt);
+    if (me.vehicle >= 0) return me.seat === 1 ? this.gun(dt) : this.drive(dt);
     this.goalT -= dt;
     if (this.goalT <= 0) {
       this.goalT = 0.5 + this.rng.next() * 0.2;
@@ -458,6 +460,7 @@ export class Bot {
     } else if (!seen && this.genAim) this.shootGen(inp);
     else if ((!tgt || !seen) && this.mineAim) this.shootMine(inp);
     else if ((!tgt || !seen) && this.sentryAim) this.shootSentry(inp);
+    else if ((!tgt || !seen) && this.vehAim) this.shootVehicle(inp);
     else this.shoot(tgt, seen, inp);
     if (me.cloakT <= 0) this.throwables(tgt, seen, inp);
     this.ability(tgt, seen, inp);
@@ -502,6 +505,7 @@ export class Bot {
     this.throwPlan = null;
     this.mineAim = null;
     this.sentryAim = null;
+    this.vehAim = null;
     this.aware.clear();
     this.seenAt.clear();
     this.glance = null;
@@ -651,6 +655,21 @@ export class Bot {
         break;
       }
     }
+    // Empty enemy vehicles in view (a deployed Bastion is a spawn point): shoot them up.
+    if (this.vehAim && (this.vehAim.dead || this.vehAim.driver >= 0 || dist(eye, this.vehAim.pos) > 60)) this.vehAim = null;
+    if (!this.vehAim && me.blindT < 0.4 && w.vehicles.length > 0) {
+      for (const v of w.vehicles) {
+        if (v.dead || v.team === me.team || v.driver >= 0 || v.gunner >= 0) continue;
+        const at = add(v.pos, { x: 0, y: tuningOf(v).height * 0.5, z: 0 });
+        const d = dist(eye, at);
+        // A parked bike only close up; a deployed carrier from further off.
+        if (d > (v.deployed ? 55 : 25)) continue;
+        if (dot(norm(sub(at, eye)), view) < cosFov) continue;
+        if (!w.col.clear(eye, at)) continue;
+        this.vehAim = v;
+        break;
+      }
+    }
     // Enemy Tripmines in view (the laser or the blinking light): shoot them off the wall.
     if (this.mineAim && (this.mineAim.dead || dist(eye, this.mineAim.pos) > 30)) this.mineAim = null;
     if (!this.mineAim && me.blindT < 0.4 && w.mines.length > 0) {
@@ -702,7 +721,7 @@ export class Bot {
     // Walking to a bike: keep going while it's still free (unless a fight starts right here).
     if (this.goalKind === 'ride') {
       const v = w.vehicleById(this.rideBike);
-      if (v && v.driver < 0 && !(tgt && seen && distXZ(me.pos, tgt.pos) < 25)) {
+      if (v && w.freeSeat(v, me) >= 0 && !v.deployed && !(tgt && seen && distXZ(me.pos, tgt.pos) < 25)) {
         this.board.claim(1000 + v.id, this.id, w.time);
         return this.setGoal('ride', v.pos);
       }
@@ -815,12 +834,13 @@ export class Bot {
     if (!['roam', 'hunt', 'attack', 'pickup', 'guard'].includes(this.goalKind)) return;
     const tgt = this.target >= 0 ? w.players[this.target] : null;
     if (tgt && this.visible.has(tgt.id)) return;
+    if (this.considerCarrier()) return;
     const trip = distXZ(me.pos, this.goal);
     if (trip < 60) return;
     let best: Vehicle | null = null;
     let bestD = 24;
     for (const v of w.vehicles) {
-      if (v.dead || v.driver >= 0 || v.team !== me.team || Math.abs(v.pos.y - me.pos.y) > 3) continue;
+      if (v.dead || v.kind !== 'bike' || v.driver >= 0 || v.team !== me.team || Math.abs(v.pos.y - me.pos.y) > 3) continue;
       const d = distXZ(me.pos, v.pos);
       // Not a bike that's back the way we came.
       if (d >= bestD || distXZ(v.pos, this.goal) > trip + 10) continue;
@@ -836,6 +856,98 @@ export class Bot {
     this.reverseT = 0;
     this.board.claim(1000 + best.id, this.id, w.time);
     this.setGoal('ride', best.pos);
+  }
+
+  /**
+   * The side's Bastion: parked and empty close by, drive it forward and deploy it
+   * as a spawn point; on the move (or about to be) with the gun free, climb on and
+   * man it.
+   */
+  private considerCarrier(): boolean {
+    const w = this.world;
+    const me = this.me;
+    for (const v of w.vehicles) {
+      if (v.dead || v.kind !== 'apc' || v.team !== me.team || v.deployed) continue;
+      if (Math.abs(v.pos.y - me.pos.y) > 3 || this.board.claimedByOther(1000 + v.id, this.id, w.time)) continue;
+      const d = distXZ(me.pos, v.pos);
+      const seat = w.freeSeat(v, me);
+      if (seat < 0) continue;
+      let dest: V3 | null = null;
+      if (seat === 0 && d < 30) dest = this.deploySpot();
+      else if (seat === 1 && d < 18 && Math.hypot(v.vel.x, v.vel.z) < 5) dest = this.goal ? { ...this.goal } : null;
+      if (!dest) continue;
+      this.rideDest = dest;
+      this.rideBike = v.id;
+      this.ramUntil = 0;
+      this.stuckN = 0;
+      this.reverseT = 0;
+      // The driver claims it; the gunner seat isn't contested (the board is for drivers).
+      if (seat === 0) this.board.claim(1000 + v.id, this.id, w.time);
+      this.setGoal('ride', v.pos);
+      return true;
+    }
+    return false;
+  }
+
+  /** Where a Bastion deploys: 40% of the way from home to the enemy's spawns, on the nav graph. */
+  private deploySpot(): V3 {
+    const w = this.world;
+    const me = this.me;
+    const avg = (pts: { pos: V3 }[]) => {
+      const a = { x: 0, y: 0, z: 0 };
+      for (const p of pts) {
+        a.x += p.pos.x / pts.length;
+        a.y += p.pos.y / pts.length;
+        a.z += p.pos.z / pts.length;
+      }
+      return a;
+    };
+    const own = avg(w.map.spawns[me.team]);
+    const foe = avg(w.map.spawns[1 - me.team]);
+    const want = { x: own.x + (foe.x - own.x) * 0.4, y: own.y + (foe.y - own.y) * 0.4, z: own.z + (foe.z - own.z) * 0.4 };
+    let best = want;
+    let bestD = Infinity;
+    for (const n of this.nav.nodes) {
+      const d = distXZ(n.pos, want);
+      if (d < bestD) {
+        bestD = d;
+        best = n.pos;
+      }
+    }
+    return { ...best };
+  }
+
+  /**
+   * On a Bastion's gun: track the target with the turret and fire on it (bursts,
+   * so the barrel doesn't cook off). Get off once it deploys or the driver leaves.
+   */
+  private gun(dt: number): Input {
+    const w = this.world;
+    const me = this.me;
+    const v = w.vehicleById(me.vehicle)!;
+    const inp = idleInput(this.yaw, this.pitch);
+    if (v.deployed || v.driver < 0) {
+      this.driveStuckT += dt;
+      if (this.driveStuckT > 0.6) {
+        this.driveStuckT = 0;
+        return this.dismount(inp, v.deployed ? 'arrived' : 'lost');
+      }
+    } else this.driveStuckT = 0;
+    const tgt = this.target >= 0 ? w.players[this.target] : null;
+    const seen = tgt !== null && tgt.alive && this.visible.has(tgt.id);
+    if (seen && tgt) {
+      this.aim(dt, tgt, seen);
+      const g = tuningOf(v).gun!;
+      const on = Math.abs(wrapAngle(v.gunYaw - this.yaw)) < 0.08 && Math.abs(v.gunPitch - this.pitch) < 0.08;
+      inp.fire = on && distXZ(me.pos, tgt.pos) < g.range && !v.overheated && v.heat < 0.85;
+    } else {
+      // Nothing to shoot: watch the way it's going.
+      this.yaw += clamp(wrapAngle(v.yaw - this.yaw), -2 * dt, 2 * dt);
+      this.pitch *= 0.9;
+    }
+    inp.yaw = this.yaw;
+    inp.pitch = this.pitch;
+    return inp;
   }
 
   /** Get off: the next goal is picked fresh. */
@@ -872,14 +984,23 @@ export class Bot {
     }
     this.repathT -= dt;
     if (this.repathT <= 0) this.repath();
-    if (distXZ(me.pos, this.rideDest) < 16) return this.dismount(inp, 'arrived');
+    if (T.deploys) {
+      // At the spot: stop, deploy, get out (the dismount waits for the deploy).
+      if (v.deployed) return this.dismount(inp, 'arrived');
+      if (distXZ(me.pos, this.rideDest) < 7 || (distXZ(me.pos, this.rideDest) < 20 && this.stuckN > 1)) {
+        if (speed < 1.2 && v.onGround) inp.ability = true;
+        else inp.mz = Math.abs(speed) > 0.5 ? -Math.sign(v.vel.x * forwardOf(v.yaw).x + v.vel.z * forwardOf(v.yaw).z) : 0;
+        inp.yaw = v.yaw;
+        return inp;
+      }
+    } else if (distXZ(me.pos, this.rideDest) < 16) return this.dismount(inp, 'arrived');
     if (v.health < T.health * 0.25) return this.dismount(inp, 'damaged');
 
     // An enemy close by: run it down (aggressive, it's on foot and ahead), or get off and fight.
     const tgt = this.target >= 0 ? w.players[this.target] : null;
     const seen = tgt !== null && tgt.alive && this.visible.has(tgt.id);
     let steerTo: V3 | null = null;
-    if (seen && tgt) {
+    if (seen && tgt && !T.enclosed) {
       const d = distXZ(me.pos, tgt.pos);
       if (w.time < this.ramUntil && tgt.vehicle < 0) steerTo = tgt.pos;
       else if (d < 35) {
@@ -1245,6 +1366,18 @@ export class Bot {
     else if (on) inp.fire = true;
   }
 
+  private shootVehicle(inp: Input): void {
+    const w = this.world;
+    const me = this.me;
+    const v = this.vehAim!;
+    const eye = w.eye(me);
+    const at = add(v.pos, { x: 0, y: tuningOf(v).height * 0.5, z: 0 });
+    const d = dist(eye, at);
+    const view = dirFromAngles(this.yaw, this.pitch);
+    const off = Math.acos(clamp(dot(view, norm(sub(at, eye))), -1, 1));
+    if (off < Math.atan2(tuningOf(v).width * 0.4, d) + 0.02) inp.fire = me.weapon !== W.Rail || me.railCharge > 0.9;
+  }
+
   private shootSentry(inp: Input): void {
     const w = this.world;
     const me = this.me;
@@ -1501,6 +1634,9 @@ export class Bot {
         this.wantWeapon = has(W.Hydra) && d > 6 ? W.Hydra : has(W.Mortar) && d > 6 ? W.Mortar : has(W.Carbine) ? W.Carbine : has(W.Smg) ? W.Smg : has(W.Scatter) ? W.Scatter : W.Pistol;
       } else if (this.mineAim) {
         this.wantWeapon = has(W.Carbine) ? W.Carbine : has(W.Smg) ? W.Smg : W.Pistol;
+      } else if (this.vehAim) {
+        const d = dist(me.pos, this.vehAim.pos);
+        this.wantWeapon = has(W.Hydra) && d > 6 ? W.Hydra : has(W.Mortar) && d > 8 ? W.Mortar : has(W.Carbine) ? W.Carbine : has(W.Smg) ? W.Smg : W.Pistol;
       } else if (this.sentryAim) {
         const d = dist(me.pos, this.sentryAim.pos);
         this.wantWeapon = has(W.Hydra) && d > 6 ? W.Hydra : has(W.Carbine) ? W.Carbine : has(W.Smg) ? W.Smg : has(W.Scatter) && d < 12 ? W.Scatter : W.Pistol;

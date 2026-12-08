@@ -10,10 +10,15 @@
 // `blastMult`, Tripmines `mineMult`. At 0 health it wrecks (a blast of its own,
 // credited to whoever did it), and its pad builds a new one after `respawn`.
 // Left alone away from its pad for `abandon` seconds, it's recalled.
+//
+// The Bastion (`apc`) is a two-seat armoured carrier: a driver and a gunner on
+// the roof autocannon (hitscan, heats up). Its crew is enclosed (shots stop on
+// the hull). Stopped, the driver deploys it (F / pad Y): then it can't move and
+// it's a spawn point for its side (World.spawn) until it's packed up or wrecked.
 
 import { clamp, rayBox, type Box, type RayHit, type V3 } from './math.ts';
 
-export type VehicleKind = 'bike';
+export type VehicleKind = 'bike' | 'apc';
 
 /** Where a vehicle is built (GameMap.vehicles): one vehicle per pad. */
 export interface VehiclePad {
@@ -46,6 +51,16 @@ export interface Vehicle {
   health: number;
   /** Player id driving, or -1. */
   driver: number;
+  /** Player id on the gun (vehicles with a gunner seat), or -1. */
+  gunner: number;
+  /** Turret aim (world yaw / pitch), its refire clock and heat (0..1; `overheated` locks it until it cools). */
+  gunYaw: number;
+  gunPitch: number;
+  gunT: number;
+  heat: number;
+  overheated: boolean;
+  /** Deployed as a spawn point (can't move). */
+  deployed: boolean;
   /** When the driver last got off (the abandon clock). */
   leftAt: number;
   /** Throttle this tick (-1..1), for the engine sound and the thrusters' glow. */
@@ -53,11 +68,79 @@ export interface Vehicle {
   dead: boolean;
 }
 
+/** The gunner's weapon (kinds with a gunner seat). */
+export interface VehicleGun {
+  /** Gunner seat (feet) above the vehicle's ground point and behind its centre; the muzzle height. */
+  seatUp: number;
+  seatBack: number;
+  muzzleUp: number;
+  damage: number;
+  headMult: number;
+  refire: number;
+  spread: number;
+  range: number;
+  /** Damage × against vehicles (an anti-vehicle gun as much as anti-frame). */
+  vsVehicle: number;
+  /** Heat per shot, cooling per second; overheated it locks until heat is below `resume`. */
+  heatPer: number;
+  cool: number;
+  resume: number;
+  /** Turret turn rate (rad/s). */
+  turn: number;
+}
+
+export interface VehicleTuning {
+  name: string;
+  /** Collision: half-width (the Collider's square body) and height; the hull is `length` long (nose/tail checked too). */
+  radius: number;
+  height: number;
+  length: number;
+  width: number;
+  hitHeight: number;
+  health: number;
+  maxSpeed: number;
+  reverse: number;
+  accel: number;
+  brake: number;
+  /** Speed lost per second with no throttle (m/s²). */
+  coast: number;
+  /** Turn rate (rad/s) standing still, and at top speed. */
+  turn: number;
+  turnFast: number;
+  /** Sideways slip removed per second on the ground (1/s): high = grippy. */
+  grip: number;
+  /** Driver: feet this far above the vehicle's ground point, and how tall they sit. */
+  seat: number;
+  riderHeight: number;
+  /** Crew inside: shots and blasts stop on the hull, never reach them. */
+  enclosed: boolean;
+  /** Damage taken, × the hit's: bullets, blasts, Tripmines. */
+  smallArms: number;
+  blastMult: number;
+  mineMult: number;
+  /** Runs a frame down above this speed (m/s); damage = speed × ramDamage. */
+  ramSpeed: number;
+  ramDamage: number;
+  /** Hitting a wall losing more than crashSpeed (m/s) hurts it: × crashDamage per m/s over. */
+  crashSpeed: number;
+  crashDamage: number;
+  /** Wreck blast. */
+  wreckRadius: number;
+  wreckDamage: number;
+  /** Seconds until the pad builds a new one; seconds left alone before it's recalled. */
+  respawn: number;
+  abandon: number;
+  /** How close (m) to the hull you must be to get in. */
+  reach: number;
+  gun?: VehicleGun;
+  /** Can deploy as a spawn point. */
+  deploys?: boolean;
+}
+
 /** Tuning per kind (read at use: the dev panel can change it). */
-export const VEHICLES = {
+export const VEHICLES: Record<VehicleKind, VehicleTuning> = {
   bike: {
     name: 'Runner',
-    /** Collision body (a frame-style capsule box) and the hit box (length along the nose). */
     radius: 0.7,
     height: 1.0,
     length: 2.6,
@@ -68,38 +151,87 @@ export const VEHICLES = {
     reverse: 7,
     accel: 11,
     brake: 28,
-    /** Speed lost per second with no throttle (m/s²). */
     coast: 2.5,
-    /** Turn rate (rad/s) standing still, and at top speed. */
     turn: 2.8,
     turnFast: 1.5,
-    /** Sideways slip removed per second on the ground (1/s): high = grippy. */
     grip: 9,
-    /** Rider: feet this far above the vehicle's ground point, and how tall they sit. */
     seat: 0.55,
     riderHeight: 1.25,
-    /** Damage taken, × the hit's: bullets, blasts, Tripmines. */
+    enclosed: false,
     smallArms: 0.55,
     blastMult: 1.6,
     mineMult: 3,
-    /** Runs a frame down above this speed (m/s); damage = speed × ramDamage. */
     ramSpeed: 9,
     ramDamage: 7,
-    /** Hitting a wall losing more than crashSpeed (m/s) hurts the bike: × crashDamage per m/s over. */
     crashSpeed: 11,
     crashDamage: 14,
-    /** Wreck blast. */
     wreckRadius: 5,
     wreckDamage: 75,
-    /** Seconds until the pad builds a new one; seconds left alone before it's recalled. */
     respawn: 20,
     abandon: 40,
-    /** How close (m) you must be to get on. */
     reach: 2.6,
+  },
+  apc: {
+    name: 'Bastion',
+    radius: 1.45,
+    height: 2.1,
+    length: 5.6,
+    width: 2.9,
+    hitHeight: 2.5,
+    health: 1600,
+    maxSpeed: 15,
+    reverse: 6,
+    accel: 5.5,
+    brake: 16,
+    coast: 2,
+    turn: 1.5,
+    turnFast: 0.9,
+    grip: 7,
+    seat: 0.6,
+    riderHeight: 1.25,
+    enclosed: true,
+    smallArms: 0.35,
+    blastMult: 1.3,
+    mineMult: 2.2,
+    ramSpeed: 6,
+    ramDamage: 13,
+    crashSpeed: 9,
+    crashDamage: 25,
+    wreckRadius: 8,
+    wreckDamage: 110,
+    respawn: 45,
+    abandon: 60,
+    reach: 3.4,
+    gun: {
+      seatUp: 1.6,
+      seatBack: 0.9,
+      muzzleUp: 3.0,
+      damage: 16,
+      headMult: 1.5,
+      refire: 0.14,
+      spread: 0.012,
+      range: 160,
+      vsVehicle: 3,
+      heatPer: 0.08,
+      cool: 0.3,
+      resume: 0.35,
+      turn: 4,
+    },
+    deploys: true,
   },
 };
 
-export type VehicleTuning = (typeof VEHICLES)['bike'];
+/** Seats a vehicle of this kind has (driver, and a gunner if it has a gun). */
+export function seatsOf(v: { kind: VehicleKind }): number {
+  return VEHICLES[v.kind].gun ? 2 : 1;
+}
+
+/** Where the gun fires from (world), turned with the hull. */
+export function muzzleOf(v: Vehicle): V3 {
+  const g = VEHICLES[v.kind].gun!;
+  const f = forwardOf(v.yaw);
+  return { x: v.pos.x - f.x * g.seatBack, y: v.pos.y + g.muzzleUp, z: v.pos.z - f.z * g.seatBack };
+}
 
 export function tuningOf(v: { kind: VehicleKind }): VehicleTuning {
   return VEHICLES[v.kind];

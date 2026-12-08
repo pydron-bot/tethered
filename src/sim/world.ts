@@ -34,9 +34,10 @@ import {
   HEIGHT,
   RADIUS,
   MOVE,
+  STEP,
 } from './physics.ts';
 import { MatchStats, type AnnounceKind, type FeatKind } from './feats.ts';
-import { forwardOf, hullDistXZ, rayVehicle, rightOf, tuningOf, vehicleBox, VEHICLES, type Vehicle } from './vehicles.ts';
+import { forwardOf, hullDistXZ, muzzleOf, rayVehicle, rightOf, seatsOf, tuningOf, vehicleBox, VEHICLES, type Vehicle } from './vehicles.ts';
 import { Rng } from './rng.ts';
 import {
   ADS,
@@ -153,10 +154,12 @@ export type KillWeapon =
   | 'turret'
   /** Run down by a vehicle; caught in a vehicle's wreck. */
   | 'roadkill'
-  | 'wreck';
+  | 'wreck'
+  /** The Bastion APC's roof autocannon. */
+  | 'apcgun';
 
 /** Everything that bursts: projectiles, grenades, mines. */
-export type BlastKind = 'rocket' | 'emp' | 'mortar' | 'sticky' | 'shard' | 'overload' | 'haze' | 'mine' | 'wreck';
+export type BlastKind = 'rocket' | 'emp' | 'mortar' | 'sticky' | 'shard' | 'overload' | 'haze' | 'mine' | 'wreck' | 'bigwreck';
 export type ProjectileKind = 'rocket' | 'emp' | 'mortar' | 'sticky' | 'shard' | 'overload' | 'haze';
 
 /** Radius, damage, splash falloff, knockback and kill credit per blast kind (read at use: tunable). */
@@ -180,6 +183,8 @@ export function blastOf(kind: BlastKind): { radius: number; damage: number; edge
       return { radius: THROW.haze.radius, damage: 0, edge: 1, knockback: 0, kill: 'shard' };
     case 'wreck':
       return { radius: VEHICLES.bike.wreckRadius, damage: VEHICLES.bike.wreckDamage, edge: 0.3, knockback: 9, kill: 'wreck' };
+    case 'bigwreck':
+      return { radius: VEHICLES.apc.wreckRadius, damage: VEHICLES.apc.wreckDamage, edge: 0.3, knockback: 12, kill: 'wreck' };
   }
 }
 
@@ -264,8 +269,9 @@ export interface Player {
   abilityCd: number;
   /** Infiltrator cloak: seconds left (0 = visible). */
   cloakT: number;
-  /** Vehicle id this frame is riding (-1 on foot). Riding: no weapons, throwables or ability. */
+  /** Vehicle id this frame is riding (-1 on foot) and its seat (0 driver, 1 gunner). Riding: no hand weapons, throwables or ability. */
   vehicle: number;
+  seat: number;
   /** Dev-panel cheats (src/dev/cheats.ts). Undefined for every normal frame. */
   cheat?: Cheats;
 }
@@ -395,6 +401,8 @@ export type GameEvent =
   | { type: 'vehicleHit'; id: number; attacker: number; damage: number }
   | { type: 'vehicleDown'; id: number; pos: V3; by: number }
   | { type: 'vehicleGone'; id: number }
+  | { type: 'deploy'; id: number; on: boolean }
+  | { type: 'vehicleShot'; id: number; p: number; from: V3; to: V3 }
   | { type: 'matchEnd'; winner: number }
   // Attack / defend (assault.ts): objective moments, and hits on the generator.
   | { type: 'assault'; what: AssaultEventKind; team: number; stage: number; sys: number }
@@ -456,6 +464,8 @@ export class World {
    */
   readonly assault: Assault | null;
   private nextProj = 1;
+  /** Damage × on vehicles for the trace in progress (the APC gun is anti-vehicle). */
+  private traceVsVehicle = 1;
 
   constructor(map: GameMap, settings: Partial<MatchSettings> = {}) {
     this.map = map;
@@ -538,6 +548,7 @@ export class World {
       abilityCd: 0,
       cloakT: 0,
       vehicle: -1,
+      seat: 0,
     };
     this.players.push(p);
     this.spawn(p);
@@ -592,7 +603,16 @@ export class World {
   private spawn(p: Player): void {
     const points = this.assault ? this.assault.spawnPoints(p.team) : this.map.spawns[p.team];
     const enemies = this.players.filter((q) => q.alive && q.team !== p.team);
-    const fixed = this.spawnHook?.(p) ?? null;
+    let fixed = this.spawnHook?.(p) ?? null;
+    // A deployed Bastion of the side: a forward spawn (always for a human, often for a bot).
+    if (!fixed && !this.assault) {
+      const carriers = this.spawnVehicles(p.team);
+      if (carriers.length && (!p.bot || this.rng.next() < 0.5)) {
+        const v = carriers[Math.floor(this.rng.next() * carriers.length)];
+        const at = this.besideVehicle(v, Math.floor(this.rng.next() * 4));
+        if (at) fixed = { pos: at, yaw: v.yaw };
+      }
+    }
     let best = fixed ?? points[0];
     let bestScore = -Infinity;
     if (!fixed) for (const s of points) {
@@ -623,6 +643,7 @@ export class World {
     p.abilityCd = 0;
     p.cloakT = 0;
     p.vehicle = -1;
+    p.seat = 0;
     const role = this.settings.roles ? ROLES[p.role] : null;
     if (role) {
       // Blade, pistol and the role's primary; the other primaries are left at the door.
@@ -1186,7 +1207,7 @@ export class World {
     for (const mine of this.mines) {
       if (mine.dead || this.time < mine.armAt) continue;
       for (const q of this.players) {
-        if (!q.alive || q.team === mine.team) continue;
+        if (!q.alive || q.team === mine.team || !this.hittable(q)) continue;
         let trip = false;
         if (mine.wire) {
           const len = dist(mine.pos, mine.end);
@@ -1230,7 +1251,7 @@ export class World {
     for (const c of this.clouds) {
       if (!c.chaff) continue;
       for (const q of this.players) {
-        if (!q.alive || q.team === c.team) continue;
+        if (!q.alive || q.team === c.team || !this.hittable(q)) continue;
         if (dist(this.center(q), c.pos) < c.radius) q.scrambleT = Math.max(q.scrambleT, THROW.haze.scramble);
       }
     }
@@ -1261,7 +1282,7 @@ export class World {
     let best: Player | null = null;
     let bestT = range;
     for (const q of this.players) {
-      if (!q.alive || q === p || q.team === p.team) continue;
+      if (!q.alive || q === p || q.team === p.team || !this.hittable(q)) continue;
       const dx = q.pos.x - p.pos.x;
       const dz = q.pos.z - p.pos.z;
       const d = Math.hypot(dx, dz);
@@ -1360,7 +1381,7 @@ export class World {
     let victim: Player | null = null;
     let head = false;
     for (const q of this.players) {
-      if (!q.alive || q === p || q.team === p.team) continue;
+      if (!q.alive || q === p || q.team === p.team || !this.hittable(q)) continue;
       const h1 = rayBox(from, dir, headBox(q), maxT);
       if (h1) {
         maxT = h1.t;
@@ -1412,7 +1433,7 @@ export class World {
       }
     }
     const end = add(from, scale(dir, maxT));
-    this.events.push({ type: 'tracer', p: p.id, from, to: end, weapon, alt });
+    if (weapon >= 0) this.events.push({ type: 'tracer', p: p.id, from, to: end, weapon, alt });
     const scaled = (dmg: number): number => {
       const travelled = already + maxT;
       if (!falloff || travelled <= falloff.start) return dmg;
@@ -1430,7 +1451,7 @@ export class World {
     }
     if (vehicleHit) {
       this.events.push({ type: 'impact', pos: end, normal: scale(dir, -1), weapon });
-      this.damageVehicle(vehicleHit, scaled(damage) * tuningOf(vehicleHit).smallArms, p);
+      this.damageVehicle(vehicleHit, scaled(damage) * tuningOf(vehicleHit).smallArms * this.traceVsVehicle, p);
       return { pos: end, wall: null, dist: already + maxT };
     }
     if (victim) {
@@ -1532,15 +1553,7 @@ export class World {
       this.projectiles.push({ id: this.nextProj++, kind, owner: victim.id, team: victim.team, pos, prev: copy(pos), vel: { ...victim.vel, y: 1 }, age: 0, dead: false, fuse: left, alt: false });
     }
     victim.cookT = -1;
-    if (victim.vehicle >= 0) {
-      const v = this.vehicleById(victim.vehicle);
-      if (v) {
-        v.driver = -1;
-        v.leftAt = this.time;
-      }
-      victim.vehicle = -1;
-      victim.height = HEIGHT;
-    }
+    if (victim.vehicle >= 0) this.vacate(victim, this.vehicleById(victim.vehicle));
     if (!scored) {
       // dev kill: no score change
     } else if (killer && killer !== victim) {
@@ -1668,7 +1681,7 @@ export class World {
       let best: Player | null = null;
       let bestD = S.range;
       for (const q of this.players) {
-        if (!q.alive || q.team === s.team || q.cheat?.ignored) continue;
+        if (!q.alive || q.team === s.team || q.cheat?.ignored || !this.hittable(q)) continue;
         const d = dist(head, this.center(q));
         if (d > bestD || this.cloakedTo(q, head)) continue;
         if (!this.col.clear(head, this.center(q)) || this.hazeBlocks(head, this.center(q))) continue;
@@ -1697,7 +1710,7 @@ export class World {
       let victim: Player | null = null;
       let isHead = false;
       for (const q of this.players) {
-        if (!q.alive || q.team === s.team) continue;
+        if (!q.alive || q.team === s.team || !this.hittable(q)) continue;
         const h1 = rayBox(head, dir, headBox(q), maxT);
         if (h1) {
           maxT = h1.t;
@@ -1804,12 +1817,19 @@ export class World {
     return null;
   }
 
+  /** Can shots, blasts and blades reach this frame? Not the crew inside an enclosed vehicle. */
+  hittable(q: Player): boolean {
+    if (q.vehicle < 0) return true;
+    const v = this.vehicleById(q.vehicle);
+    return !v || !tuningOf(v).enclosed;
+  }
+
   /** Build pad i's vehicle (if nothing is parked on it). */
   private buildVehicle(i: number): boolean {
     const pad = this.map.vehicles![i];
     const T = VEHICLES[pad.kind];
     const blocked =
-      this.vehicles.some((v) => !v.dead && distXZ(v.pos, pad.pos) < T.length) ||
+      this.vehicles.some((v) => !v.dead && distXZ(v.pos, pad.pos) < (T.length + tuningOf(v).length) / 2) ||
       this.players.some((q) => q.alive && distXZ(q.pos, pad.pos) < T.length / 2 + 0.6 && Math.abs(q.pos.y - pad.pos.y) < 2);
     if (blocked) return false;
     const v: Vehicle = {
@@ -1829,6 +1849,13 @@ export class World {
       roll: 0,
       health: T.health,
       driver: -1,
+      gunner: -1,
+      gunYaw: pad.yaw,
+      gunPitch: 0,
+      gunT: 0,
+      heat: 0,
+      overheated: false,
+      deployed: false,
       leftAt: this.time,
       throttle: 0,
       dead: false,
@@ -1838,14 +1865,24 @@ export class World {
     return true;
   }
 
-  /** The free vehicle within reach of a frame (nearest), or null. */
+  /** The seat a frame would take (0 driver, 1 gunner), or -1: full, or crewed by the other side. */
+  freeSeat(v: Vehicle, p: Player): number {
+    if (v.dead) return -1;
+    const crew = v.driver >= 0 ? v.driver : v.gunner;
+    if (crew >= 0 && this.players[crew].team !== p.team) return -1;
+    if (v.driver < 0) return 0;
+    if (seatsOf(v) > 1 && v.gunner < 0) return 1;
+    return -1;
+  }
+
+  /** The vehicle with a free seat within reach of a frame (nearest), or null. */
   vehicleInReach(p: Player): Vehicle | null {
     let best: Vehicle | null = null;
     let bestD = Infinity;
     for (const v of this.vehicles) {
-      if (v.dead || v.driver >= 0 || Math.abs(v.pos.y - p.pos.y) > 2) continue;
-      const d = hullDistXZ(v, p.pos);
-      if (d <= tuningOf(v).reach && d < bestD) {
+      if (Math.abs(v.pos.y - p.pos.y) > 2.5 || this.freeSeat(v, p) < 0) continue;
+      const d = hullDistXZ(v, p.pos) - tuningOf(v).width / 2;
+      if (d <= tuningOf(v).reach - 0.55 && d < bestD) {
         best = v;
         bestD = d;
       }
@@ -1856,10 +1893,13 @@ export class World {
   private enterVehicle(p: Player): boolean {
     const v = this.vehicleInReach(p);
     if (!v) return false;
-    v.driver = p.id;
+    const seat = this.freeSeat(v, p);
+    if (seat === 0) v.driver = p.id;
+    else v.gunner = p.id;
     v.team = p.team;
     p.vehicle = v.id;
-    // Hands on the bars: whatever was in progress stops (a cooking grenade is kept, not thrown).
+    p.seat = seat;
+    // Hands on the controls: whatever was in progress stops (a cooking grenade is kept, not thrown).
     p.cookT = -1;
     p.railCharge = 0;
     p.load = 0;
@@ -1868,47 +1908,37 @@ export class World {
     p.fanning = false;
     p.cloakT = 0;
     p.slideT = 0;
+    if (seat === 1) {
+      v.gunYaw = p.yaw;
+      v.gunPitch = 0;
+    }
     this.seatRider(p, v);
     this.events.push({ type: 'enter', p: p.id, id: v.id });
     return true;
+  }
+
+  /** Leave whichever seat the frame has (the vehicle forgets it). */
+  private vacate(p: Player, v: Vehicle | null): void {
+    if (v) {
+      if (v.driver === p.id) v.driver = -1;
+      if (v.gunner === p.id) v.gunner = -1;
+      if (v.driver < 0 && v.gunner < 0) v.leftAt = this.time;
+    }
+    p.vehicle = -1;
+    p.seat = 0;
+    p.height = HEIGHT;
   }
 
   /** Get off beside the vehicle: right, left, behind, in front; refused if there's no room. */
   exitVehicle(p: Player, force = false): boolean {
     const v = this.vehicleById(p.vehicle);
     if (!v) {
-      p.vehicle = -1;
-      p.height = HEIGHT;
+      this.vacate(p, null);
       return true;
     }
-    const T = tuningOf(v);
-    const f = forwardOf(v.yaw);
-    const r = rightOf(v.yaw);
-    const side = T.width / 2 + RADIUS + 0.3;
-    const end = T.length / 2 + RADIUS + 0.3;
-    let spot: V3 | null = null;
-    for (const [a, b] of [
-      [r.x * side, r.z * side],
-      [-r.x * side, -r.z * side],
-      [-f.x * end, -f.z * end],
-      [f.x * end, f.z * end],
-    ]) {
-      const at = { x: v.pos.x + a, y: v.pos.y + 1.6, z: v.pos.z + b };
-      const g = this.col.groundBelow(at, 4);
-      if (g === null) continue;
-      const feet = { x: at.x, y: g + 0.02, z: at.z };
-      if (this.col.overlaps(bodyBox(feet, HEIGHT))) continue;
-      spot = feet;
-      break;
-    }
-    if (!spot) {
-      if (!force) return false;
-      spot = { ...p.pos };
-    }
-    v.driver = -1;
-    v.leftAt = this.time;
-    p.vehicle = -1;
-    p.height = HEIGHT;
+    const spot = this.besideVehicle(v) ?? (force ? { ...p.pos } : null);
+    if (!spot) return false;
+    this.vacate(p, v);
     p.pos = spot;
     p.prevPos = copy(spot);
     p.vel = { x: v.vel.x * 0.5, y: 0, z: v.vel.z * 0.5 };
@@ -1917,26 +1947,62 @@ export class World {
     return true;
   }
 
+  /** Clear ground for a standing frame beside a vehicle (right, left, behind, in front), or null. `start` rotates the order. */
+  private besideVehicle(v: Vehicle, start = 0): V3 | null {
+    const T = tuningOf(v);
+    const f = forwardOf(v.yaw);
+    const r = rightOf(v.yaw);
+    const side = T.width / 2 + RADIUS + 0.3;
+    const end = T.length / 2 + RADIUS + 0.3;
+    const spots = [
+      [r.x * side, r.z * side],
+      [-r.x * side, -r.z * side],
+      [-f.x * end, -f.z * end],
+      [f.x * end, f.z * end],
+    ];
+    for (let i = 0; i < spots.length; i++) {
+      const [a, b] = spots[(i + start) % spots.length];
+      const at = { x: v.pos.x + a, y: v.pos.y + 1.6, z: v.pos.z + b };
+      const g = this.col.groundBelow(at, 4);
+      if (g === null) continue;
+      const feet = { x: at.x, y: g + 0.02, z: at.z };
+      if (this.col.overlaps(bodyBox(feet, HEIGHT))) continue;
+      return feet;
+    }
+    return null;
+  }
+
   private seatRider(p: Player, v: Vehicle): void {
     const T = tuningOf(v);
-    p.pos = { x: v.pos.x, y: v.pos.y + T.seat, z: v.pos.z };
+    if (p.seat === 1 && T.gun) {
+      const f = forwardOf(v.yaw);
+      p.pos = { x: v.pos.x - f.x * T.gun.seatBack, y: v.pos.y + T.gun.seatUp, z: v.pos.z - f.z * T.gun.seatBack };
+    } else p.pos = { x: v.pos.x, y: v.pos.y + T.seat, z: v.pos.z };
     p.vel = copy(v.vel);
     p.height = T.riderHeight;
     p.onGround = true;
   }
 
-  /** A riding frame's tick: it drives (its input steers the vehicle) and rides along. */
+  /** A riding frame's tick: the driver drives (and deploys), the gunner works the gun; both ride along. */
   private stepRider(p: Player, inp: Input, dt: number): void {
     const v = this.vehicleById(p.vehicle);
     if (!v) {
-      p.vehicle = -1;
-      p.height = HEIGHT;
+      this.vacate(p, null);
       return;
     }
     if (p.shield > 0) p.shield = Math.max(0, p.shield - 2 * dt);
     p.blindT = Math.max(0, p.blindT - dt);
     p.abilityCd = Math.max(0, p.abilityCd - dt);
-    this.driveVehicle(v, inp, dt);
+    if (p.seat === 1) this.stepGun(v, p, inp, dt);
+    else {
+      // F (pad Y): deploy / pack up, stopped and on the ground.
+      if (inp.ability && p.abilityCd <= 0 && tuningOf(v).deploys && v.onGround && Math.hypot(v.vel.x, v.vel.z) < 1.5) {
+        p.abilityCd = 0.6; // (one press, one toggle)
+        v.deployed = !v.deployed;
+        this.events.push({ type: 'deploy', id: v.id, on: v.deployed });
+      }
+      this.driveVehicle(v, v.deployed ? null : inp, dt);
+    }
     if (v.dead) return;
     this.seatRider(p, v);
     if (p.pos.y < this.map.killY) {
@@ -1949,10 +2015,37 @@ export class World {
     p.prevCrouch = inp.crouch;
   }
 
+  /** The gunner: the turret turns towards where they look and fires while they hold fire (until it overheats). */
+  private stepGun(v: Vehicle, p: Player, inp: Input, dt: number): void {
+    const g = tuningOf(v).gun;
+    if (!g) return;
+    const turn = g.turn * dt;
+    v.gunYaw = wrapAngle(v.gunYaw + clamp(wrapAngle(inp.yaw - v.gunYaw), -turn, turn));
+    v.gunPitch += clamp(clamp(inp.pitch, -0.45, 0.7) - v.gunPitch, -turn, turn);
+    v.gunT -= dt;
+    v.heat = Math.max(0, v.heat - g.cool * dt);
+    if (v.overheated && v.heat <= g.resume) v.overheated = false;
+    if (!inp.fire || v.gunT > 0 || v.overheated) return;
+    v.gunT = g.refire;
+    v.heat += g.heatPer;
+    if (v.heat >= 1) {
+      v.heat = 1;
+      v.overheated = true;
+    }
+    const from = muzzleOf(v);
+    const dir = this.spreadDir(dirFromAngles(v.gunYaw, v.gunPitch), g.spread);
+    this.traceVsVehicle = g.vsVehicle;
+    const end = this.trace(p, from, dir, g.range, g.damage, g.headMult, 'apcgun', 2, -1, false, undefined, 0);
+    this.traceVsVehicle = 1;
+    p.lastFireT = this.time;
+    this.events.push({ type: 'vehicleShot', id: v.id, p: p.id, from, to: end.pos });
+  }
+
   /**
    * One tick of vehicle motion. With a driver's input it steers towards where
    * they look and throttles on W / S; without, it coasts to a stop. Moves
-   * through the Collider like a (wide) frame: slopes, steps, walls.
+   * through the Collider like a (wide) frame: slopes, steps, walls; the nose
+   * and tail of a long hull are checked too.
    */
   private driveVehicle(v: Vehicle, inp: Input | null, dt: number): void {
     const T = tuningOf(v);
@@ -1988,6 +2081,7 @@ export class World {
       // zero, never clamped at it: a speck of backwards drift must not pin it there.)
       if (throttle > 0) fwd = fwd < -0.05 ? fwd + T.brake * dt : Math.min(T.maxSpeed, Math.max(0, fwd) + T.accel * throttle * dt);
       else if (throttle < 0) fwd = fwd > 0.05 ? fwd - T.brake * -throttle * dt : Math.max(-T.reverse, Math.min(0, fwd) - T.accel * 0.6 * -throttle * dt);
+      else if (v.deployed) fwd = 0;
       else fwd = fwd > 0 ? Math.max(0, fwd - T.coast * dt) : Math.min(0, fwd + T.coast * dt);
       side *= Math.max(0, 1 - T.grip * dt);
       v.vel.x = f.x * fwd + r.x * side;
@@ -1997,8 +2091,24 @@ export class World {
     const wasGround = v.onGround;
     const vy = v.vel.y;
     this.col.mover = v.team;
-    const hitWall = this.col.move(v, dt);
+    let hitWall = this.col.move(v, dt);
     this.col.mover = -1;
+    // A long hull: the nose and tail mustn't end up in a wall either (above step height).
+    const ends = T.length / 2 - T.radius;
+    if (ends > 0.05) {
+      for (const s of [1, -1]) {
+        const c = { x: v.pos.x + f.x * ends * s, y: v.pos.y + STEP + 0.05, z: v.pos.z + f.z * ends * s };
+        if (this.col.overlaps(bodyBox(c, Math.max(0.2, T.height - STEP - 0.05), T.radius))) {
+          v.pos.x = v.prevPos.x;
+          v.pos.z = v.prevPos.z;
+          v.yaw = v.prevYaw;
+          v.vel.x = 0;
+          v.vel.z = 0;
+          hitWall = true;
+          break;
+        }
+      }
+    }
     // A hard landing or a wall at speed hurts the hull.
     const lost = speed0 - Math.hypot(v.vel.x, v.vel.z);
     if (hitWall && lost > T.crashSpeed) this.damageVehicle(v, (lost - T.crashSpeed) * T.crashDamage, null, true);
@@ -2045,39 +2155,48 @@ export class World {
     const dmg = amount * (crash ? 1 : RULES.damageScale);
     v.health -= dmg;
     this.events.push({ type: 'vehicleHit', id: v.id, attacker: by ? by.id : -1, damage: dmg });
-    const driver = v.driver >= 0 ? this.players[v.driver] : null;
-    if (driver && by && by !== driver) {
-      driver.lastAttacker = by.id;
-      driver.lastAttackT = this.time;
+    const crew = [v.driver, v.gunner].filter((i) => i >= 0).map((i) => this.players[i]);
+    if (by) {
+      for (const c of crew) {
+        if (c === by) continue;
+        c.lastAttacker = by.id;
+        c.lastAttackT = this.time;
+      }
     }
     if (v.health <= 0) {
-      // A crash wreck still credits whoever hurt the rider last.
-      const credit = by ?? (driver && driver.lastAttacker >= 0 && this.time - driver.lastAttackT < 4 ? this.players[driver.lastAttacker] : null);
+      // A crash wreck still credits whoever hurt the crew last.
+      const d = crew[0];
+      const credit = by ?? (d && d.lastAttacker >= 0 && this.time - d.lastAttackT < 4 ? this.players[d.lastAttacker] : null);
       this.wreckVehicle(v, credit);
     }
   }
 
-  /** It blows up: the rider is thrown off, everything close takes the blast. */
+  /** It blows up: the crew is thrown out, everything close takes the blast. */
   private wreckVehicle(v: Vehicle, by: Player | null): void {
     if (v.dead) return;
+    const T = tuningOf(v);
     v.dead = true;
     v.health = 0;
-    const driver = v.driver >= 0 ? this.players[v.driver] : null;
-    if (driver) {
-      driver.vehicle = -1;
-      driver.height = HEIGHT;
-      driver.vel = { x: v.vel.x * 0.4, y: 7, z: v.vel.z * 0.4 };
-      driver.onGround = false;
-      v.driver = -1;
-    }
-    this.padReadyAt[v.pad] = this.time + tuningOf(v).respawn;
+    const crew = [v.driver, v.gunner].filter((i) => i >= 0).map((i) => this.players[i]);
+    v.driver = -1;
+    v.gunner = -1;
+    this.padReadyAt[v.pad] = this.time + T.respawn;
     this.events.push({ type: 'vehicleDown', id: v.id, pos: copy(v.pos), by: by ? by.id : -1 });
-    const at = { x: v.pos.x, y: v.pos.y + 0.6, z: v.pos.z };
-    if (by && driver && driver.team !== by.team) {
-      // The rider always gets the full force of it (they're sat on it).
-      this.damage(driver, VEHICLES.bike.wreckDamage, by, 'wreck', false);
+    for (const c of crew) {
+      c.vehicle = -1;
+      c.seat = 0;
+      c.height = HEIGHT;
+      c.vel = { x: v.vel.x * 0.4, y: 7, z: v.vel.z * 0.4 };
+      c.onGround = false;
+      // The crew always gets the full force of it (they're in it).
+      if (by && c.team !== by.team) this.damage(c, T.wreckDamage, by, 'wreck', false);
     }
-    this.blast(at, 'wreck', by);
+    this.blast({ x: v.pos.x, y: v.pos.y + 0.6, z: v.pos.z }, v.kind === 'apc' ? 'bigwreck' : 'wreck', by);
+  }
+
+  /** Deployed vehicles of a side that can take a spawn right now (no enemy frame close by). */
+  spawnVehicles(team: number): Vehicle[] {
+    return this.vehicles.filter((v) => !v.dead && v.deployed && v.team === team && !this.players.some((q) => q.alive && q.team !== team && distXZ(q.pos, v.pos) < 14));
   }
 
   /** Driverless vehicles coast and settle; wrecks are cleared; pads build replacements; abandoned ones are recalled. */
@@ -2087,7 +2206,7 @@ export class World {
       this.driveVehicle(v, null, dt);
       if (v.dead) continue;
       const pad = this.map.vehicles![v.pad];
-      if (this.time - v.leftAt > tuningOf(v).abandon && distXZ(v.pos, pad.pos) > 6) {
+      if (v.gunner < 0 && !v.deployed && this.time - v.leftAt > tuningOf(v).abandon && distXZ(v.pos, pad.pos) > 6) {
         v.dead = true;
         this.padReadyAt[v.pad] = this.time + 3;
         this.events.push({ type: 'vehicleGone', id: v.id });
@@ -2155,7 +2274,7 @@ export class World {
     let tHit = wall ? wall.t : stepLen;
     let hitPlayer: Player | null = null;
     for (const q of this.players) {
-      if (!q.alive || q.id === pr.owner) continue;
+      if (!q.alive || q.id === pr.owner || !this.hittable(q)) continue;
       if (pr.kind !== 'rocket' && q.team === pr.team) continue;
       const bb = bodyBox(q.pos, q.height, RADIUS + PROJECTILE_PAD);
       const h = rayBox(pr.pos, d, bb, tHit);
@@ -2166,7 +2285,7 @@ export class World {
     }
     let hitVehicle: Vehicle | null = null;
     for (const v of this.vehicles) {
-      if (v.dead || (v.driver === pr.owner && pr.owner >= 0)) continue;
+      if (v.dead || (pr.owner >= 0 && (v.driver === pr.owner || v.gunner === pr.owner))) continue;
       const h = rayVehicle(pr.pos, d, v, tHit, PROJECTILE_PAD);
       if (h) {
         tHit = h.t;
@@ -2261,7 +2380,7 @@ export class World {
       return;
     }
     for (const q of this.players) {
-      if (!q.alive) continue;
+      if (!q.alive || !this.hittable(q)) continue;
       const self = owner !== null && q.id === owner.id;
       if (!self && owner && q.team === owner.team) continue;
       // Distance to the nearest point of the frame's box.
@@ -2297,12 +2416,13 @@ export class World {
     }
     // Vehicles in the blast (anyone's but the thrower's side; their own wreck hurts everyone).
     for (const v of this.vehicles) {
-      if (v.dead || (owner && v.team === owner.team && v.driver !== owner.id)) continue;
+      if (v.dead || (owner && v.team === owner.team && v.driver !== owner.id && v.gunner !== owner.id)) continue;
       const dd = boxDist(pos, vehicleBox(v));
       if (dd > b.radius) continue;
       const f = 1 - (1 - b.edge) * (dd / b.radius);
       const T = tuningOf(v);
-      this.damageVehicle(v, b.damage * f * (kind === 'mine' ? T.mineMult : T.blastMult) * (v.driver === owner?.id ? RULES.selfDamage : 1), owner);
+      const own = owner !== null && (v.driver === owner.id || v.gunner === owner.id);
+      this.damageVehicle(v, b.damage * f * (kind === 'mine' ? T.mineMult : T.blastMult) * (own ? RULES.selfDamage : 1), owner);
     }
     // Blasts set off Tripmines nearby.
     for (const m of this.mines) if (!m.dead && dist(m.pos, pos) < b.radius * 0.8 && this.col.clear(pos, add(m.pos, scale(m.normal, 0.1)))) this.detonateMine(m);
@@ -2332,7 +2452,7 @@ export class World {
   private overload(pos: V3, owner: Player | null): void {
     const o = THROW.overload;
     for (const q of this.players) {
-      if (!q.alive) continue;
+      if (!q.alive || !this.hittable(q)) continue;
       const self = owner !== null && q.id === owner.id;
       if (!self && owner && q.team === owner.team) continue;
       const eye = this.eye(q);
