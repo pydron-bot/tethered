@@ -56,6 +56,6 @@ export function debriefHtml(w: World, me: Player | null, watching: boolean): str
     ${rounds}
     ${awards ? `<div class="awards">${awards}</div>` : ''}
     <div class="teams">${team(0)}${team(1)}</div>
-    ${watching ? '<div class="db-next">Next shift starting shortly…</div>' : '<div class="hint">Press <b>Enter</b> to play again · <b>Esc</b> for menu</div>'}
+    ${watching ? '<div class="db-next">Next shift starting shortly…</div>' : '<div class="hint"><span class="kb">Press <b>Enter</b> to play again · <b>Esc</b> for menu</span><span class="gp">Press <b>A</b> to play again · <b>B</b> for menu</span></div>'}
   </div>`;
 }

@@ -87,7 +87,7 @@ export class PracticeMenu {
     this.root.id = 'practice-menu';
     parent.appendChild(this.root);
     const head = el('div', 'pm-head');
-    head.append(el('div', 'logo small', 'FIRING RANGE'), el('div', 'pm-keys', '<b>P</b> or <b>Esc</b> back to the range'));
+    head.append(el('div', 'logo small', 'FIRING RANGE'), el('div', 'pm-keys', '<span class="kb"><b>P</b> or <b>Esc</b> back to the range</span><span class="gp"><b>B</b> back to the range</span>'));
     this.root.append(head);
     this.body = el('div', 'pm-body');
     this.stats = el('div', 'pm-stats');

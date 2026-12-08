@@ -475,6 +475,18 @@ and jump heights unchanged):
   band ±11), stage 2 11 → 10 rounds. Weapon kill shares moved under 3 points.
 - The Firing Range course best time resets once (it was set at the old speed).
 
+## Controllers (0.17, 2026-12-08)
+
+Game controllers (Xbox / PlayStation layouts through the browser Gamepad API)
+play the whole game: menus, matches, the Firing Range and watch mode. On phones
+and tablets a connected controller unlocks playing (until now they could only
+watch). Layout: LS move (click = dodge in the stick's direction), RS look (click
+= Arc Blade), RT fire, LT aim, RB alt-fire, LB throw, D-pad ↓ alt throw, A jump,
+B crouch/slide, X reload, Y last weapon, D-pad ← → weapons, Back scores, Start
+pause. Look has a response curve (fine near the centre) and a turn boost when the
+stick is held hard over. No aim assist yet: the next step after playing it on a
+real pad (with a menu toggle), then button remapping and rumble.
+
 ## Open questions
 
 - Where friends' matches are hosted and how they join.

@@ -43,6 +43,13 @@ Map picker (stored as `map` in `tethered.settings`; `?map=` overrides it) lists 
 - Client: `src/client/practicemenu.ts` (**P** menu, frees the mouse like the dev panel; prefs in localStorage `tethered.practice`, incl. best course time), `src/client/practicehud.ts` (stats card in place of the score bar, rangefinder, damage numbers, course clock/splits, distance boards and course zones in 3D). main.ts: `startPractice`, `setPracticeMenu`, `syncPractice`.
 - Tests: tests/practice.test.ts (map nav, pad flight, drills, stats, duel, course). Browser: `npx -y -p playwright@1.63.0 node tools/range-smoke.mjs` (needs dev server; leaves shots/range-*.png).
 
+## Controllers (gamepads)
+- `src/client/gamepad.ts`: `Pad` polls `navigator.getGamepads()` once per frame (first connected pad, standard mapping preferred): held / pressed / released, `swallow()` (a press that changed screens doesn't act on the next one), dead zones, look curve + turn boost (`PAD` tunables), `dodgeDir`, `PadRepeat` (menu key-repeat). No DOM: tests/gamepad.test.ts.
+- In play: `InputState.padFrame` (input.ts) merges the pad into the same `Input` as the keyboard. LS move · RS look · L3 dodge (stick direction) · R3 Arc Blade · RT fire · LT aim · RB alt-fire · LB throw (hold to cook) · D-pad ↓ alt throw · A jump · B crouch/slide · X reload · Y last weapon · D-pad ← → weapons · Back scores (Firing Range: practice menu) · Start pause.
+- Menus: `src/client/padnav.ts` `PadNav` highlights a control (`.pad-focus`) in the screen on top (`padLayer()` in main.ts: changelog, practice menu, pause, menu): up/down = page order, left/right = change a select/slider or step along a row, A presses, B backs out. Watch mode: ◀ ▶ D-pad/LB/RB, A auto, Y view, Back scores, B menu. Debrief: A again, B menu.
+- On a pad, play doesn't need pointer lock (`input.padActive`; Start pauses instead of Esc). `body.pad` = a pad is connected (shows deploy/range on phones, the Stick setting `stickSens` and the Controller controls list); `body.pad-active` = the player is using it (hints: `.kb` / `.gp` spans, `hud.pad`). Browsers hide a pad until a button is pressed on it.
+- Browser test: `npx -y -p playwright@1.63.0 node tools/pad-smoke.mjs` (simulated pad on desktop and a phone; needs dev server; leaves shots/pad-*.png).
+
 ## Player options
 New options are **in-game UI toggles only** (menu settings, saved in `tethered.settings`), never URL parameters. The existing `?map=` / `?autoplay` / `?dev` / `?overlay=` / `?art=` stay, but don't add more.
 
@@ -63,7 +70,7 @@ New options are **in-game UI toggles only** (menu settings, saved in `tethered.s
 - Screenshots: SwiftShader is too slow for High (the 30 s screenshot timeout); software WebGL is detected (`renderer.software`) and starts on Medium unless the player picked. To shoot High, set `localStorage['tethered.settings'] = {"graphics":"high"}` and pass a long `timeout` to `page.screenshot`.
 
 ## Watch mode
-Phones/tablets (no fine pointer) get `body.touch`: no deploy buttons, only "Watch the bots". Watch mode spectates an all-bot match (chase cam or eyes, ◀ ▶ cycle, Auto = director follows whoever is fighting), auto-restarts 10 s after a match ends. `?autoplay` starts it in first person (screenshots).
+Phones/tablets (no fine pointer) get `body.touch`: no deploy buttons, only "Watch the bots", until a game controller is connected (`body.pad`, see Controllers). Watch mode spectates an all-bot match (chase cam or eyes, ◀ ▶ cycle, Auto = director follows whoever is fighting), auto-restarts 10 s after a match ends. `?autoplay` starts it in first person (screenshots).
 
 ## Animation lab
 `/anim.html` (also built for the site): a scripted puppet runs presets (run, stop/start, strafe, backpedal, circle-strafe, turn in place, jump, slide, crouch, shoot, duel, take hits, Arc Blade; Tour cycles them) while `frameanim.ts` poses the frame. Compare with the old animation, slow motion (Space pauses, `.` steps), live `ANIM` sliders + Copy changed values. Contact sheets: `npx -y -p playwright@1.63.0 node tools/anim-shot.mjs shots/run.png run 2,2.08,2.16 -0.7 [1=compare]`.

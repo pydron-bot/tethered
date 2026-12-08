@@ -7,6 +7,14 @@ that the top entry matches `package.json`.
 
 Entry format: `## x.y.z — YYYY-MM-DD — Title`, then `- ` bullet lines (plain text, `**bold**` allowed).
 
+## 0.17.0 — 2026-12-08 — Controllers
+
+- **Play with a game controller.** Xbox and PlayStation controllers work everywhere: menus, matches, the Firing Range and watching the bots. Open **Controller** on the menu to see the button layout.
+- **Phones and tablets can play.** Connect a controller (Bluetooth) and press any button on it, and the deploy buttons and the Firing Range appear. Without one, phones still watch the bots.
+- Left stick moves (click it to dodge), right stick looks (click it for the Arc Blade), triggers fire and aim, **Start** pauses, **B** backs out of menus.
+- New **Stick** setting for look speed (shown when a controller is connected). Invert Y works for the stick too.
+- Hints on screen show controller buttons while you're using one.
+
 ## 0.16.0 — 2026-12-08 — A calmer pace
 
 - **Everything is a notch calmer.** Frames run, dodge and slide about 13% slower, so fights are easier to follow and targets easier to track. Jumps are unchanged: every ledge and gap you could reach before, you still can.

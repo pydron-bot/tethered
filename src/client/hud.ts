@@ -58,6 +58,8 @@ const h = (tag: string, cls: string, parent: HTMLElement, html = ''): HTMLElemen
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 export class Hud {
+  /** The player is on a controller: hints name pad buttons instead of keys. */
+  pad = false;
   readonly root: HTMLElement;
   private hit: HTMLElement;
   private cross: HTMLElement;
@@ -307,18 +309,19 @@ export class Hud {
           this.wAlt.textContent = me.ricochetT > 0 ? `RICOCHET ${me.ricochetT.toFixed(1)}s` : me.ricochetCd > 0 ? `RICOCHET ${me.ricochetCd.toFixed(1)}s` : me.ammo[W.Smg] >= SMG.ricochet.cost ? 'ALT: RICOCHET DARTS' : 'RICOCHET —';
         else if (me.weapon === W.Rail) {
           const n = Math.round(me.railCharge * 8);
-          this.wAlt.textContent = me.railCharge > 0 ? `CHARGE ${'▮'.repeat(n)}${'▯'.repeat(8 - n)}${me.railCharge >= 1 ? ' FULL' : ''}` : 'HOLD FIRE TO CHARGE · ALT/RMB OPTICS';
+          this.wAlt.textContent = me.railCharge > 0 ? `CHARGE ${'▮'.repeat(n)}${'▯'.repeat(8 - n)}${me.railCharge >= 1 ? ' FULL' : ''}` : this.pad ? 'HOLD RT TO CHARGE · LT OPTICS' : 'HOLD FIRE TO CHARGE · ALT/RMB OPTICS';
         } else if (me.weapon === W.Mortar) {
           const out = world.projectiles.some((pr) => pr.kind === 'sticky' && pr.owner === me.id);
           this.wAlt.textContent = out ? 'ALT: DETONATE STICKY' : me.ammo[W.Mortar] >= MORTAR.sticky.cost ? 'ALT: STICKY CHARGE' : 'STICKY —';
         } else this.wAlt.textContent = me.load > 0 ? `LOADED ${'▮'.repeat(me.load)}${'▯'.repeat(3 - me.load)}` : 'ALT: HOLD TO LOAD';
         // Throwable: kind, count, and the fuse while cooking.
-        if (me.nade < 0 || me.nades <= 0) this.wNade.textContent = 'G —';
+        const [throwKey, altKey] = this.pad ? ['LB', '▼'] : ['G', 'B'];
+        if (me.nade < 0 || me.nades <= 0) this.wNade.textContent = `${throwKey} —`;
         else {
           const t = THROWABLES[me.nade];
           const fuse = me.nade === T.Shard ? THROW.shard.fuse : me.nade === T.Overload ? THROW.overload.fuse : 0;
           const cook = me.cookT >= 0 && fuse > 0 ? ` · FUSE ${Math.max(0, fuse - me.cookT).toFixed(1)}s` : '';
-          this.wNade.textContent = `G ${t.short} ×${me.nades} · B ${NADE_ALT[me.nade]}${cook}`;
+          this.wNade.textContent = `${throwKey} ${t.short} ×${me.nades} · ${altKey} ${NADE_ALT[me.nade]}${cook}`;
           this.wNade.classList.toggle('cooking', me.cookT >= 0);
         }
         // Blade: the crosshair lights up in reach, red when the spine is exposed to a lunge.
@@ -437,6 +440,6 @@ export class Hud {
     }
     const rounds = resultLines(world);
     const ad = world.assault ? `<div class="rounds">${[...rounds, world.assault.round === 1 && !world.over ? toBeatLine(world.assault) : ''].filter(Boolean).map((l) => `<div>${l}</div>`).join('')}</div>` : '';
-    this.board.innerHTML = `${head}${ad}<div class="teams">${team(0)}${team(1)}</div>${world.over ? '<div class="hint">Press <b>Enter</b> to play again · <b>Esc</b> for menu</div>' : ''}`;
+    this.board.innerHTML = `${head}${ad}<div class="teams">${team(0)}${team(1)}</div>${world.over ? '<div class="hint"><span class="kb">Press <b>Enter</b> to play again · <b>Esc</b> for menu</span><span class="gp">Press <b>A</b> to play again · <b>B</b> for menu</span></div>' : ''}`;
   }
 }

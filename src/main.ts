@@ -2,8 +2,10 @@ import './style.css';
 import { Audio } from './client/audio.ts';
 import { Callouts, tension } from './client/callouts.ts';
 import { hasUnseenChanges, markChangesSeen, renderChangelog } from './client/changelog.ts';
+import { BTN, Pad, type PadLike } from './client/gamepad.ts';
 import { Hud } from './client/hud.ts';
 import { InputState } from './client/input.ts';
+import { PadNav } from './client/padnav.ts';
 import { PracticeHud } from './client/practicehud.ts';
 import { loadPrefs, PracticeMenu, savePrefs } from './client/practicemenu.ts';
 import { Renderer, type ViewSpec } from './client/render.ts';
@@ -31,6 +33,8 @@ interface Settings {
   fov: number;
   volume: number;
   invertY: boolean;
+  /** Controller right-stick look speed. */
+  stickSens: number;
   /** Keep the screen on while playing or watching (Screen Wake Lock). */
   keepAwake: boolean;
   /** Post-processing level (high: AO + bloom; medium: bloom; low: none). */
@@ -40,7 +44,7 @@ interface Settings {
 }
 
 const KEY = 'tethered.settings';
-const settings: Settings = { team: 0, difficulty: 'normal', sens: 1, fov: 90, volume: 0.7, invertY: false, keepAwake: true, graphics: matchMedia('(pointer: fine)').matches ? 'high' : 'medium' };
+const settings: Settings = { team: 0, difficulty: 'normal', sens: 1, fov: 90, volume: 0.7, invertY: false, stickSens: 1, keepAwake: true, graphics: matchMedia('(pointer: fine)').matches ? 'high' : 'medium' };
 let chosenGraphics = false;
 try {
   const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}');
@@ -99,6 +103,10 @@ const hud = new Hud(ui);
 const callouts = new Callouts(hud.root);
 hud.project = (p) => renderer.project(p);
 const input = new InputState(canvas);
+// Game controllers (src/client/gamepad.ts): play with a pad, menus included; on phones a pad unlocks playing.
+const pad = new Pad(() => (navigator.getGamepads?.() ?? []) as unknown as readonly (PadLike | null)[]);
+const padNav = new PadNav();
+let padWas = false;
 const audio = new Audio();
 const awake = new ScreenAwake();
 const practiceHud = new PracticeHud(hud.root, renderer.scene, renderer.camera);
@@ -137,6 +145,7 @@ let last = performance.now();
 
 function applySettings(): void {
   input.sensitivity = settings.sens;
+  input.stickSens = settings.stickSens;
   input.invertY = settings.invertY;
   renderer.fov = vFov(settings.fov);
   audio.setVolume(settings.volume);
@@ -209,7 +218,7 @@ function setPracticeMenu(on: boolean): void {
   input.enabled = true;
   const r = canvas.requestPointerLock?.() as unknown as Promise<void> | undefined;
   r?.catch?.(() => {
-    if (state === 'playing' && !input.locked) setState('paused');
+    if (state === 'playing' && !input.locked && !input.padActive) setState('paused');
   });
 }
 
@@ -218,6 +227,12 @@ function resume(): void {
   setState('playing');
   if (devPanel.isOpen) devPanel.setOpen(false);
   else input.lock();
+}
+
+/** Pause from the controller (Start): the mouse lock goes too. */
+function pause(): void {
+  if (document.pointerLockElement) document.exitPointerLock();
+  setState('paused');
 }
 
 function toMenu(): void {
@@ -355,6 +370,7 @@ const sens = $('set-sens') as HTMLInputElement;
 const fov = $('set-fov') as HTMLInputElement;
 const vol = $('set-vol') as HTMLInputElement;
 const inv = $('set-invert') as HTMLInputElement;
+const stick = $('set-stick') as HTMLInputElement;
 const keepAwake = $('set-awake') as HTMLInputElement;
 const gfx = $('set-gfx') as HTMLSelectElement;
 diff.value = settings.difficulty;
@@ -362,11 +378,13 @@ sens.value = String(settings.sens);
 fov.value = String(settings.fov);
 vol.value = String(settings.volume);
 inv.checked = settings.invertY;
+stick.value = String(settings.stickSens);
 keepAwake.checked = settings.keepAwake;
 gfx.value = settings.graphics;
 const showVals = () => {
   $('out-sens').textContent = Number(sens.value).toFixed(2);
   $('out-fov').textContent = fov.value;
+  $('out-stick').textContent = Number(stick.value).toFixed(2);
 };
 showVals();
 const onSet = () => {
@@ -375,13 +393,14 @@ const onSet = () => {
   settings.fov = Number(fov.value);
   settings.volume = Number(vol.value);
   settings.invertY = inv.checked;
+  settings.stickSens = Number(stick.value);
   settings.keepAwake = keepAwake.checked;
   settings.graphics = gfx.value as Quality;
   showVals();
   applySettings();
   save();
 };
-for (const el of [diff, sens, fov, vol, inv, keepAwake, gfx]) el.addEventListener('input', onSet);
+for (const el of [diff, sens, fov, vol, inv, stick, keepAwake, gfx]) el.addEventListener('input', onSet);
 $('btn-resume').addEventListener('click', resume);
 $('btn-quit').addEventListener('click', toMenu);
 $('btn-watch').addEventListener('click', () => startWatch());
@@ -476,6 +495,69 @@ window.addEventListener('keydown', (e) => {
   } else if (state === 'paused' && e.code === 'Enter') resume();
 });
 
+// Keyboard or mouse use switches the hints back from controller buttons.
+addEventListener('keydown', () => (input.padActive = false), true);
+addEventListener('mousedown', () => (input.padActive = false), true);
+
+/** The menu screen on top, if any (a controller drives it with PadNav). */
+function padLayer(): HTMLElement | null {
+  if (!$('changelog').classList.contains('hidden')) return $('changelog');
+  if (practiceMenu.open) return practiceMenu.root;
+  if (state === 'paused') return $('pause');
+  if (state === 'menu') return $('menu');
+  return null;
+}
+
+/**
+ * Controller, once per frame: menus, pause (Start), back (B), watch mode and the
+ * end of a match. Play itself is InputState.padFrame.
+ */
+function padFrame(dt: number): void {
+  const on = pad.poll();
+  if (on !== padWas) {
+    padWas = on;
+    document.body.classList.toggle('pad', on);
+    // A phone that loses its controller mid-match can't play on: pause.
+    if (!on && TOUCH && state === 'playing' && !match.world.over) setState('paused');
+  }
+  if (on && pad.active()) input.padActive = true;
+  document.body.classList.toggle('pad-active', on && input.padActive);
+  hud.pad = on && input.padActive;
+  if (!on || devPanel.isOpen) {
+    padNav.clear();
+    return;
+  }
+  const layer = padLayer();
+  const before = `${state}|${layer?.id}`;
+  if (layer) {
+    padNav.frame(pad, layer, dt);
+    const back = pad.pressed(BTN.B);
+    if (layer.id === 'changelog') {
+      if (back) $('btn-changes-close').click();
+    } else if (layer === practiceMenu.root) {
+      if (back || pad.pressed(BTN.Back) || pad.pressed(BTN.Start)) setPracticeMenu(false);
+    } else if (state === 'paused' && (back || pad.pressed(BTN.Start))) resume();
+  } else {
+    padNav.clear();
+    if (state === 'watch') {
+      if (pad.pressed(BTN.Left) || pad.pressed(BTN.LB)) cycleWatch(-1);
+      if (pad.pressed(BTN.Right) || pad.pressed(BTN.RB)) cycleWatch(1);
+      if (pad.pressed(BTN.A)) $('spec-auto').click();
+      if (pad.pressed(BTN.Y)) $('spec-view').click();
+      if (pad.pressed(BTN.Back)) $('spec-board').click();
+      if (pad.pressed(BTN.B) || pad.pressed(BTN.Start)) toMenu();
+    } else if (state === 'playing') {
+      if (match.world.over) {
+        if (pad.pressed(BTN.A) || pad.pressed(BTN.Start)) startMatch(settings.team);
+        else if (pad.pressed(BTN.B)) toMenu();
+      } else if (pad.pressed(BTN.Start)) pause();
+      else if (practice() && pad.pressed(BTN.Back)) setPracticeMenu(true);
+    }
+  }
+  // A press that changed screens shouldn't also act on the next one (A to deploy isn't a jump).
+  if (`${state}|${padLayer()?.id}` !== before) pad.swallow();
+}
+
 // Dev panel (F1 / `, or ?dev): live tuning, time controls, cheats. See src/dev/panel.ts.
 devPanel.attach({
   get match() {
@@ -510,12 +592,12 @@ devPanel.attach({
     input.enabled = true;
     const r = canvas.requestPointerLock?.() as unknown as Promise<void> | undefined;
     r?.catch?.(() => {
-      if (state === 'playing' && !input.locked) setState('paused');
+      if (state === 'playing' && !input.locked && !input.padActive) setState('paused');
     });
   },
 });
 
-// Phones and tablets can't play yet (no mouse/keyboard), but they can watch.
+// Phones and tablets watch the bots, and play once a controller is connected (body.pad).
 document.body.classList.toggle('touch', TOUCH);
 if (autoplay) startWatch('first');
 // ?watch: straight into watch mode (the map designer's "Watch bots").
@@ -544,6 +626,8 @@ function frame(now: number): void {
   last = now;
   overlays.begin(now);
   devPanel.frame(dt);
+  padFrame(dt);
+  input.padFrame(pad, dt, state === 'playing' && !match.world.over);
   // Game time this frame (dev time scale / sim pause): drives the sim and the effects.
   const gdt = clock.paused ? 0 : dt * clock.scale;
   const free = devPanel.freecam?.on ? devPanel.freecam : null;
@@ -610,7 +694,7 @@ function frame(now: number): void {
   overlays.end(renderer.camera, match, dt);
   const cam = renderer.camera;
   audio.listener = { x: cam.position.x, y: cam.position.y, z: cam.position.z, yaw: cam.rotation.y };
-  hud.update(world, viewId >= 0 ? world.players[viewId] : null, gdt, input.scoreboard || (state === 'watch' && showBoard));
+  hud.update(world, viewId >= 0 ? world.players[viewId] : null, gdt, input.board || (state === 'watch' && showBoard));
   hud.root.classList.toggle('chase', state === 'watch' && watchView === 'chase');
   callouts.update(world, viewId, gdt);
   const pr = practice();
