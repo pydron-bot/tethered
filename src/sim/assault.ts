@@ -8,6 +8,7 @@
 // walk through them, the attackers can't until the stage that opens them, and
 // shots stop at them both ways. Pure sim: no DOM, no three.js.
 
+import { Role, ROLE_TUNING } from './roles.ts';
 import type { SpawnPoint } from './map.ts';
 import { clamp, distXZ, type Box, type V3 } from './math.ts';
 import type { Gate } from './physics.ts';
@@ -250,7 +251,8 @@ export class Assault {
     if (this.genHealth >= this.genMax || w.time - this.genHitT < OBJECTIVES.repairDelay) return;
     let n = 0;
     for (const p of w.players) {
-      if (p.alive && p.team === this.defenders && boxDistXZ(p.pos, o.box) <= OBJECTIVES.repairRange && Math.abs(p.pos.y - o.box.min.y) < 2) n++;
+      // Engineers count extra (roles.ts).
+      if (p.alive && p.team === this.defenders && boxDistXZ(p.pos, o.box) <= OBJECTIVES.repairRange && Math.abs(p.pos.y - o.box.min.y) < 2) n += w.settings.roles && p.role === Role.Engineer ? ROLE_TUNING.engineerRepair : 1;
     }
     if (n) this.genHealth = Math.min(this.genMax, this.genHealth + OBJECTIVES.repairRate * Math.min(n, OBJECTIVES.repairers) * dt);
   }
@@ -263,14 +265,18 @@ export class Assault {
   private stepConsole(w: World, dt: number, o: ObjectiveDef): void {
     let a = 0;
     let d = 0;
+    let fast = false;
     for (const p of w.players) {
       if (!this.inHackZone(p, o)) continue;
-      if (p.team === this.attackers) a++;
-      else d++;
+      if (p.team === this.attackers) {
+        a++;
+        // An Infiltrator in the zone speeds the hack up (roles.ts).
+        if (w.settings.roles && p.role === Role.Infiltrator) fast = true;
+      } else d++;
     }
     this.hackers = a;
     this.contesters = d;
-    const speed = 1 / Math.max(0.5, OBJECTIVES.hackTime);
+    const speed = (fast ? ROLE_TUNING.cloak.hackMult : 1) / Math.max(0.5, OBJECTIVES.hackTime);
     if (a > 0 && d === 0) {
       this.hack = Math.min(1, this.hack + dt * speed);
       if (!this.hacking) {

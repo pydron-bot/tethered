@@ -115,6 +115,31 @@ async function run(label, ctxOpts) {
   await press(B.Right);
   await until(async () => (await me()).weapon !== p1.weapon);
   check(`${label}: D-pad → switches weapon`, (await me()).weapon !== p1.weapon || !p1.alive, `${p1.weapon} → ${(await me()).weapon}`);
+  // Y: the role ability (when the match has roles).
+  const roles = await page.evaluate(() => !!window.__tether.match.world.settings.roles);
+  if (roles) {
+    await press(B.Y);
+    const used = await until(() => page.evaluate(() => {
+      const m = window.__tether.match;
+      const p = m.world.players[m.human];
+      return !p.alive || p.abilityCd > 0;
+    }));
+    check(`${label}: Y uses the role ability`, used);
+    // Down: D-pad ▶ picks the next role instead of a weapon.
+    const r0 = await page.evaluate(() => {
+      const m = window.__tether.match;
+      const p = m.world.players[m.human];
+      m.world.devKill(p);
+      return p.nextRole;
+    });
+    await press(B.Right);
+    const picked = await until(() => page.evaluate((r0) => {
+      const m = window.__tether.match;
+      return m.world.players[m.human].nextRole !== r0;
+    }, r0));
+    check(`${label}: while down, D-pad ▶ picks the next role`, picked);
+    await press(B.Left); // back to the role it had
+  }
   await page.screenshot({ path: `shots/pad-${label}.png` });
 
   await press(B.Start);

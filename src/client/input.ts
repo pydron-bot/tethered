@@ -21,12 +21,16 @@ export class InputState {
   private buttons = 0;
   private dodgeQueued = 0;
   private weaponQueued = -1;
+  /** Role ability (F), pressed since the last sample. */
+  private abilityQueued = false;
   private lastTap: Record<string, number> = {};
   private lastWeapon = 0;
   currentWeapon = 0;
   scoreboard = false;
   enabled = false;
   private skipMoves = 0;
+  /** Your frame is down in a match with roles: D-pad ← → pick the next role (main.ts) instead of weapons. */
+  downed = false;
   /** Right-stick look speed (menu setting "Stick"). */
   stickSens = 1;
   /** The player's last input came from a controller (hints show pad buttons; no pointer lock needed). */
@@ -97,7 +101,8 @@ export class InputState {
    * Controller, once per rendered frame (look is integrated over `dt` like mouse
    * look). LS move · RS look · L3 dodge · R3 Arc Blade · RT fire · LT aim ·
    * RB alt-fire · LB throw (hold to cook) · D-pad ↓ alt throw · A jump ·
-   * B crouch/slide · X reload · Y last weapon · D-pad ← → weapons · Back scores.
+   * B crouch/slide · X reload · Y role ability · D-pad ↑ last weapon ·
+   * D-pad ← → weapons (roles while down) · Back scores.
    */
   padFrame(pad: Pad, dt: number, live = true): void {
     const P = this.pad;
@@ -127,10 +132,11 @@ export class InputState {
     P.throwAlt = pad.down(BTN.Down);
     P.board = pad.down(BTN.Back);
     if (pad.pressed(BTN.LS)) this.dodgeQueued = dodgeDir(m);
-    if (pad.pressed(BTN.Y)) this.weaponQueued = this.lastWeapon;
+    if (pad.pressed(BTN.Y)) this.abilityQueued = true;
+    if (pad.pressed(BTN.Up)) this.weaponQueued = this.lastWeapon;
     if (pad.pressed(BTN.RS)) this.weaponQueued = W.Blade;
-    if (pad.pressed(BTN.Left)) this.cycleWeapon(-1);
-    if (pad.pressed(BTN.Right)) this.cycleWeapon(1);
+    if (!this.downed && pad.pressed(BTN.Left)) this.cycleWeapon(-1);
+    if (!this.downed && pad.pressed(BTN.Right)) this.cycleWeapon(1);
   }
 
   /** Scores held (Tab, or Back on a controller). */
@@ -176,6 +182,7 @@ export class InputState {
       if (c === 'Digit7') this.weaponQueued = 6;
       if (c === 'Digit8') this.weaponQueued = 7;
       if (c === 'KeyQ') this.weaponQueued = this.lastWeapon;
+      if (c === 'KeyF') this.abilityQueued = true;
     }
     if (down) this.keys.add(c);
     else this.keys.delete(c);
@@ -217,6 +224,8 @@ export class InputState {
     inp.throwAlt = k.has('KeyB') || P.throwAlt;
     inp.dodge = this.dodgeQueued;
     this.dodgeQueued = 0;
+    inp.ability = this.abilityQueued;
+    this.abilityQueued = false;
     if (this.weaponQueued >= 0) {
       if (this.weaponQueued !== this.currentWeapon) this.lastWeapon = this.currentWeapon;
       inp.weapon = this.weaponQueued;
@@ -233,5 +242,6 @@ export class InputState {
     this.dodgeQueued = 0;
     this.weaponQueued = -1;
     this.boostT = 0;
+    this.abilityQueued = false;
   }
 }

@@ -1,3 +1,4 @@
+import { roleByKey, ROLES } from './sim/roles.ts';
 import './style.css';
 import { Audio } from './client/audio.ts';
 import { Callouts, tension } from './client/callouts.ts';
@@ -41,6 +42,8 @@ interface Settings {
   graphics: Quality;
   /** Map id picked on the menu (?map= overrides it for that visit). */
   map?: string;
+  /** Role key (roles.ts) for your frame. */
+  role?: string;
 }
 
 const KEY = 'tethered.settings';
@@ -54,6 +57,8 @@ try {
   // ignore bad saved settings
 }
 const save = () => localStorage.setItem(KEY, JSON.stringify(settings));
+/** Your role (roles.ts) from the settings; Assault if unset. */
+const myRole = (): number => roleByKey(settings.role) ?? 0;
 
 const params = new URLSearchParams(location.search);
 // ?autoplay: watch a bot's first-person view (no menu). Used for screenshots and as a demo.
@@ -174,7 +179,7 @@ function startMatch(team: number, opts?: MatchOptions): void {
     save();
   }
   audio.start();
-  match = createMatch(opts ?? { difficulty: settings.difficulty, humanTeam: team, seed: Math.floor(Math.random() * 1e9) });
+  match = createMatch(opts ?? { difficulty: settings.difficulty, humanTeam: team, humanRole: myRole(), seed: Math.floor(Math.random() * 1e9) });
   me = match.human;
   renderer.setWorld(match.world);
   hud.reset();
@@ -367,6 +372,33 @@ mapSel.addEventListener('change', () => {
   // Rebuild the match behind the menu on the new map.
   if (state === 'menu') toMenu();
 });
+// Role for your frame (roles.ts): applies to the next match, or the next re-tether mid-match.
+const roleSel = $('set-role') as HTMLSelectElement;
+const roleNote = $('role-note');
+for (const r of ROLES) {
+  const o = document.createElement('option');
+  o.value = r.key;
+  o.textContent = r.name;
+  roleSel.appendChild(o);
+}
+roleSel.value = ROLES[myRole()].key;
+const showRole = () => (roleNote.textContent = ROLES[myRole()].blurb);
+/** While down: the role your next frame re-tethers as (also kept as your menu choice). */
+function pickRole(i: number): void {
+  if (me < 0) return;
+  match.world.players[me].nextRole = i;
+  settings.role = ROLES[i].key;
+  roleSel.value = settings.role;
+  save();
+  showRole();
+}
+showRole();
+roleSel.addEventListener('change', () => {
+  settings.role = roleSel.value;
+  save();
+  showRole();
+  if (me >= 0 && match.world.settings.roles) match.world.players[me].nextRole = myRole();
+});
 const diff = $('set-diff') as HTMLSelectElement;
 const sens = $('set-sens') as HTMLInputElement;
 const fov = $('set-fov') as HTMLInputElement;
@@ -529,6 +561,8 @@ function padFrame(dt: number): void {
     padNav.clear();
     return;
   }
+  const mine = state === 'playing' && me >= 0 ? match.world.players[me] : null;
+  input.downed = !!mine && !mine.alive && !!match.world.settings.roles;
   const layer = padLayer();
   const before = `${state}|${layer?.id}`;
   if (layer) {
@@ -554,6 +588,13 @@ function padFrame(dt: number): void {
         else if (pad.pressed(BTN.B)) toMenu();
       } else if (pad.pressed(BTN.Start)) pause();
       else if (practice() && pad.pressed(BTN.Back)) setPracticeMenu(true);
+      // Down in a match with roles: D-pad ← → choose the next frame's role.
+      const p = me >= 0 ? match.world.players[me] : null;
+      if (input.downed && p) {
+        const n = ROLES.length;
+        if (pad.pressed(BTN.Left)) pickRole((p.nextRole - 1 + n) % n);
+        if (pad.pressed(BTN.Right)) pickRole((p.nextRole + 1) % n);
+      }
     }
   }
   // A press that changed screens shouldn't also act on the next one (A to deploy isn't a jump).
@@ -654,6 +695,8 @@ function frame(now: number): void {
         input.currentWeapon = p.weapon;
         input.owned = p.has.map((_, i) => world.usable(p, i));
         inp = free ? idleInput(p.yaw, p.pitch) : input.sample();
+        // Down: 1-4 pick the role for the next frame (roles.ts).
+        if (!p.alive && world.settings.roles && inp.weapon >= 0 && inp.weapon < ROLES.length) pickRole(inp.weapon);
       }
       const simT0 = performance.now();
       match.step(inp);

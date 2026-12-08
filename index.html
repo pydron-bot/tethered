@@ -35,6 +35,8 @@
         <button id="btn-watch" class="watch-btn">WATCH THE BOTS <span>spectate a live 8v8 bot match</span></button>
         <div class="settings">
           <label>Map <select id="set-map"></select></label>
+          <label class="desk" title="Your frame's role: loadout and ability (F). 1-4 while down switches it for the next re-tether.">Role <select id="set-role"></select></label>
+          <div id="role-note" class="role-note desk"></div>
           <label class="desk">Bots
             <select id="set-diff">
               <option value="easy">Easy</option>
@@ -66,6 +68,8 @@
             <tr><td>C</td><td>Crouch · slide when running</td></tr>
             <tr><td>1–8 / wheel / Q</td><td>Carbine · Scatter · Hydra · Coil Pistol · Arc Blade · Flechette SMG · Rail Rifle · Arc Mortar · last</td></tr>
             <tr><td>G (hold to cook) / B</td><td>Throw grenade / alt throw (roll, chaff haze, Tripmine wire)</td></tr>
+            <tr><td>F</td><td>Role ability: Bulwark · Sentry · Cloak · Nanite pulse</td></tr>
+            <tr><td>1–4 while down</td><td>Pick your next frame's role: Assault · Engineer · Infiltrator · Support</td></tr>
             <tr><td>R</td><td>Reload the Coil Pistol</td></tr>
             <tr><td>Tab</td><td>Scores</td></tr>
             <tr><td>P</td><td>Practice menu (Firing Range)</td></tr>
@@ -84,7 +88,8 @@
             <tr><td>A</td><td>Jump</td></tr>
             <tr><td>B</td><td>Crouch · slide when running</td></tr>
             <tr><td>X</td><td>Reload the Coil Pistol</td></tr>
-            <tr><td>Y · D-pad ← →</td><td>Last weapon · previous / next weapon</td></tr>
+            <tr><td>Y</td><td>Role ability (Bulwark · Sentry · Cloak · Nanite pulse)</td></tr>
+            <tr><td>D-pad ↑ · ← →</td><td>Last weapon · previous / next weapon (while down: pick your next role)</td></tr>
             <tr><td>View / Back</td><td>Scores (hold) · practice menu on the Firing Range</td></tr>
             <tr><td>Start</td><td>Pause</td></tr>
             <tr><td>Watching</td><td>◀ ▶ LB / RB · A auto · Y view · Back scores · B menu</td></tr>

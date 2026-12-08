@@ -145,6 +145,15 @@ body.touch .dev-links { display: none; }
 .slots { flex-wrap: wrap; max-width: 560px; margin-left: auto; }
 .wnade { font-size: 11px; letter-spacing: 0.1em; color: var(--dim); margin-top: 6px; text-align: right; }
 .wnade.cooking { color: #ff6a3a; }
+.role-note { grid-column: 1 / -1; font-size: 11px; color: var(--dim); letter-spacing: 0.04em; margin: -4px 0 2px; }
+.wability { font-size: 11px; letter-spacing: 0.1em; color: var(--dim); margin-top: 4px; text-align: right; }
+.wability.ready { color: #7fffb0; }
+.rolepick { margin-top: 22px; display: flex; gap: 10px; justify-content: center; font-size: 13px; letter-spacing: 0.14em; color: var(--dim); }
+.rolepick span { padding: 4px 10px; border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 3px; }
+.rolepick span.on { color: #fff; border-color: var(--amber); background: rgba(255, 180, 60, 0.15); }
+.rolepick b { color: var(--amber); margin-right: 4px; }
+.scoreboard .role { font-style: normal; font-size: 10px; letter-spacing: 0.1em; color: var(--dim); margin-left: 4px; }
+.hud.cloaked::after { content: ''; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 160px 30px rgba(120, 170, 255, 0.28); }
 /* Rail Rifle optics: a dark ring round a clear circle, with fine cross lines. */
 .scope { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(circle at 50% 50%, transparent 0, transparent 33vmin, rgba(4, 2, 10, 0.92) 34vmin); }
 .scope::before, .scope::after { content: ''; position: absolute; background: rgba(190, 140, 255, 0.55); }
