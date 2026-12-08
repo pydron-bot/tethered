@@ -11,6 +11,8 @@
 
 import type { AssaultDef } from './assault.ts';
 import { box, type Box, type V3 } from './math.ts';
+import type { Terrain } from './terrain.ts';
+import { tailingsBasin } from './basin.ts';
 
 export type BoxKind =
   | 'floor'
@@ -96,6 +98,8 @@ export interface GameMap {
   assault?: AssaultDef;
   /** Practice maps only (the Firing Range, practice.ts): drill stations. Not in MAPS, never a match map. */
   practice?: PracticeDef;
+  /** Open-ground maps: heightfield terrain (terrain.ts) as the ground; boxes are the structures on it. */
+  terrain?: Terrain;
 }
 
 /** A training dummy's stand-point. `sway` = how far it strafes either side (m). */
@@ -121,15 +125,15 @@ export interface PracticeDef {
   markers: { pos: V3; text: string }[];
 }
 
-function mb(kind: BoxKind, team: number, b: Box): MapBox {
+export function mb(kind: BoxKind, team: number, b: Box): MapBox {
   return { ...b, kind, team };
 }
 
 /** Mirror in x (the other team's half). */
-function mx(b: MapBox): MapBox {
+export function mx(b: MapBox): MapBox {
   return mb(b.kind, b.team < 0 ? -1 : 1 - b.team, box(-b.max.x, b.min.y, b.min.z, -b.min.x, b.max.y, b.max.z));
 }
-function mz(b: MapBox): MapBox {
+export function mz(b: MapBox): MapBox {
   return mb(b.kind, b.team, box(b.min.x, b.min.y, -b.max.z, b.max.x, b.max.y, -b.min.z));
 }
 
@@ -139,7 +143,7 @@ function mz(b: MapBox): MapBox {
  * `x0..x1` / `z0..z1` is the footprint across; the stairs run along `axis`
  * from `start` (top edge) in direction `dir` (where the bottom step ends).
  */
-function stairs(
+export function stairs(
   team: number,
   axis: 'x' | 'z',
   start: number,
@@ -1294,6 +1298,7 @@ export const MAPS: Record<string, () => GameMap> = {
   deepcut: deepcutStation,
   smelter: smelterNine,
   railhead: railhead,
+  basin: tailingsBasin,
 };
 export const DEFAULT_MAP = 'terminal';
 

@@ -4,6 +4,7 @@
 // Drops off ledges and jump-pad flights become one-way links for free.
 
 import type { GameMap } from './map.ts';
+import { heightAt } from './terrain.ts';
 import { distXZ, rayBox, type Box, type V3 } from './math.ts';
 import { accelerate, applyPads, bodyBox, Collider, HEIGHT, RADIUS, type Body, MOVE } from './physics.ts';
 
@@ -83,6 +84,15 @@ export function buildNav(map: GameMap, col = new Collider(map)): NavGraph {
     const z0 = Math.ceil((b.min.z + 0.15 - 1) / SPACING) * SPACING + 1;
     for (let x = x0; x <= b.max.x - 0.15; x += SPACING) {
       for (let z = z0; z <= b.max.z - 0.15; z += SPACING) addNode({ x, y, z });
+    }
+  }
+  // Open ground: a node every SPACING on the terrain (where nothing stands on it).
+  if (map.terrain) {
+    const t = map.terrain;
+    const x1 = t.x0 + (t.nx - 1) * t.cell;
+    const z1 = t.z0 + (t.nz - 1) * t.cell;
+    for (let x = Math.ceil((t.x0 - 1) / SPACING) * SPACING + 1; x <= x1; x += SPACING) {
+      for (let z = Math.ceil((t.z0 - 1) / SPACING) * SPACING + 1; z <= z1; z += SPACING) addNode({ x, y: heightAt(t, x, z), z });
     }
   }
   for (const pk of map.pickups) addNode({ ...pk.pos });

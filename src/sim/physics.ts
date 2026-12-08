@@ -4,6 +4,7 @@
 
 import type { GameMap, MapBox } from './map.ts';
 import { boxesOverlap, clamp, rayBox, type Box, type V3, type RayHit } from './math.ts';
+import { heightAt, rayTerrain, TERRAIN, type Terrain } from './terrain.ts';
 
 export const RADIUS = 0.4;
 export const HEIGHT = 1.8;
@@ -85,8 +86,12 @@ export class Collider {
   private stamp: Uint32Array;
   private stampN = 0;
 
+  /** Heightfield ground (terrain.ts), if the map has one. Boxes sit on it. */
+  readonly terrain: Terrain | null;
+
   constructor(map: GameMap) {
     this.boxes = map.boxes;
+    this.terrain = map.terrain ?? null;
     this.stamp = new Uint32Array(this.boxes.length);
     this.boxes.forEach((b, i) => {
       for (let ix = Math.floor(b.min.x / CELL); ix <= Math.floor(b.max.x / CELL); ix++) {
@@ -136,6 +141,10 @@ export class Collider {
       const h = rayBox(o, d, g, best ? best.t : maxT);
       if (h && (!best || h.t < best.t)) best = h;
     }
+    if (this.terrain) {
+      const h = rayTerrain(this.terrain, o, d, best ? best.t : maxT);
+      if (h && (!best || h.t < best.t)) best = h;
+    }
     return best;
   }
 
@@ -155,6 +164,10 @@ export class Collider {
     let top: number | null = null;
     for (const m of this.near(probe)) {
       if (boxesOverlap(probe, m) && m.max.y <= pos.y + 0.01 && (top === null || m.max.y > top)) top = m.max.y;
+    }
+    if (this.terrain) {
+      const g = heightAt(this.terrain, pos.x, pos.z);
+      if (g <= pos.y + 0.01 && g >= pos.y - down - 0.01 && (top === null || g > top)) top = g;
     }
     return top;
   }
@@ -197,6 +210,25 @@ export class Collider {
             body.pos[axis] -= dv;
             body.vel[axis] = 0;
             hitWall = true;
+            continue;
+          }
+        }
+        // Terrain: walk up a slope that isn't too steep; a steeper one stops you like a wall.
+        if (this.terrain) {
+          const g = heightAt(this.terrain, body.pos.x, body.pos.z);
+          if (g > body.pos.y) {
+            const rise = g - body.pos.y;
+            if (rise <= Math.abs(dv) * TERRAIN.maxSlope + 0.03 && !this.overlaps(bodyBox({ x: body.pos.x, y: g, z: body.pos.z }, body.height))) {
+              body.pos.y = g;
+              if (wasGround || body.onGround || body.vel.y <= 0) {
+                body.onGround = true;
+                if (body.vel.y < 0) body.vel.y = 0;
+              }
+            } else {
+              body.pos[axis] -= dv;
+              body.vel[axis] = 0;
+              hitWall = true;
+            }
           }
         }
       }
@@ -215,6 +247,14 @@ export class Collider {
         } else {
           body.pos.y -= dy;
           body.vel.y = 0;
+        }
+      }
+      if (this.terrain) {
+        const g = heightAt(this.terrain, body.pos.x, body.pos.z);
+        if (body.pos.y < g) {
+          body.pos.y = g;
+          if (body.vel.y < 0) body.vel.y = 0;
+          body.onGround = true;
         }
       }
     }

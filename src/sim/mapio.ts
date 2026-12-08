@@ -6,6 +6,7 @@
 import type { AssaultDef, ObjectiveKind } from './assault.ts';
 import type { BoxKind, GameMap, JumpPad, MapBox, PickupDef, PickupKind, SpawnPoint } from './map.ts';
 import type { Box, V3 } from './math.ts';
+import type { Terrain } from './terrain.ts';
 
 // Record<Kind, true> makes the compiler insist every kind is listed (and no extras).
 const BOX_KIND_SET: Record<BoxKind, true> = {
@@ -198,7 +199,20 @@ export function parseMap(input: unknown): GameMap {
 
   const map: GameMap = { id, name, boxes, spawns, pads, pickups, killY, roamX, lamps, teamSize, scoreLimit };
   if (v.assault !== undefined) map.assault = parseAssault(v.assault);
+  if (v.terrain !== undefined) map.terrain = parseTerrain(v.terrain);
   return map;
+}
+
+function parseTerrain(v: unknown): Terrain {
+  if (!isObj(v)) throw new MapFormatError('terrain', 'expected {x0, z0, cell, nx, nz, h}');
+  const x0 = num(v.x0, 'terrain.x0');
+  const z0 = num(v.z0, 'terrain.z0');
+  const cell = num(v.cell, 'terrain.cell');
+  const nx = num(v.nx, 'terrain.nx');
+  const nz = num(v.nz, 'terrain.nz');
+  if (!(cell > 0) || !Number.isInteger(nx) || !Number.isInteger(nz) || nx < 2 || nz < 2 || nx * nz > 400_000) throw new MapFormatError('terrain', 'bad grid size');
+  if (!Array.isArray(v.h) || v.h.length !== nx * nz || !v.h.every((x) => typeof x === 'number' && Number.isFinite(x))) throw new MapFormatError('terrain.h', `expected ${nx * nz} heights`);
+  return { x0, z0, cell, nx, nz, h: v.h as number[] };
 }
 
 function spawnList(v: unknown, path: string): SpawnPoint[] {
@@ -292,6 +306,10 @@ export function mapToJSON(map: GameMap): string {
     )}`,
     `  "lamps": ${lines(map.lamps.map(v3s), '    ')}`,
   ];
+  if (map.terrain) {
+    const t = map.terrain;
+    out.push(`  "terrain": {"x0":${j(t.x0)},"z0":${j(t.z0)},"cell":${j(t.cell)},"nx":${t.nx},"nz":${t.nz},"h":${j(t.h)}}`);
+  }
   if (map.assault) {
     const a = map.assault;
     const sp = (list: SpawnPoint[]) => lines(list.map((s) => `{"pos":${v3s(s.pos)},"yaw":${j(s.yaw)}}`), '          ');
