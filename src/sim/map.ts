@@ -11,6 +11,7 @@
 
 import type { AssaultDef } from './assault.ts';
 import { box, type Box, type V3 } from './math.ts';
+import type { VehiclePad } from './vehicles.ts';
 import type { Terrain } from './terrain.ts';
 import { tailingsBasin } from './basin.ts';
 
@@ -100,6 +101,8 @@ export interface GameMap {
   practice?: PracticeDef;
   /** Open-ground maps: heightfield terrain (terrain.ts) as the ground; boxes are the structures on it. */
   terrain?: Terrain;
+  /** Vehicle pads (vehicles.ts): each builds one vehicle and rebuilds it after it's lost. */
+  vehicles?: VehiclePad[];
 }
 
 /** A training dummy's stand-point. `sway` = how far it strafes either side (m). */

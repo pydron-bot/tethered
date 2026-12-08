@@ -107,6 +107,8 @@ export const ATTACK_ROW: Record<KillWeapon, number> = {
   mine: THROW_ROW,
   fall: -1,
   sentry: -1,
+  roadkill: -1,
+  wreck: -1,
 };
 
 export interface RowStats {

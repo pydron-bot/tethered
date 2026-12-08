@@ -36,6 +36,7 @@ import {
   MOVE,
 } from './physics.ts';
 import { MatchStats, type AnnounceKind, type FeatKind } from './feats.ts';
+import { forwardOf, hullDistXZ, rayVehicle, rightOf, tuningOf, vehicleBox, VEHICLES, type Vehicle } from './vehicles.ts';
 import { Rng } from './rng.ts';
 import {
   ADS,
@@ -103,6 +104,8 @@ export interface Input {
   throwAlt: boolean;
   /** Role ability (F), pressed this tick. */
   ability?: boolean;
+  /** Get on / off a vehicle (E), pressed this tick. */
+  use?: boolean;
 }
 
 /** Spread/bloom factor for a player's current ADS blend: 1 at the hip, `full` fully aimed. */
@@ -145,10 +148,13 @@ export type KillWeapon =
   | 'shard'
   | 'mine'
   /** An Engineer's Sentry turret (credited to the Engineer). */
-  | 'sentry';
+  | 'sentry'
+  /** Run down by a vehicle; caught in a vehicle's wreck. */
+  | 'roadkill'
+  | 'wreck';
 
 /** Everything that bursts: projectiles, grenades, mines. */
-export type BlastKind = 'rocket' | 'emp' | 'mortar' | 'sticky' | 'shard' | 'overload' | 'haze' | 'mine';
+export type BlastKind = 'rocket' | 'emp' | 'mortar' | 'sticky' | 'shard' | 'overload' | 'haze' | 'mine' | 'wreck';
 export type ProjectileKind = 'rocket' | 'emp' | 'mortar' | 'sticky' | 'shard' | 'overload' | 'haze';
 
 /** Radius, damage, splash falloff, knockback and kill credit per blast kind (read at use: tunable). */
@@ -170,6 +176,8 @@ export function blastOf(kind: BlastKind): { radius: number; damage: number; edge
       return { radius: THROW.overload.radius, damage: 0, edge: 1, knockback: 0, kill: 'shard' };
     case 'haze':
       return { radius: THROW.haze.radius, damage: 0, edge: 1, knockback: 0, kill: 'shard' };
+    case 'wreck':
+      return { radius: VEHICLES.bike.wreckRadius, damage: VEHICLES.bike.wreckDamage, edge: 0.3, knockback: 9, kill: 'wreck' };
   }
 }
 
@@ -254,6 +262,8 @@ export interface Player {
   abilityCd: number;
   /** Infiltrator cloak: seconds left (0 = visible). */
   cloakT: number;
+  /** Vehicle id this frame is riding (-1 on foot). Riding: no weapons, throwables or ability. */
+  vehicle: number;
   /** Dev-panel cheats (src/dev/cheats.ts). Undefined for every normal frame. */
   cheat?: Cheats;
 }
@@ -376,6 +386,13 @@ export type GameEvent =
   | { type: 'ability'; p: number; kind: AbilityKind; pos: V3 }
   | { type: 'sentryShot'; id: number; from: V3; to: V3 }
   | { type: 'sentryDown'; id: number; pos: V3; by: number }
+  // Vehicles (vehicles.ts): built at a pad, got on / off, hit, wrecked, recalled when abandoned.
+  | { type: 'vehicleSpawn'; id: number }
+  | { type: 'enter'; p: number; id: number }
+  | { type: 'exit'; p: number; id: number }
+  | { type: 'vehicleHit'; id: number; attacker: number; damage: number }
+  | { type: 'vehicleDown'; id: number; pos: V3; by: number }
+  | { type: 'vehicleGone'; id: number }
   | { type: 'matchEnd'; winner: number }
   // Attack / defend (assault.ts): objective moments, and hits on the generator.
   | { type: 'assault'; what: AssaultEventKind; team: number; stage: number }
@@ -409,6 +426,9 @@ export class World {
   mines: Mine[] = [];
   clouds: Cloud[] = [];
   sentries: Sentry[] = [];
+  vehicles: Vehicle[] = [];
+  /** Per vehicle pad: when it may build its next vehicle. */
+  padReadyAt: number[] = [];
   pickups: Pickup[];
   events: GameEvent[] = [];
   score = [0, 0];
@@ -441,6 +461,8 @@ export class World {
     this.pickups = map.pickups.map((def) => ({ def, available: true, timer: 0 }));
     this.assault = map.assault ? new Assault(map.assault) : null;
     if (this.assault) this.col.gates = this.assault.gates;
+    this.padReadyAt = (map.vehicles ?? []).map(() => 0);
+    (map.vehicles ?? []).forEach((_, i) => this.buildVehicle(i));
   }
 
   addPlayer(name: string, team: number, bot: boolean, role = 0, loadout = 0): Player {
@@ -511,6 +533,7 @@ export class World {
       nextLoadout: loadout,
       abilityCd: 0,
       cloakT: 0,
+      vehicle: -1,
     };
     this.players.push(p);
     this.spawn(p);
@@ -552,6 +575,7 @@ export class World {
     this.stepMines();
     this.stepClouds();
     this.stepSentries(dt);
+    this.stepVehicles(dt);
     this.stepPickups(dt);
     if (this.assault) this.assault.step(this, dt);
     else if (this.time >= this.settings.timeLimit) this.endMatch();
@@ -593,6 +617,7 @@ export class World {
     p.loadout = ROLES[p.role]?.alt ? p.nextLoadout : 0;
     p.abilityCd = 0;
     p.cloakT = 0;
+    p.vehicle = -1;
     const role = this.settings.roles ? ROLES[p.role] : null;
     if (role) {
       // Blade, pistol and the role's primary; the other primaries are left at the door.
@@ -651,6 +676,15 @@ export class World {
         this.stepNoclip(p, inp, dt);
         return;
       }
+    }
+    // Vehicles: E gets on the nearest free one, or off the one you're riding.
+    if (inp.use) {
+      if (p.vehicle >= 0) this.exitVehicle(p);
+      else this.enterVehicle(p);
+    }
+    if (p.vehicle >= 0) {
+      this.stepRider(p, inp, dt);
+      return;
     }
     p.dodgeCd -= dt;
     p.recoverT -= dt;
@@ -1163,6 +1197,19 @@ export class World {
           break;
         }
       }
+      // Vehicles of the other side trip them too.
+      if (!mine.dead)
+        for (const v of this.vehicles) {
+          if (v.dead || v.team === mine.team) continue;
+          const vb = vehicleBox(v);
+          const trip = mine.wire
+            ? dist(mine.pos, mine.end) > 0.05 && rayBox(mine.pos, norm(sub(mine.end, mine.pos)), vb, dist(mine.pos, mine.end)) !== null
+            : boxDist(mine.pos, vb) < m.prox + 0.3;
+          if (trip) {
+            this.detonateMine(mine);
+            break;
+          }
+        }
     }
     this.mines = this.mines.filter((x) => !x.dead);
   }
@@ -1346,6 +1393,19 @@ export class World {
         mineHit = null;
       }
     }
+    // Enemy vehicles (and empty ones of no side) take hitscan fire, at a discount.
+    let vehicleHit: Vehicle | null = null;
+    for (const v of this.vehicles) {
+      if (v.dead || v.team === p.team) continue;
+      const h = rayVehicle(from, dir, v, maxT);
+      if (h) {
+        maxT = h.t;
+        vehicleHit = v;
+        victim = null;
+        mineHit = null;
+        sentryHit = null;
+      }
+    }
     const end = add(from, scale(dir, maxT));
     this.events.push({ type: 'tracer', p: p.id, from, to: end, weapon, alt });
     const scaled = (dmg: number): number => {
@@ -1361,6 +1421,11 @@ export class World {
     if (sentryHit) {
       this.events.push({ type: 'impact', pos: end, normal: scale(dir, -1), weapon });
       this.damageSentry(sentryHit, scaled(damage), p);
+      return { pos: end, wall: null, dist: already + maxT };
+    }
+    if (vehicleHit) {
+      this.events.push({ type: 'impact', pos: end, normal: scale(dir, -1), weapon });
+      this.damageVehicle(vehicleHit, scaled(damage) * tuningOf(vehicleHit).smallArms, p);
       return { pos: end, wall: null, dist: already + maxT };
     }
     if (victim) {
@@ -1449,6 +1514,15 @@ export class World {
       this.projectiles.push({ id: this.nextProj++, kind, owner: victim.id, team: victim.team, pos, prev: copy(pos), vel: { ...victim.vel, y: 1 }, age: 0, dead: false, fuse: left, alt: false });
     }
     victim.cookT = -1;
+    if (victim.vehicle >= 0) {
+      const v = this.vehicleById(victim.vehicle);
+      if (v) {
+        v.driver = -1;
+        v.leftAt = this.time;
+      }
+      victim.vehicle = -1;
+      victim.height = HEIGHT;
+    }
     if (!scored) {
       // dev kill: no score change
     } else if (killer && killer !== victim) {
@@ -1627,6 +1701,308 @@ export class World {
     if (this.sentries.some((s) => s.dead)) this.sentries = this.sentries.filter((s) => !s.dead);
   }
 
+  // --------------------------------------------------------------- vehicles
+
+  vehicleById(id: number): Vehicle | null {
+    for (const v of this.vehicles) if (v.id === id && !v.dead) return v;
+    return null;
+  }
+
+  /** Build pad i's vehicle (if nothing is parked on it). */
+  private buildVehicle(i: number): boolean {
+    const pad = this.map.vehicles![i];
+    const T = VEHICLES[pad.kind];
+    const blocked =
+      this.vehicles.some((v) => !v.dead && distXZ(v.pos, pad.pos) < T.length) ||
+      this.players.some((q) => q.alive && distXZ(q.pos, pad.pos) < T.length / 2 + 0.6 && Math.abs(q.pos.y - pad.pos.y) < 2);
+    if (blocked) return false;
+    const v: Vehicle = {
+      id: this.nextProj++,
+      kind: pad.kind,
+      pad: i,
+      team: pad.team,
+      pos: copy(pad.pos),
+      prevPos: copy(pad.pos),
+      vel: v3(),
+      onGround: true,
+      height: T.height,
+      radius: T.radius,
+      yaw: pad.yaw,
+      prevYaw: pad.yaw,
+      pitch: 0,
+      roll: 0,
+      health: T.health,
+      driver: -1,
+      leftAt: this.time,
+      throttle: 0,
+      dead: false,
+    };
+    this.vehicles.push(v);
+    this.events.push({ type: 'vehicleSpawn', id: v.id });
+    return true;
+  }
+
+  /** The free vehicle within reach of a frame (nearest), or null. */
+  vehicleInReach(p: Player): Vehicle | null {
+    let best: Vehicle | null = null;
+    let bestD = Infinity;
+    for (const v of this.vehicles) {
+      if (v.dead || v.driver >= 0 || Math.abs(v.pos.y - p.pos.y) > 2) continue;
+      const d = hullDistXZ(v, p.pos);
+      if (d <= tuningOf(v).reach && d < bestD) {
+        best = v;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  private enterVehicle(p: Player): boolean {
+    const v = this.vehicleInReach(p);
+    if (!v) return false;
+    v.driver = p.id;
+    v.team = p.team;
+    p.vehicle = v.id;
+    // Hands on the bars: whatever was in progress stops (a cooking grenade is kept, not thrown).
+    p.cookT = -1;
+    p.railCharge = 0;
+    p.load = 0;
+    p.ads = 0;
+    p.lungeT = 0;
+    p.fanning = false;
+    p.cloakT = 0;
+    p.slideT = 0;
+    this.seatRider(p, v);
+    this.events.push({ type: 'enter', p: p.id, id: v.id });
+    return true;
+  }
+
+  /** Get off beside the vehicle: right, left, behind, in front; refused if there's no room. */
+  exitVehicle(p: Player, force = false): boolean {
+    const v = this.vehicleById(p.vehicle);
+    if (!v) {
+      p.vehicle = -1;
+      p.height = HEIGHT;
+      return true;
+    }
+    const T = tuningOf(v);
+    const f = forwardOf(v.yaw);
+    const r = rightOf(v.yaw);
+    const side = T.width / 2 + RADIUS + 0.3;
+    const end = T.length / 2 + RADIUS + 0.3;
+    let spot: V3 | null = null;
+    for (const [a, b] of [
+      [r.x * side, r.z * side],
+      [-r.x * side, -r.z * side],
+      [-f.x * end, -f.z * end],
+      [f.x * end, f.z * end],
+    ]) {
+      const at = { x: v.pos.x + a, y: v.pos.y + 1.6, z: v.pos.z + b };
+      const g = this.col.groundBelow(at, 4);
+      if (g === null) continue;
+      const feet = { x: at.x, y: g + 0.02, z: at.z };
+      if (this.col.overlaps(bodyBox(feet, HEIGHT))) continue;
+      spot = feet;
+      break;
+    }
+    if (!spot) {
+      if (!force) return false;
+      spot = { ...p.pos };
+    }
+    v.driver = -1;
+    v.leftAt = this.time;
+    p.vehicle = -1;
+    p.height = HEIGHT;
+    p.pos = spot;
+    p.prevPos = copy(spot);
+    p.vel = { x: v.vel.x * 0.5, y: 0, z: v.vel.z * 0.5 };
+    p.onGround = false;
+    this.events.push({ type: 'exit', p: p.id, id: v.id });
+    return true;
+  }
+
+  private seatRider(p: Player, v: Vehicle): void {
+    const T = tuningOf(v);
+    p.pos = { x: v.pos.x, y: v.pos.y + T.seat, z: v.pos.z };
+    p.vel = copy(v.vel);
+    p.height = T.riderHeight;
+    p.onGround = true;
+  }
+
+  /** A riding frame's tick: it drives (its input steers the vehicle) and rides along. */
+  private stepRider(p: Player, inp: Input, dt: number): void {
+    const v = this.vehicleById(p.vehicle);
+    if (!v) {
+      p.vehicle = -1;
+      p.height = HEIGHT;
+      return;
+    }
+    if (p.shield > 0) p.shield = Math.max(0, p.shield - 2 * dt);
+    p.blindT = Math.max(0, p.blindT - dt);
+    p.abilityCd = Math.max(0, p.abilityCd - dt);
+    this.driveVehicle(v, inp, dt);
+    if (v.dead) return;
+    this.seatRider(p, v);
+    if (p.pos.y < this.map.killY) {
+      const recent = p.lastAttacker >= 0 && this.time - p.lastAttackT < 4;
+      this.kill(p, recent ? this.players[p.lastAttacker] : null, 'fall', false);
+    }
+    p.prevAlt = inp.alt;
+    p.prevFire = inp.fire;
+    p.prevJump = inp.jump;
+    p.prevCrouch = inp.crouch;
+  }
+
+  /**
+   * One tick of vehicle motion. With a driver's input it steers towards where
+   * they look and throttles on W / S; without, it coasts to a stop. Moves
+   * through the Collider like a (wide) frame: slopes, steps, walls.
+   */
+  private driveVehicle(v: Vehicle, inp: Input | null, dt: number): void {
+    const T = tuningOf(v);
+    v.prevPos = copy(v.pos);
+    v.prevYaw = v.yaw;
+    const throttle = inp ? clamp(inp.mz, -1, 1) : 0;
+    v.throttle = throttle;
+    let f = forwardOf(v.yaw);
+    let r = rightOf(v.yaw);
+    let fwd = v.vel.x * f.x + v.vel.z * f.z;
+    let side = v.vel.x * r.x + v.vel.z * r.z;
+    const speed0 = Math.hypot(v.vel.x, v.vel.z);
+    if (inp) {
+      // Steer towards the look direction; slower turns at speed, a little in the air.
+      const k = clamp(Math.abs(fwd) / T.maxSpeed, 0, 1);
+      const rate = (T.turn + (T.turnFast - T.turn) * k) * (v.onGround ? 1 : 0.35);
+      const diff = wrapAngle(inp.yaw - v.yaw);
+      const turn = clamp(diff, -rate * dt, rate * dt);
+      v.yaw = wrapAngle(v.yaw + turn);
+      v.roll += (clamp((-turn / dt) * (Math.abs(fwd) / T.maxSpeed) * 0.35, -0.45, 0.45) - v.roll) * Math.min(1, dt * 6);
+      // The velocity turns with the nose (that's the grip); re-read it in the new frame.
+      f = forwardOf(v.yaw);
+      r = rightOf(v.yaw);
+      if (v.onGround) {
+        const vx = v.vel.x;
+        const vz = v.vel.z;
+        fwd = vx * f.x + vz * f.z;
+        side = vx * r.x + vz * r.z;
+      }
+    } else v.roll *= Math.max(0, 1 - dt * 4);
+    if (v.onGround) {
+      if (throttle > 0) fwd = fwd < 0 ? Math.min(0, fwd + T.brake * dt) : Math.min(T.maxSpeed, fwd + T.accel * throttle * dt);
+      else if (throttle < 0) fwd = fwd > 0 ? Math.max(0, fwd - T.brake * -throttle * dt) : Math.max(-T.reverse, fwd - T.accel * 0.6 * -throttle * dt);
+      else fwd = fwd > 0 ? Math.max(0, fwd - T.coast * dt) : Math.min(0, fwd + T.coast * dt);
+      side *= Math.max(0, 1 - T.grip * dt);
+      v.vel.x = f.x * fwd + r.x * side;
+      v.vel.z = f.z * fwd + r.z * side;
+    }
+    if (!v.onGround) v.vel.y -= MOVE.gravity * dt;
+    const wasGround = v.onGround;
+    const vy = v.vel.y;
+    this.col.mover = v.team;
+    const hitWall = this.col.move(v, dt);
+    this.col.mover = -1;
+    // A hard landing or a wall at speed hurts the hull.
+    const lost = speed0 - Math.hypot(v.vel.x, v.vel.z);
+    if (hitWall && lost > T.crashSpeed) this.damageVehicle(v, (lost - T.crashSpeed) * T.crashDamage, null, true);
+    if (!wasGround && v.onGround && vy < -14) this.damageVehicle(v, (-vy - 14) * T.crashDamage * 0.5, null, true);
+    if (v.dead) return;
+    // Nose to the ground under it (visual).
+    const ground = (x: number, z: number) => this.col.groundBelow({ x, y: v.pos.y + 1.2, z }, 3) ?? v.pos.y;
+    const hl = T.length / 2;
+    const want = v.onGround ? Math.atan2(ground(v.pos.x + f.x * hl, v.pos.z + f.z * hl) - ground(v.pos.x - f.x * hl, v.pos.z - f.z * hl), T.length) : clamp(v.vel.y * 0.03, -0.4, 0.4);
+    v.pitch += (want - v.pitch) * Math.min(1, dt * 10);
+    this.ram(v);
+    if (v.pos.y < this.map.killY) this.wreckVehicle(v, null);
+  }
+
+  /** Run down enemy frames in the vehicle's path at speed. */
+  private ram(v: Vehicle): void {
+    const T = tuningOf(v);
+    const sp = Math.hypot(v.vel.x, v.vel.z);
+    if (sp < T.ramSpeed) return;
+    const driver = v.driver >= 0 ? this.players[v.driver] : null;
+    for (const q of this.players) {
+      if (!q.alive || q.vehicle >= 0 || q.team === v.team) continue;
+      if (q.pos.y > v.pos.y + T.hitHeight || q.pos.y + q.height < v.pos.y) continue;
+      if (hullDistXZ(v, q.pos) > T.width / 2 + RADIUS) continue;
+      // Only what's ahead of its motion (not someone it just passed).
+      const ahead = (q.pos.x - v.pos.x) * v.vel.x + (q.pos.z - v.pos.z) * v.vel.z;
+      if (ahead < -0.2 * sp) continue;
+      const k = 1 / sp;
+      q.vel.x = v.vel.x * 0.9 + v.vel.x * k * 4;
+      q.vel.z = v.vel.z * 0.9 + v.vel.z * k * 4;
+      q.vel.y = 6;
+      q.onGround = false;
+      this.damage(q, sp * T.ramDamage, driver, 'roadkill', false);
+      // It costs the vehicle some speed.
+      v.vel.x *= 0.85;
+      v.vel.z *= 0.85;
+    }
+  }
+
+  /** `crash`: the vehicle's own doing (a wall, a drop): never scores anyone, hurts its side too. */
+  damageVehicle(v: Vehicle, amount: number, by: Player | null, crash = false): void {
+    if (v.dead || amount <= 0) return;
+    if (!crash && by && by.team === v.team && v.driver !== by.id) return;
+    const dmg = amount * (crash ? 1 : RULES.damageScale);
+    v.health -= dmg;
+    this.events.push({ type: 'vehicleHit', id: v.id, attacker: by ? by.id : -1, damage: dmg });
+    const driver = v.driver >= 0 ? this.players[v.driver] : null;
+    if (driver && by && by !== driver) {
+      driver.lastAttacker = by.id;
+      driver.lastAttackT = this.time;
+    }
+    if (v.health <= 0) {
+      // A crash wreck still credits whoever hurt the rider last.
+      const credit = by ?? (driver && driver.lastAttacker >= 0 && this.time - driver.lastAttackT < 4 ? this.players[driver.lastAttacker] : null);
+      this.wreckVehicle(v, credit);
+    }
+  }
+
+  /** It blows up: the rider is thrown off, everything close takes the blast. */
+  private wreckVehicle(v: Vehicle, by: Player | null): void {
+    if (v.dead) return;
+    v.dead = true;
+    v.health = 0;
+    const driver = v.driver >= 0 ? this.players[v.driver] : null;
+    if (driver) {
+      driver.vehicle = -1;
+      driver.height = HEIGHT;
+      driver.vel = { x: v.vel.x * 0.4, y: 7, z: v.vel.z * 0.4 };
+      driver.onGround = false;
+      v.driver = -1;
+    }
+    this.padReadyAt[v.pad] = this.time + tuningOf(v).respawn;
+    this.events.push({ type: 'vehicleDown', id: v.id, pos: copy(v.pos), by: by ? by.id : -1 });
+    const at = { x: v.pos.x, y: v.pos.y + 0.6, z: v.pos.z };
+    if (by && driver && driver.team !== by.team) {
+      // The rider always gets the full force of it (they're sat on it).
+      this.damage(driver, VEHICLES.bike.wreckDamage, by, 'wreck', false);
+    }
+    this.blast(at, 'wreck', by);
+  }
+
+  /** Driverless vehicles coast and settle; wrecks are cleared; pads build replacements; abandoned ones are recalled. */
+  private stepVehicles(dt: number): void {
+    for (const v of this.vehicles) {
+      if (v.dead || v.driver >= 0) continue;
+      this.driveVehicle(v, null, dt);
+      if (v.dead) continue;
+      const pad = this.map.vehicles![v.pad];
+      if (this.time - v.leftAt > tuningOf(v).abandon && distXZ(v.pos, pad.pos) > 6) {
+        v.dead = true;
+        this.padReadyAt[v.pad] = this.time + 3;
+        this.events.push({ type: 'vehicleGone', id: v.id });
+      }
+    }
+    if (this.vehicles.some((v) => v.dead)) this.vehicles = this.vehicles.filter((v) => !v.dead);
+    const pads = this.map.vehicles ?? [];
+    for (let i = 0; i < pads.length; i++) {
+      if (this.time < this.padReadyAt[i] || this.vehicles.some((v) => v.pad === i)) continue;
+      if (!this.buildVehicle(i)) this.padReadyAt[i] = this.time + 1;
+    }
+  }
+
   // ------------------------------------------------------------ projectiles
 
   private launch(p: Player, kind: ProjectileKind, vel: V3, fuse = 0, alt = false): void {
@@ -1690,8 +2066,29 @@ export class World {
         hitPlayer = q;
       }
     }
+    let hitVehicle: Vehicle | null = null;
+    for (const v of this.vehicles) {
+      if (v.dead || (v.driver === pr.owner && pr.owner >= 0)) continue;
+      const h = rayVehicle(pr.pos, d, v, tHit, PROJECTILE_PAD);
+      if (h) {
+        tHit = h.t;
+        hitVehicle = v;
+        hitPlayer = null;
+      }
+    }
     const at = add(pr.pos, scale(d, Math.max(0, tHit - 0.05)));
     const k = pr.kind;
+    if (hitVehicle) {
+      // Rockets, mortar and EMP charges and stickies go off on the hull; grenades glance off.
+      if (k === 'rocket' || k === 'emp' || k === 'mortar' || k === 'sticky') {
+        this.blast(add(pr.pos, scale(d, tHit)), k, owner);
+        pr.dead = true;
+      } else {
+        pr.pos = at;
+        pr.vel = { x: -pr.vel.x * 0.25 + hitVehicle.vel.x * 0.5, y: Math.abs(pr.vel.y) * 0.4, z: -pr.vel.z * 0.25 + hitVehicle.vel.z * 0.5 };
+      }
+      return;
+    }
     if (hitPlayer) {
       if (k === 'rocket' || k === 'emp' || k === 'mortar') {
         this.blast(add(pr.pos, scale(d, tHit)), k, owner);
@@ -1799,6 +2196,15 @@ export class World {
       if (dd > b.radius) continue;
       const f = 1 - (1 - b.edge) * (dd / b.radius);
       this.damageSentry(s, b.damage * f * (kind === 'emp' ? 3 : 1), owner);
+    }
+    // Vehicles in the blast (anyone's but the thrower's side; their own wreck hurts everyone).
+    for (const v of this.vehicles) {
+      if (v.dead || (owner && v.team === owner.team && v.driver !== owner.id)) continue;
+      const dd = boxDist(pos, vehicleBox(v));
+      if (dd > b.radius) continue;
+      const f = 1 - (1 - b.edge) * (dd / b.radius);
+      const T = tuningOf(v);
+      this.damageVehicle(v, b.damage * f * (kind === 'mine' ? T.mineMult : T.blastMult) * (v.driver === owner?.id ? RULES.selfDamage : 1), owner);
     }
     // Blasts set off Tripmines nearby.
     for (const m of this.mines) if (!m.dead && dist(m.pos, pos) < b.radius * 0.8 && this.col.clear(pos, add(m.pos, scale(m.normal, 0.1)))) this.detonateMine(m);

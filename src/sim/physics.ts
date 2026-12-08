@@ -55,6 +55,8 @@ export interface Body {
   vel: V3;
   onGround: boolean;
   height: number;
+  /** Collision half-width (default RADIUS; vehicles are wider). */
+  radius?: number;
 }
 
 export function bodyBox(pos: V3, height: number, r = RADIUS): Box {
@@ -181,6 +183,7 @@ export class Collider {
     const n = Math.max(1, Math.ceil((speed * dt) / 0.15));
     const h = dt / n;
     let hitWall = false;
+    const r = body.radius ?? RADIUS;
     const wasGround = body.onGround;
     body.onGround = false;
     for (let i = 0; i < n; i++) {
@@ -188,14 +191,14 @@ export class Collider {
         const dv = body.vel[axis] * h;
         if (dv === 0) continue;
         body.pos[axis] += dv;
-        if (this.overlaps(bodyBox(body.pos, body.height))) {
+        if (this.overlaps(bodyBox(body.pos, body.height, r))) {
           // Try stepping up onto it. In the air this is a ledge catch: clipping the
           // lip of a step or crate with your feet lifts you onto it instead of
           // killing your speed against its edge.
           let stepped = false;
           const grounded = wasGround || body.onGround;
           const up = { x: body.pos.x, y: body.pos.y + STEP, z: body.pos.z };
-          if (!this.overlaps(bodyBox(up, body.height))) {
+          if (!this.overlaps(bodyBox(up, body.height, r))) {
             const g = this.groundBelow(up, STEP);
             if (g !== null && g > body.pos.y) {
               body.pos.y = g;
@@ -218,7 +221,7 @@ export class Collider {
           const g = heightAt(this.terrain, body.pos.x, body.pos.z);
           if (g > body.pos.y) {
             const rise = g - body.pos.y;
-            if (rise <= Math.abs(dv) * TERRAIN.maxSlope + 0.03 && !this.overlaps(bodyBox({ x: body.pos.x, y: g, z: body.pos.z }, body.height))) {
+            if (rise <= Math.abs(dv) * TERRAIN.maxSlope + 0.03 && !this.overlaps(bodyBox({ x: body.pos.x, y: g, z: body.pos.z }, body.height, r))) {
               body.pos.y = g;
               if (wasGround || body.onGround || body.vel.y <= 0) {
                 body.onGround = true;
@@ -234,12 +237,12 @@ export class Collider {
       }
       const dy = body.vel.y * h;
       body.pos.y += dy;
-      const hit = this.overlaps(bodyBox(body.pos, body.height));
+      const hit = this.overlaps(bodyBox(body.pos, body.height, r));
       if (hit) {
         if (dy <= 0) {
           // Land on the highest top we're overlapping.
           let top = hit.max.y;
-          const bb = bodyBox(body.pos, body.height);
+          const bb = bodyBox(body.pos, body.height, r);
           for (const m of this.near(bb)) if (boxesOverlap(bb, m) && m.max.y > top) top = m.max.y;
           body.pos.y = top;
           body.vel.y = 0;
