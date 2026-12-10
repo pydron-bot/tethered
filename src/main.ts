@@ -40,6 +40,8 @@ interface Settings {
   keepAwake: boolean;
   /** Post-processing level (high: AO + bloom; medium: bloom; low: none). */
   graphics: Quality;
+  /** Motion blur strength, 0 (off) … 1 (Medium and High graphics only). */
+  motionBlur: number;
   /** Map id picked on the menu (?map= overrides it for that visit). */
   map?: string;
   /** Role key (roles.ts) for your frame. */
@@ -49,7 +51,7 @@ interface Settings {
 }
 
 const KEY = 'tethered.settings';
-const settings: Settings = { team: 0, difficulty: 'normal', sens: 1, fov: 90, volume: 0.7, invertY: false, stickSens: 1, keepAwake: true, graphics: matchMedia('(pointer: fine)').matches ? 'high' : 'medium' };
+const settings: Settings = { team: 0, difficulty: 'normal', sens: 1, fov: 90, volume: 0.7, invertY: false, stickSens: 1, keepAwake: true, graphics: matchMedia('(pointer: fine)').matches ? 'high' : 'medium', motionBlur: 0.5 };
 let chosenGraphics = false;
 try {
   const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}');
@@ -162,6 +164,7 @@ function applySettings(): void {
   audio.setVolume(settings.volume);
   awake.enabled = settings.keepAwake;
   renderer.setQuality(QUALITIES.includes(settings.graphics) ? settings.graphics : 'high');
+  renderer.setMotionBlur(Number(settings.motionBlur) || 0);
   awake.sync();
 }
 
@@ -433,6 +436,7 @@ const inv = $('set-invert') as HTMLInputElement;
 const stick = $('set-stick') as HTMLInputElement;
 const keepAwake = $('set-awake') as HTMLInputElement;
 const gfx = $('set-gfx') as HTMLSelectElement;
+const blur = $('set-blur') as HTMLInputElement;
 diff.value = settings.difficulty;
 sens.value = String(settings.sens);
 fov.value = String(settings.fov);
@@ -441,10 +445,13 @@ inv.checked = settings.invertY;
 stick.value = String(settings.stickSens);
 keepAwake.checked = settings.keepAwake;
 gfx.value = settings.graphics;
+blur.value = String(settings.motionBlur);
 const showVals = () => {
   $('out-sens').textContent = Number(sens.value).toFixed(2);
   $('out-fov').textContent = fov.value;
   $('out-stick').textContent = Number(stick.value).toFixed(2);
+  $('out-blur').textContent = Number(blur.value) > 0 ? `${Math.round(Number(blur.value) * 100)}%` : 'off';
+  blur.disabled = gfx.value === 'low';
 };
 showVals();
 const onSet = () => {
@@ -456,11 +463,12 @@ const onSet = () => {
   settings.stickSens = Number(stick.value);
   settings.keepAwake = keepAwake.checked;
   settings.graphics = gfx.value as Quality;
+  settings.motionBlur = Number(blur.value);
   showVals();
   applySettings();
   save();
 };
-for (const el of [diff, sens, fov, vol, inv, stick, keepAwake, gfx]) el.addEventListener('input', onSet);
+for (const el of [diff, sens, fov, vol, inv, stick, keepAwake, gfx, blur]) el.addEventListener('input', onSet);
 $('btn-resume').addEventListener('click', resume);
 $('btn-quit').addEventListener('click', toMenu);
 $('btn-watch').addEventListener('click', () => startWatch());

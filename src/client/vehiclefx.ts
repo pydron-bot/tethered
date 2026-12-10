@@ -41,6 +41,11 @@ export class VehicleFx {
     this.views.clear();
   }
 
+  /** Every bike's scene root (the renderer's motion blur gives them their own motion). */
+  *roots(): Iterable<THREE.Object3D> {
+    for (const v of this.views.values()) yield v.root;
+  }
+
   /** Smoothed pose of a vehicle between ticks (for the chase camera too). */
   pose(v: Vehicle, alpha: number): { x: number; y: number; z: number; yaw: number } {
     return {

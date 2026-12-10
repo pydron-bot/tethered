@@ -1,8 +1,9 @@
 // Post-processing: the world and the viewmodel go into an HDR target, then
-// ambient occlusion (world only), bloom and a final grade (tone map, colour
-// grade, vignette). Three quality levels, picked in the menu:
-//   high   — MSAA HDR target, GTAO, bloom, grade (desktop default)
-//   medium — HDR target, bloom, grade (phones/tablets default)
+// ambient occlusion (world only), motion blur (world only), bloom and a final
+// grade (tone map, colour grade, vignette). Three quality levels, picked in the menu:
+//   high   — MSAA HDR target, GTAO, motion blur, bloom, grade (desktop default)
+//   medium — HDR target, motion blur, bloom, grade (phones/tablets default)
+// Motion blur has its own menu slider (off = the pass is skipped).
 //   low    — straight to the screen like before post existed (weak devices)
 
 import * as THREE from 'three';
@@ -12,6 +13,7 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { MotionBlurPass, WorldPass } from './motionblur.ts';
 
 export type Quality = 'high' | 'medium' | 'low';
 export const QUALITIES: Quality[] = ['high', 'medium', 'low'];
@@ -30,6 +32,12 @@ export const LOOK = {
   vignette: 0.32,
   aoRadius: 0.9,
   aoIntensity: 0.85,
+  /** Motion blur exposure in 60 Hz frames at full strength (the menu slider scales it): 1 = a 1/60 s shutter. */
+  blurShutter: 0.75,
+  /** Share of the blur that comes from turning the camera (the rest is from moving): low keeps flicks readable. */
+  blurTurn: 0.35,
+  /** Longest smear, as a fraction of the screen height. */
+  blurMax: 0.06,
 };
 
 /** Tone-mapped sRGB in → graded sRGB out (runs after OutputPass). */
@@ -84,14 +92,26 @@ class SolidGTAOPass extends GTAOPass {
     for (const o of this.hidden) o.visible = true;
     this.hidden = [];
   }
+  // Its depth/normal pass renders the scene again: don't redraw the shadow maps for it.
+  _renderOverride(renderer: THREE.WebGLRenderer, ...rest: unknown[]): void {
+    const auto = renderer.shadowMap.autoUpdate;
+    renderer.shadowMap.autoUpdate = false;
+    (GTAOPass.prototype as unknown as { _renderOverride: (...a: unknown[]) => void })._renderOverride.call(this, renderer, ...rest);
+    renderer.shadowMap.autoUpdate = auto;
+  }
 }
 
 export class Post {
   readonly quality: Quality;
   private composer: EffectComposer | null = null;
-  private worldPass!: RenderPass;
+  private worldPass!: WorldPass;
   private vmPass!: RenderPass;
   private ao: SolidGTAOPass | null = null;
+  private blur: MotionBlurPass | null = null;
+  /** Motion blur strength, 0 (off) … 1 (the menu slider). */
+  motionBlur = 0;
+  /** Roots of the things that move by themselves (frames, bikes, projectiles) for the blur. */
+  movers: () => Iterable<THREE.Object3D> = () => [];
   private bloom!: UnrealBloomPass;
   private grade!: ShaderPass;
 
@@ -109,9 +129,11 @@ export class Post {
     const target = new THREE.WebGLRenderTarget(size.x, size.y, {
       type: THREE.HalfFloatType,
       samples: quality === 'high' ? 4 : 0,
+      // Medium's motion blur reads the world's depth from here (High uses the AO pass's).
+      depthTexture: quality === 'medium' ? new THREE.DepthTexture(size.x, size.y) : undefined,
     });
     const composer = new EffectComposer(gl, target);
-    this.worldPass = new RenderPass(scene, camera);
+    this.worldPass = new WorldPass(scene, camera);
     composer.addPass(this.worldPass);
     if (quality === 'high') {
       this.ao = new SolidGTAOPass(scene, camera, size.x, size.y);
@@ -120,6 +142,10 @@ export class Post {
       this.ao.blendIntensity = LOOK.aoIntensity;
       composer.addPass(this.ao);
     }
+    const ao = this.ao;
+    this.blur = new MotionBlurPass(scene, camera, () => (ao ? ao.depthTexture : (this.worldPass.target?.depthTexture ?? null)), quality === 'high' ? 12 : 8);
+    this.blur.movers = () => this.movers();
+    composer.addPass(this.blur);
     this.vmPass = new RenderPass(vmScene, vmCam);
     this.vmPass.clear = false;
     this.vmPass.clearDepth = true;
@@ -131,6 +157,11 @@ export class Post {
     this.grade = new ShaderPass(GradeShader);
     composer.addPass(this.grade);
     this.composer = composer;
+  }
+
+  /** A camera cut (respawn, a new view): don't blur from the old picture. */
+  cut(): void {
+    this.blur?.reset();
   }
 
   /** Has its own pipeline (false = the renderer draws straight to the screen). */
@@ -148,9 +179,19 @@ export class Post {
   }
 
   /** Draw a frame; `viewmodel` = draw the first-person gun on top. */
-  render(dt: number, viewmodel: boolean): void {
+  render(dt: number, viewmodel: boolean, aimScale = 1): void {
     if (!this.composer) return;
     this.vmPass.enabled = viewmodel;
+    if (this.blur) {
+      const on = this.motionBlur > 0;
+      if (on && !this.blur.enabled) this.blur.reset();
+      this.blur.enabled = on;
+      this.blur.strength = this.motionBlur;
+      this.blur.shutter = LOOK.blurShutter;
+      this.blur.turn = LOOK.blurTurn;
+      this.blur.maxLen = LOOK.blurMax;
+      this.blur.aimScale = aimScale;
+    }
     this.bloom.strength = LOOK.bloomStrength;
     this.bloom.radius = LOOK.bloomRadius;
     this.bloom.threshold = LOOK.bloomThreshold;
@@ -166,6 +207,7 @@ export class Post {
     this.composer?.renderTarget2.dispose();
     this.composer?.dispose();
     this.ao?.dispose();
+    this.blur?.dispose();
     this.bloom?.dispose();
   }
 }

@@ -164,6 +164,10 @@ export class Renderer {
   /** Killcam: zoom towards the killer while the link is severed (0..1). */
   private killZoom = 0;
   private post: Post | null = null;
+  /** Motion blur strength 0 (off) … 1 (menu setting; needs Medium or High graphics). */
+  private blur = 0;
+  /** The last view (mode + who): a change is a camera cut for the motion blur. */
+  private viewKey = '';
   private marks: Marks;
   private sparks: Sparks;
   private waves: Shockwaves;
@@ -651,6 +655,21 @@ export class Renderer {
     this.post?.dispose();
     this.post = new Post(this.gl, this.scene, this.camera, this.vmScene, this.vmCam, q);
     this.post.setSize(this.size.w, this.size.h);
+    this.post.motionBlur = this.blur;
+    this.post.movers = () => this.movers();
+  }
+
+  /** Motion blur strength, 0 (off) … 1. */
+  setMotionBlur(s: number): void {
+    this.blur = Math.max(0, Math.min(1, s));
+    if (this.post) this.post.motionBlur = this.blur;
+  }
+
+  /** What moves by itself (frames, bikes, projectiles): the motion blur tracks each one's own motion. */
+  private *movers(): Iterable<THREE.Object3D> {
+    for (const f of this.frames) if (f) yield f.root;
+    yield* this.vehicleFx.roots();
+    yield* this.projMeshes.values();
   }
 
   resize(w: number, h: number): void {
@@ -1622,7 +1641,10 @@ export class Renderer {
     const gun = !!me && me.alive && me.vehicle < 0 && !(me.weapon === W.Rail && me.ads > 0.6);
     if (gun) this.updateViewmodel(me!, dt);
     if (this.post?.active) {
-      this.post.render(dt, gun);
+      const key = `${view.mode}:${view.id}`;
+      if (key !== this.viewKey) this.post.cut();
+      this.viewKey = key;
+      this.post.render(dt, gun, this.aimScale);
       return;
     }
     this.gl.clear();
