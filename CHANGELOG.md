@@ -7,6 +7,13 @@ that the top entry matches `package.json`.
 
 Entry format: `## x.y.z — YYYY-MM-DD — Title`, then `- ` bullet lines (plain text, `**bold**` allowed).
 
+## 0.25.0 — 2026-12-10 — Motion blur
+
+- **Motion blur.** The world now smears as you run, dodge and turn: walls rushing past at your side streak, the distance stays crisp. It sells the speed without getting in the way.
+- **Built for aiming.** Your gun never blurs. Turning blurs much less than moving, and anything you keep in your sights stays sharp, so an enemy you track while you flick or circle-strafe doesn't smear. Enemies, bikes, APCs and rockets blur by their own motion, not just yours.
+- New **Motion blur** slider in the menu settings (off to 100%, default 50%). It needs **Medium** or **High** graphics.
+- High graphics runs a little faster: its ambient occlusion no longer redraws the shadows a second time each frame.
+
 ## 0.24.0 — 2026-12-08 — Vehicles: the Bastion APC
 
 - **New vehicle: the Bastion APC** on Tailings Basin, one per side, parked in each base yard by the gate. A six-wheeled armoured carrier with **two seats**: the first one in drives, the second mans the roof gun. Same keys as the Runner: **E** (controller **X**) to get in and out.
