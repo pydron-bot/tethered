@@ -130,7 +130,8 @@ export class Post {
       type: THREE.HalfFloatType,
       samples: quality === 'high' ? 4 : 0,
       // Medium's motion blur reads the world's depth from here (High uses the AO pass's).
-      depthTexture: quality === 'medium' ? new THREE.DepthTexture(size.x, size.y) : undefined,
+      // Leave the key out on High: an explicit undefined breaks three's null default.
+      ...(quality === 'medium' ? { depthTexture: new THREE.DepthTexture(size.x, size.y) } : {}),
     });
     const composer = new EffectComposer(gl, target);
     this.worldPass = new WorldPass(scene, camera);
