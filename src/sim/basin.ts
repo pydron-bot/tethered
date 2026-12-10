@@ -216,6 +216,10 @@ export function tailingsBasin(): GameMap {
     vehicles.push({ kind: 'bike', team: 1, pos: { x: 130.5, y: B, z }, yaw });
     vehicles.push({ kind: 'bike', team: 0, pos: { x: -130.5, y: B, z }, yaw });
   }
+  // A Bastion APC per side, parked deep in the yard on the gate's lane (south of the
+  // cover slab), nose to the gate.
+  vehicles.push({ kind: 'apc', team: 1, pos: { x: 138.5, y: B, z: -5 }, yaw: Math.PI / 2 });
+  vehicles.push({ kind: 'apc', team: 0, pos: { x: -138.5, y: B, z: -5 }, yaw: -Math.PI / 2 });
 
   return { id: 'basin', name: 'Tailings Basin', boxes, spawns, pads: [], pickups, killY: -30, roamX: 110, lamps, teamSize: 8, scoreLimit: 100, terrain, vehicles };
 }

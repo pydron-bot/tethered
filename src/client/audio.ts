@@ -173,7 +173,7 @@ export class Audio {
         case 'explode': {
           const o = this.out(e.pos, 1.2);
           if (!o) break;
-          if (e.kind === 'wreck') {
+          if (e.kind === 'wreck' || e.kind === 'bigwreck') {
             // A vehicle going up: a deep boom, then rattling debris.
             this.hiss(o, 'lowpass', 1200, 60, 1.8, 1.8);
             this.tone(o, 'sine', 55, 22, 1.2, 1.6);
@@ -313,8 +313,32 @@ export class Audio {
         case 'vehicleHit': {
           const v = world.vehicles.find((x) => x.id === e.id);
           if (!v || e.attacker < 0) break;
-          const o = this.out(v.driver === me ? null : v.pos, v.driver === me ? 0.35 : 0.25);
-          if (o) this.tone(o, 'triangle', 1800 + Math.random() * 600, 900, 0.08, 0.5);
+          const inside = v.driver === me || v.gunner === me;
+          const o = this.out(inside ? null : v.pos, inside ? 0.35 : 0.25);
+          if (o) {
+            if (v.kind === 'apc') this.tone(o, 'triangle', 700 + Math.random() * 300, 300, 0.12, 0.6);
+            else this.tone(o, 'triangle', 1800 + Math.random() * 600, 900, 0.08, 0.5);
+          }
+          break;
+        }
+        case 'vehicleShot': {
+          // The autocannon: a hard, heavy thump.
+          const o = this.out(e.p === me ? null : e.from, e.p === me ? 0.55 : 0.8);
+          if (o) {
+            this.tone(o, 'square', 160, 55, 0.12, 0.7);
+            this.hiss(o, 'lowpass', 3000, 400, 0.18, 0.7);
+          }
+          break;
+        }
+        case 'deploy': {
+          // Stabilisers: hydraulic hiss and a clunk (rising when it deploys, falling when it packs up).
+          const v = world.vehicleById(e.id);
+          if (!v) break;
+          const o = this.out(v.driver === me ? null : v.pos, 0.6);
+          if (o) {
+            this.hiss(o, 'bandpass', e.on ? 600 : 1500, e.on ? 1500 : 600, 0.7, 0.5, 3);
+            this.tone(o, 'sine', e.on ? 70 : 110, e.on ? 45 : 70, 0.3, 0.8);
+          }
           break;
         }
         case 'sentryDown': {
@@ -604,7 +628,7 @@ export class Audio {
       filter.connect(gain).connect(pan).connect(this.master);
       this.engines.push({ gain, oscs, filter, pan });
     }
-    const mine = on ? (world.vehicles.find((v) => v.driver === me) ?? null) : null;
+    const mine = on ? (world.vehicles.find((v) => v.driver === me || v.gunner === me) ?? null) : null;
     let other = null;
     let otherD = 70;
     for (const v of on ? world.vehicles : []) {
@@ -623,7 +647,8 @@ export class Audio {
         return;
       }
       const sp = Math.hypot(v.vel.x, v.vel.z) / 25;
-      const f = 42 + sp * 70 + Math.max(0, v.throttle) * 8;
+      // The Bastion: a deeper diesel growl (and it idles even while parked crewed).
+      const f = v.kind === 'apc' ? 26 + sp * 55 + Math.max(0, v.throttle) * 6 : 42 + sp * 70 + Math.max(0, v.throttle) * 8;
       e.oscs[0].frequency.setTargetAtTime(f, t, 0.08);
       e.oscs[1].frequency.setTargetAtTime(f * 2.01, t, 0.08);
       e.oscs[2].frequency.setTargetAtTime(f * 0.5, t, 0.08);

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { MAPS, type GameMap } from '../src/sim/map.ts';
 import { mapToJSON, parseMap } from '../src/sim/mapio.ts';
 import { box } from '../src/sim/math.ts';
-import { VEHICLES } from '../src/sim/vehicles.ts';
+import { vehicleBox, VEHICLES } from '../src/sim/vehicles.ts';
 import { W } from '../src/sim/weapons.ts';
 import { idleInput, World, type GameEvent, type Input } from '../src/sim/world.ts';
 import { Match } from '../src/sim/match.ts';
@@ -37,11 +37,12 @@ function setup(map = garage()) {
 }
 
 describe('vehicles', () => {
-  it('Tailings Basin builds four Runner bikes per side', () => {
+  it('Tailings Basin builds four Runner bikes and a Bastion per side', () => {
     const w = new World(MAPS.basin(), { seed: 1 });
-    expect(w.vehicles.length).toBe(8);
-    expect(w.vehicles.filter((v) => v.team === 0).length).toBe(4);
-    for (const v of w.vehicles) expect(v.health).toBe(B.health);
+    expect(w.vehicles.filter((v) => v.kind === 'bike').length).toBe(8);
+    expect(w.vehicles.filter((v) => v.kind === 'bike' && v.team === 0).length).toBe(4);
+    expect(w.vehicles.filter((v) => v.kind === 'apc').map((v) => v.team).sort()).toEqual([0, 1]);
+    for (const v of w.vehicles) expect(v.health).toBe(VEHICLES[v.kind].health);
   });
 
   it('Basin bike pads sit clear of the spawn points and of every box', () => {
@@ -50,7 +51,10 @@ describe('vehicles', () => {
     for (const pad of map.vehicles!) {
       for (const team of map.spawns) for (const sp of team) expect(Math.hypot(sp.pos.x - pad.pos.x, sp.pos.z - pad.pos.z)).toBeGreaterThan(3);
     }
-    for (const v of w.vehicles) expect(w.col.overlaps({ min: { x: v.pos.x - 0.7, y: v.pos.y + 0.05, z: v.pos.z - 1.3 }, max: { x: v.pos.x + 0.7, y: v.pos.y + 1, z: v.pos.z + 1.3 } })).toBeNull();
+    for (const v of w.vehicles) {
+      const b = vehicleBox(v);
+      expect(w.col.overlaps({ min: { ...b.min, y: v.pos.y + 0.35 }, max: { ...b.max, y: v.pos.y + 1 } })).toBeNull();
+    }
   });
 
   it('E gets on a bike in reach, and the rider cannot shoot', () => {

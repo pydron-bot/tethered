@@ -6,6 +6,7 @@
 import type { AssaultDef, ObjectiveKind, TurretDef } from './assault.ts';
 import type { BoxKind, GameMap, JumpPad, MapBox, PickupDef, PickupKind, SpawnPoint } from './map.ts';
 import type { Box, V3 } from './math.ts';
+import type { VehicleKind } from './vehicles.ts';
 import type { Terrain } from './terrain.ts';
 
 // Record<Kind, true> makes the compiler insist every kind is listed (and no extras).
@@ -207,10 +208,10 @@ export function parseMap(input: unknown): GameMap {
     map.vehicles = arr(v.vehicles, 'vehicles', MAX_ITEMS, true).map((raw, i) => {
       const p = `vehicles[${i}]`;
       if (!isObj(raw)) throw new MapFormatError(p, 'expected {kind, team, pos, yaw}');
-      if (raw.kind !== 'bike') throw new MapFormatError(`${p}.kind`, 'unknown kind (one of bike)');
+      if (raw.kind !== 'bike' && raw.kind !== 'apc') throw new MapFormatError(`${p}.kind`, 'unknown kind (one of bike, apc)');
       const team = num(raw.team, `${p}.team`, -1);
       if (team !== -1 && team !== 0 && team !== 1) throw new MapFormatError(`${p}.team`, 'expected -1 (neutral), 0 or 1');
-      return { kind: 'bike' as const, team, pos: vec(raw.pos, `${p}.pos`), yaw: num(raw.yaw, `${p}.yaw`, 0) };
+      return { kind: raw.kind as VehicleKind, team, pos: vec(raw.pos, `${p}.pos`), yaw: num(raw.yaw, `${p}.yaw`, 0) };
     });
   }
   return map;

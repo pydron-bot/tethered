@@ -347,6 +347,12 @@ over the grey-box stand-ins (still the fallback, and `?art=box`).
 Next: Derek plays it; tune feel (movement speeds, damage, bot difficulty);
 then Milestone 2 (one base with an objective chain, roles, squads).
 
+## Vehicles: the Bastion APC (2026-12-08, v0.24.0)
+
+The second vehicle and the first Planetside-style spawn: one per side on Tailings Basin. Two seats: driver and roof gunner. 15 m/s (54 km/h), 1400 health; small arms do 35 %, blasts 130 %, Tripmines 220 %. The crew is enclosed and can't be hit; the hull takes it. The gun is a hitscan twin autocannon, 16 damage at about 7 shots/s, ×3 against vehicles. It heats up and overheats after ~3.7 s of fire and cools for ~2 s. Stopped, the driver deploys it: it can't move, takes 1.8× damage, and becomes a spawn point for its side (humans always, bots half the time) unless an enemy is within 14 m. Wrecked, it throws both crew out (blast radius 8 m).
+
+Bots: a driver takes it to a spot 40 % of the way to the enemy's spawns and deploys there. It waits a few seconds for a gunner first, and nearby teammates climb into the gun seat. Roaming bots go after the enemy's deployed carrier. 5-minute Basin matches: both sides deploy at x ±38 about 15 s in, and a carrier falls and is redeployed every few minutes. Batches: even, ~20 kills/min, Coil Pistol share down to ~16 %.
+
 ## Vehicles: the Runner (2026-12-08, v0.22.0)
 
 First vehicle, on Tailings Basin (four per side in the base yards). A one-seat hover bike: 25 m/s (90 km/h) top speed, steers where you look (Halo-style: W throttle, S brake/reverse), E to get on/off (E is still alt-fire when no vehicle is in reach). No gun; the rider sits exposed and can be shot, and the bike takes bullets at 55%, blasts at 160%, Tripmines at 300%. It runs enemy frames down above 9 m/s (roadkill), hurts itself crashing into walls, and wrecks in a blast. Abandoned 40 s away from its pad, it's recalled; the pad rebuilds lost bikes after 20 s.
