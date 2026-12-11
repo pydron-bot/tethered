@@ -71,11 +71,14 @@ export class Hud {
   private hit: HTMLElement;
   private cross: HTMLElement;
   private scoreL: HTMLElement;
+  private scoreLNum!: HTMLElement;
   private scoreR: HTMLElement;
+  private scoreRNum!: HTMLElement;
   private timer: HTMLElement;
   private feed: HTMLElement;
   private hpNum: HTMLElement;
   private hpBar: HTMLElement;
+  private hpRow: HTMLElement;
   private arNum: HTMLElement;
   private arBar: HTMLElement;
   private shRow: HTMLElement;
@@ -84,6 +87,7 @@ export class Hud {
   private wAmmo: HTMLElement;
   private wAlt: HTMLElement;
   private slots: HTMLElement[] = [];
+  private slotNums: HTMLElement[] = [];
   private wNade: HTMLElement;
   private wAbility: HTMLElement;
   /** Vehicles: the ride prompt, or the bike's health and speed while riding. */
@@ -101,7 +105,33 @@ export class Hud {
   project: ((p: V3) => { x: number; y: number } | null) | null = null;
   private noise: HTMLCanvasElement;
   private noiseCtx: CanvasRenderingContext2D;
-  private noiseImg: ImageData;
+  private noiseTile: HTMLCanvasElement;
+  // Dirty-check caches so untouched DOM nodes aren't rewritten every frame.
+  private lastScore0 = -1;
+  private lastScore1 = -1;
+  private lastTimer = '';
+  private lastTimerTitle = '';
+  private lastHp = -1;
+  private lastAr = -1;
+  private lastSh = -1;
+  private lastWName = '';
+  private lastWAmmo = '';
+  private lastWAlt = '';
+  private lastWNade = '';
+  private lastWAbility = '';
+  private lastWAbilityShow = true;
+  private lastVPanel = '';
+  private lastVPanelShow = false;
+  private lastCenter = '';
+  private lastObjHtml = '';
+  private lastObjLabel = '';
+  private lastBoardHtml = '';
+  private lastBlind = '';
+  private lastScope = '';
+  private lastStatic = '';
+  private lastSlotAmmo: string[] = [];
+  private lastSlotActive = -1;
+  private lastSlotOwned: boolean[] = [];
   private hitT = 0;
   /** Directional damage arcs: they keep pointing at whoever hit you as you turn. */
   private arcs: { el: HTMLElement; from: number; x: number; z: number; t: number }[] = [];
@@ -121,7 +151,19 @@ export class Hud {
     this.noise.height = 108;
     root.appendChild(this.noise);
     this.noiseCtx = this.noise.getContext('2d')!;
-    this.noiseImg = this.noiseCtx.createImageData(192, 108);
+    // Pre-bake a 2×2 tile of static noise once instead of running 20,736 Math.random() calls per damage frame.
+    this.noiseTile = document.createElement('canvas');
+    this.noiseTile.width = 384;
+    this.noiseTile.height = 216;
+    const tctx = this.noiseTile.getContext('2d')!;
+    const img = tctx.createImageData(384, 216);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const v = (Math.random() * 255) | 0;
+      d[i] = d[i + 1] = d[i + 2] = v;
+      d[i + 3] = 255;
+    }
+    tctx.putImageData(img, 0, 0);
     h('div', 'scanlines', root);
     // Rail Rifle optics, and the Overload white-out (over everything but the static).
     this.scope = h('div', 'scope', root);
@@ -134,8 +176,12 @@ export class Hud {
 
     const top = h('div', 'topbar', root);
     this.scoreL = h('div', 'score union', top);
+    h('span', '', this.scoreL, TEAM_NAMES[0]);
+    this.scoreLNum = h('b', '', this.scoreL, '0');
     this.timer = h('div', 'timer', top);
     this.scoreR = h('div', 'score company', top);
+    this.scoreRNum = h('b', '', this.scoreR, '0');
+    h('span', '', this.scoreR, TEAM_NAMES[1]);
     this.obj = h('div', 'objective hidden', root);
     this.objMarker = h('div', 'obj-marker hidden', root);
     this.feed = h('div', 'killfeed', root);
@@ -156,6 +202,7 @@ export class Hud {
     this.arNum = ar.num;
     this.arBar = ar.fill;
     const hp = row('INTEGRITY', 'health');
+    this.hpRow = hp.r;
     this.hpNum = hp.num;
     this.hpBar = hp.fill;
 
@@ -164,7 +211,13 @@ export class Hud {
     this.wAmmo = h('div', 'wammo', wp);
     this.wAlt = h('div', 'walt', wp);
     const slots = h('div', 'slots', wp);
-    WEAPONS.forEach((w, i) => this.slots.push(h('div', 'slot', slots, `<b>${i + 1}</b> ${w.short}<i></i>`)));
+    WEAPONS.forEach((w, i) => {
+      const el = h('div', 'slot', slots, `<b>${i + 1}</b> ${w.short}<i></i>`);
+      this.slots.push(el);
+      this.slotNums.push(el.querySelector('i')!);
+      this.lastSlotAmmo.push('');
+      this.lastSlotOwned.push(false);
+    });
     this.wNade = h('div', 'wnade', wp);
     this.wAbility = h('div', 'wability', wp);
 
@@ -182,6 +235,13 @@ export class Hud {
     this.streak = 0;
     this.killedBy = '';
     this.center.innerHTML = '';
+    this.lastCenter = '';
+    this.lastObjHtml = '';
+    this.lastObjLabel = '';
+    this.lastBoardHtml = '';
+    this.lastVPanel = '';
+    this.lastScore0 = -1;
+    this.lastScore1 = -1;
     this.dmgArcs.innerHTML = '';
     this.arcs = [];
   }
@@ -287,13 +347,27 @@ export class Hud {
   }
 
   update(world: World, me: Player | null, dt: number, scoreboard: boolean): void {
-    // Top bar.
+    // Top bar (dirty-checked).
     const s = world.score;
-    this.scoreL.innerHTML = `<span>${TEAM_NAMES[0]}</span><b>${s[0]}</b>`;
-    this.scoreR.innerHTML = `<b>${s[1]}</b><span>${TEAM_NAMES[1]}</span>`;
+    if (s[0] !== this.lastScore0) {
+      this.lastScore0 = s[0];
+      this.scoreLNum.textContent = String(s[0]);
+    }
+    if (s[1] !== this.lastScore1) {
+      this.lastScore1 = s[1];
+      this.scoreRNum.textContent = String(s[1]);
+    }
     const t = Math.ceil(world.timeLeft());
-    this.timer.textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
-    this.timer.title = world.assault ? 'Attackers\' clock' : `First to ${world.settings.scoreLimit}`;
+    const tStr = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+    if (tStr !== this.lastTimer) {
+      this.lastTimer = tStr;
+      this.timer.textContent = tStr;
+    }
+    const tTitle = world.assault ? "Attackers' clock" : `First to ${world.settings.scoreLimit}`;
+    if (tTitle !== this.lastTimerTitle) {
+      this.lastTimerTitle = tTitle;
+      this.timer.title = tTitle;
+    }
     this.updateObjective(world, me);
 
     this.hitT -= dt;
@@ -307,48 +381,89 @@ export class Hud {
     if (me) {
       this.root.classList.toggle('scrambled', me.scrambleT > 0);
       if (me.alive) {
-        this.center.innerHTML = '';
-        this.hpNum.textContent = String(Math.max(0, Math.ceil(me.health)));
-        this.hpBar.style.width = `${Math.max(0, me.health)}%`;
-        this.hpBar.parentElement!.parentElement!.classList.toggle('low', me.health <= 35);
-        this.arNum.textContent = String(Math.ceil(me.armour));
-        this.arBar.style.width = `${me.armour}%`;
-        this.shRow.style.display = me.shield > 0 ? '' : 'none';
-        this.shBar.style.width = `${me.shield}%`;
+        if (this.lastCenter !== '') {
+          this.lastCenter = '';
+          this.center.innerHTML = '';
+        }
+        const hpVal = Math.max(0, Math.ceil(me.health));
+        if (hpVal !== this.lastHp) {
+          this.lastHp = hpVal;
+          this.hpNum.textContent = String(hpVal);
+          this.hpBar.style.width = `${Math.max(0, me.health)}%`;
+          this.hpRow.classList.toggle('low', me.health <= 35);
+        }
+        const arVal = Math.ceil(me.armour);
+        if (arVal !== this.lastAr) {
+          this.lastAr = arVal;
+          this.arNum.textContent = String(arVal);
+          this.arBar.style.width = `${me.armour}%`;
+        }
+        const shVal = Math.ceil(me.shield);
+        if (shVal !== this.lastSh) {
+          this.lastSh = shVal;
+          this.shRow.style.display = me.shield > 0 ? '' : 'none';
+          this.shBar.style.width = `${me.shield}%`;
+        }
         const wd = WEAPONS[me.weapon];
-        this.wName.textContent = wd.name.toUpperCase();
-        this.wAmmo.textContent = me.weapon === W.Blade ? '∞' : me.weapon === W.Pistol ? `${me.ammo[W.Pistol]}/${PISTOL.mag}` : String(me.ammo[me.weapon]);
-        if (me.weapon === W.Carbine) this.wAlt.textContent = me.empT > 0 ? `EMP ${me.empT.toFixed(1)}s` : me.ammo[W.Carbine] >= CARBINE.emp.cost ? 'EMP READY' : 'EMP —';
-        else if (me.weapon === W.Scatter) this.wAlt.textContent = 'ALT: BREACH SLUG';
-        else if (me.weapon === W.Pistol) this.wAlt.textContent = me.reloadT > 0 ? 'RELOADING…' : 'ALT: FAN FIRE · R RELOAD';
-        else if (me.weapon === W.Blade) this.wAlt.textContent = me.lungeCd > 0 ? `LUNGE ${me.lungeCd.toFixed(1)}s` : 'ALT: LUNGE · BACKSTAB KILLS';
+        const wn = wd.name.toUpperCase();
+        if (wn !== this.lastWName) {
+          this.lastWName = wn;
+          this.wName.textContent = wn;
+        }
+        const wa = me.weapon === W.Blade ? '∞' : me.weapon === W.Pistol ? `${me.ammo[W.Pistol]}/${PISTOL.mag}` : String(me.ammo[me.weapon]);
+        if (wa !== this.lastWAmmo) {
+          this.lastWAmmo = wa;
+          this.wAmmo.textContent = wa;
+        }
+        let walt: string;
+        if (me.weapon === W.Carbine) walt = me.empT > 0 ? `EMP ${me.empT.toFixed(1)}s` : me.ammo[W.Carbine] >= CARBINE.emp.cost ? 'EMP READY' : 'EMP —';
+        else if (me.weapon === W.Scatter) walt = 'ALT: BREACH SLUG';
+        else if (me.weapon === W.Pistol) walt = me.reloadT > 0 ? 'RELOADING…' : 'ALT: FAN FIRE · R RELOAD';
+        else if (me.weapon === W.Blade) walt = me.lungeCd > 0 ? `LUNGE ${me.lungeCd.toFixed(1)}s` : 'ALT: LUNGE · BACKSTAB KILLS';
         else if (me.weapon === W.Smg)
-          this.wAlt.textContent = me.ricochetT > 0 ? `RICOCHET ${me.ricochetT.toFixed(1)}s` : me.ricochetCd > 0 ? `RICOCHET ${me.ricochetCd.toFixed(1)}s` : me.ammo[W.Smg] >= SMG.ricochet.cost ? 'ALT: RICOCHET DARTS' : 'RICOCHET —';
+          walt = me.ricochetT > 0 ? `RICOCHET ${me.ricochetT.toFixed(1)}s` : me.ricochetCd > 0 ? `RICOCHET ${me.ricochetCd.toFixed(1)}s` : me.ammo[W.Smg] >= SMG.ricochet.cost ? 'ALT: RICOCHET DARTS' : 'RICOCHET —';
         else if (me.weapon === W.Rail) {
           const n = Math.round(me.railCharge * 8);
-          this.wAlt.textContent = me.railCharge > 0 ? `CHARGE ${'▮'.repeat(n)}${'▯'.repeat(8 - n)}${me.railCharge >= 1 ? ' FULL' : ''}` : this.pad ? 'HOLD RT TO CHARGE · LT OPTICS' : 'HOLD FIRE TO CHARGE · ALT/RMB OPTICS';
+          walt = me.railCharge > 0 ? `CHARGE ${'▮'.repeat(n)}${'▯'.repeat(8 - n)}${me.railCharge >= 1 ? ' FULL' : ''}` : this.pad ? 'HOLD RT TO CHARGE · LT OPTICS' : 'HOLD FIRE TO CHARGE · ALT/RMB OPTICS';
         } else if (me.weapon === W.Mortar) {
           const out = world.projectiles.some((pr) => pr.kind === 'sticky' && pr.owner === me.id);
-          this.wAlt.textContent = out ? 'ALT: DETONATE STICKY' : me.ammo[W.Mortar] >= MORTAR.sticky.cost ? 'ALT: STICKY CHARGE' : 'STICKY —';
-        } else this.wAlt.textContent = me.load > 0 ? `LOADED ${'▮'.repeat(me.load)}${'▯'.repeat(3 - me.load)}` : 'ALT: HOLD TO LOAD';
+          walt = out ? 'ALT: DETONATE STICKY' : me.ammo[W.Mortar] >= MORTAR.sticky.cost ? 'ALT: STICKY CHARGE' : 'STICKY —';
+        } else walt = me.load > 0 ? `LOADED ${'▮'.repeat(me.load)}${'▯'.repeat(3 - me.load)}` : 'ALT: HOLD TO LOAD';
+        if (walt !== this.lastWAlt) {
+          this.lastWAlt = walt;
+          this.wAlt.textContent = walt;
+        }
         // Throwable: kind, count, and the fuse while cooking.
         const [throwKey, altKey] = this.pad ? ['LB', '▼'] : ['G', 'B'];
-        if (me.nade < 0 || me.nades <= 0) this.wNade.textContent = `${throwKey} —`;
+        let wnade: string;
+        if (me.nade < 0 || me.nades <= 0) wnade = `${throwKey} —`;
         else {
           const t = THROWABLES[me.nade];
           const fuse = me.nade === T.Shard ? THROW.shard.fuse : me.nade === T.Overload ? THROW.overload.fuse : 0;
           const cook = me.cookT >= 0 && fuse > 0 ? ` · FUSE ${Math.max(0, fuse - me.cookT).toFixed(1)}s` : '';
-          this.wNade.textContent = `${throwKey} ${t.short} ×${me.nades} · ${altKey} ${NADE_ALT[me.nade]}${cook}`;
+          wnade = `${throwKey} ${t.short} ×${me.nades} · ${altKey} ${NADE_ALT[me.nade]}${cook}`;
           this.wNade.classList.toggle('cooking', me.cookT >= 0);
+        }
+        if (wnade !== this.lastWNade) {
+          this.lastWNade = wnade;
+          this.wNade.textContent = wnade;
         }
         // Role ability (F).
         const role = world.settings.roles ? ROLES[me.role] : null;
-        this.wAbility.style.display = role ? '' : 'none';
+        const showAb = !!role;
+        if (showAb !== this.lastWAbilityShow) {
+          this.lastWAbilityShow = showAb;
+          this.wAbility.style.display = showAb ? '' : 'none';
+        }
         if (role) {
           const name = role.abilityName.toUpperCase();
           const ready = me.abilityCd <= 0;
-          this.wAbility.textContent =
+          const abText =
             me.cloakT > 0 ? `CLOAKED ${me.cloakT.toFixed(1)}s · ${this.pad ? 'Y' : 'F'} DROP` : ready ? `${this.pad ? 'Y' : 'F'} ${name} READY` : `${name} ${Math.ceil(me.abilityCd)}s`;
+          if (abText !== this.lastWAbility) {
+            this.lastWAbility = abText;
+            this.wAbility.textContent = abText;
+          }
           this.wAbility.classList.toggle('ready', ready || me.cloakT > 0);
         }
         this.root.classList.toggle('cloaked', me.cloakT > 0);
@@ -372,14 +487,31 @@ export class Hud {
             extra = ride.overheated ? '<span class="vheat hot">OVERHEAT</span>' : `GUN <span class="vheat${ride.heat > 0.7 ? ' hot' : ''}">${'▮'.repeat(heat)}${'▯'.repeat(10 - heat)}</span>`;
           } else if (ride.deployed) extra = `<span class="vdep">DEPLOYED · SPAWN POINT</span> · <i>${fk}</i> PACK UP`;
           else if (T.deploys) extra += Math.hypot(ride.vel.x, ride.vel.z) < 1.5 ? ` · <i>${fk}</i> DEPLOY` : ' · STOP TO DEPLOY';
-          this.vPanel.innerHTML = `<b>${T.name.toUpperCase()}${T.gun ? (gunning ? ' GUNNER' : ' DRIVER') : ''}</b> <span class="vhp${hp < 0.3 ? ' low' : ''}">${'▮'.repeat(bars)}${'▯'.repeat(10 - bars)}</span> ${extra} · <i>${key}</i> GET OFF`;
-          this.vPanel.style.display = 'block';
+          const vhtml = `<b>${T.name.toUpperCase()}${T.gun ? (gunning ? ' GUNNER' : ' DRIVER') : ''}</b> <span class="vhp${hp < 0.3 ? ' low' : ''}">${'▮'.repeat(bars)}${'▯'.repeat(10 - bars)}</span> ${extra} · <i>${key}</i> GET OFF`;
+          if (vhtml !== this.lastVPanel) {
+            this.lastVPanel = vhtml;
+            this.vPanel.innerHTML = vhtml;
+          }
+          if (!this.lastVPanelShow) {
+            this.lastVPanelShow = true;
+            this.vPanel.style.display = 'block';
+          }
         } else if (near) {
           const seat = world.freeSeat(near, me);
           const verb = near.kind === 'apc' ? (seat === 1 ? 'MAN THE GUN ON' : 'DRIVE') : 'RIDE';
-          this.vPanel.innerHTML = `<i>${key}</i> ${verb} ${VEHICLES[near.kind].name.toUpperCase()}${near.team !== me.team && near.team >= 0 ? ' (ENEMY)' : ''}`;
-          this.vPanel.style.display = 'block';
-        } else this.vPanel.style.display = 'none';
+          const vhtml = `<i>${key}</i> ${verb} ${VEHICLES[near.kind].name.toUpperCase()}${near.team !== me.team && near.team >= 0 ? ' (ENEMY)' : ''}`;
+          if (vhtml !== this.lastVPanel) {
+            this.lastVPanel = vhtml;
+            this.vPanel.innerHTML = vhtml;
+          }
+          if (!this.lastVPanelShow) {
+            this.lastVPanelShow = true;
+            this.vPanel.style.display = 'block';
+          }
+        } else if (this.lastVPanelShow) {
+          this.lastVPanelShow = false;
+          this.vPanel.style.display = 'none';
+        }
         // Blade: the crosshair lights up in reach, red when the spine is exposed to a lunge.
         const inReach = me.weapon === W.Blade ? world.meleeTarget(me, BLADE.range) : null;
         const lungeAt = me.weapon === W.Blade && !inReach && me.lungeCd <= 0 ? world.meleeTarget(me, BLADE.lunge.range + BLADE.lunge.speed * BLADE.lunge.time) : null;
@@ -387,27 +519,49 @@ export class Hud {
         this.cross.classList.toggle('reach', !!tgt);
         this.cross.classList.toggle('ads', me.ads > 0.5);
         this.cross.classList.toggle('spine', !!tgt && me.lungeCd <= 0 && world.behind(me, tgt));
-        this.slots.forEach((el, i) => {
-          el.classList.toggle('active', i === me.weapon);
-          el.classList.toggle('none', !me.has[i]);
-          el.querySelector('i')!.textContent = me.has[i] && i !== W.Blade ? String(me.ammo[i]) : '';
-        });
+        for (let i = 0; i < this.slots.length; i++) {
+          const el = this.slots[i];
+          if (this.lastSlotActive !== me.weapon) el.classList.toggle('active', i === me.weapon);
+          const owned = me.has[i];
+          if (this.lastSlotOwned[i] !== owned) {
+            this.lastSlotOwned[i] = owned;
+            el.classList.toggle('none', !owned);
+          }
+          const numStr = owned && i !== W.Blade ? String(me.ammo[i]) : '';
+          if (this.lastSlotAmmo[i] !== numStr) {
+            this.lastSlotAmmo[i] = numStr;
+            this.slotNums[i].textContent = numStr;
+          }
+        }
+        this.lastSlotActive = me.weapon;
         if (me.health < 40) staticLevel += ((40 - me.health) / 40) * 0.28;
         if (me.scrambleT > 0) staticLevel += 0.45;
         // Overload: optics white out, then fill with static; the HUD drops out while it's bad.
-        this.blind.style.opacity = String(Math.min(1, me.blindT / 1.2));
+        const blindStr = String(Math.min(1, me.blindT / 1.2));
+        if (blindStr !== this.lastBlind) {
+          this.lastBlind = blindStr;
+          this.blind.style.opacity = blindStr;
+        }
         this.root.classList.toggle('blinded', me.blindT > 0.5);
         if (me.blindT > 0) staticLevel += Math.min(0.5, me.blindT * 0.3);
-        this.scope.style.opacity = me.weapon === W.Rail ? String(Math.max(0, me.ads * 2 - 1)) : '0';
+        const scopeStr = me.weapon === W.Rail ? String(Math.max(0, me.ads * 2 - 1)) : '0';
+        if (scopeStr !== this.lastScope) {
+          this.lastScope = scopeStr;
+          this.scope.style.opacity = scopeStr;
+        }
         this.root.classList.remove('dead');
       } else if (world.assault?.phase === 'intermission' || (world.assault && world.over)) {
         // Between rounds: the swap, not a death.
         this.root.classList.remove('dead');
         const a = world.assault;
         const last = a.results[a.results.length - 1];
-        this.center.innerHTML = world.over
+        const html = world.over
           ? ''
           : `<div class="round-over">ROUND ${a.round + 1} OVER</div><div class="by">${last ? roundLine(a, last) : ''}</div><div class="retether">SIDES SWAP · RE-TETHERING IN ${Math.max(0, a.phaseEnd - world.time).toFixed(0)}</div>`;
+        if (html !== this.lastCenter) {
+          this.lastCenter = html;
+          this.center.innerHTML = html;
+        }
       } else {
         this.root.classList.add('dead');
         const left = Math.max(0, me.respawnAt - world.time);
@@ -415,7 +569,11 @@ export class Hud {
         const pickRole = world.settings.roles
           ? `<div class="rolepick">${ROLES.map((r, i) => `<span class="${me.nextRole === i ? 'on' : ''}">${this.pad ? '' : `<b>${i + 1}</b> `}${r.name.toUpperCase()}</span>`).join('')}${this.pad ? '<span class="pad-hint"><b>◀ ▶</b> ROLE</span>' : ''}</div>`
           : '';
-        this.center.innerHTML = `<div class="severed">LINK SEVERED</div><div class="by">${this.killedBy}</div><div class="retether">RE-TETHERING… ${left.toFixed(1)}</div>${pickRole}`;
+        const html = `<div class="severed">LINK SEVERED</div><div class="by">${this.killedBy}</div><div class="retether">RE-TETHERING… ${left.toFixed(1)}</div>${pickRole}`;
+        if (html !== this.lastCenter) {
+          this.lastCenter = html;
+          this.center.innerHTML = html;
+        }
         this.root.classList.remove('cloaked');
         staticLevel += 0.25 + 0.4 * Math.max(0, left / RULES.respawnTime - 0.5);
       }
@@ -448,7 +606,10 @@ export class Hud {
       `<div class="obj-bar ${pr.state}"><i style="width:${(pr.value * 100).toFixed(1)}%"></i><span>${pr.label}</span></div>`;
     const base = baseLine(a, viewer);
     if (base) html += `<div class="obj-base">${base}</div>`;
-    if (this.obj.innerHTML !== html) this.obj.innerHTML = html;
+    if (this.lastObjHtml !== html) {
+      this.lastObjHtml = html;
+      this.obj.innerHTML = html;
+    }
     this.obj.classList.toggle('attack', viewer >= 0 && a.isAttacker(viewer));
     this.obj.classList.toggle('defend', viewer >= 0 && !a.isAttacker(viewer));
     // Marker over the objective (through walls), with the distance.
@@ -461,22 +622,26 @@ export class Hud {
       const d = me ? Math.round(Math.hypot(me.pos.x - at.x, me.pos.z - at.z)) : -1;
       this.objMarker.style.transform = `translate(${sp.x.toFixed(0)}px, ${sp.y.toFixed(0)}px)`;
       const label = `${o.kind === 'generator' ? 'GEN' : 'CONSOLE'}${d >= 0 ? ` ${d} m` : ''}`;
-      if (this.objMarker.textContent !== label) this.objMarker.textContent = label;
+      if (this.lastObjLabel !== label) {
+        this.lastObjLabel = label;
+        this.objMarker.textContent = label;
+      }
       this.objMarker.classList.toggle('attack', viewer >= 0 && a.isAttacker(viewer));
       this.objMarker.classList.toggle('alert', pr.state === 'hacking' || pr.state === 'contested' || pr.state === 'resecuring' || (o.kind === 'generator' && world.time - a.genHitT < 1));
     }
   }
 
   private drawStatic(level: number): void {
-    this.noise.style.opacity = level.toFixed(3);
-    if (level < 0.01) return;
-    const d = this.noiseImg.data;
-    for (let i = 0; i < d.length; i += 4) {
-      const v = Math.random() * 255;
-      d[i] = d[i + 1] = d[i + 2] = v;
-      d[i + 3] = 255;
+    const op = level.toFixed(3);
+    if (op !== this.lastStatic) {
+      this.lastStatic = op;
+      this.noise.style.opacity = op;
     }
-    this.noiseCtx.putImageData(this.noiseImg, 0, 0);
+    if (level < 0.01) return;
+    // Blit a random 192×108 slice from the pre-baked noise tile (avoids 20k Math.random() + putImageData/frame).
+    const sx = (Math.random() * 192) | 0;
+    const sy = (Math.random() * 108) | 0;
+    this.noiseCtx.drawImage(this.noiseTile, sx, sy, 192, 108, 0, 0, 192, 108);
     // Tearing bands.
     if (level > 0.2) {
       const y = Math.random() * 108;
@@ -486,7 +651,13 @@ export class Hud {
   }
 
   private drawBoard(world: World, me: Player | null): void {
-    if (world.over) return renderDebrief(this.board, world, me, document.body.classList.contains('watching'));
+    if (world.over) {
+      if (this.lastBoardHtml !== '__OVER__') {
+        this.lastBoardHtml = '__OVER__';
+        renderDebrief(this.board, world, me, document.body.classList.contains('watching'));
+      }
+      return;
+    }
     const team = (t: number) => {
       const rows = world.players
         .filter((p) => p.team === t)
@@ -495,14 +666,12 @@ export class Hud {
         .join('');
       return `<div class="team t${t}"><h3><span>${TEAM_NAMES[t]}</span><b>${world.score[t]}</b></h3><table><tr><th>Operator</th><th>K</th><th>D</th></tr>${rows}</table></div>`;
     };
-    let head = '';
-    if (world.over) {
-      const wn = world.winner;
-      const mine = me ? me.team : -1;
-      head = `<div class="result">${wn < 0 ? 'DRAW' : wn === mine ? 'VICTORY' : mine >= 0 ? 'DEFEAT' : `${TEAM_NAMES[wn]} WINS`}</div>`;
-    }
     const rounds = resultLines(world);
-    const ad = world.assault ? `<div class="rounds">${[...rounds, world.assault.round === 1 && !world.over ? toBeatLine(world.assault) : ''].filter(Boolean).map((l) => `<div>${l}</div>`).join('')}</div>` : '';
-    this.board.innerHTML = `${head}${ad}<div class="teams">${team(0)}${team(1)}</div>${world.over ? '<div class="hint"><span class="kb">Press <b>Enter</b> to play again · <b>Esc</b> for menu</span><span class="gp">Press <b>A</b> to play again · <b>B</b> for menu</span></div>' : ''}`;
+    const ad = world.assault ? `<div class="rounds">${[...rounds, world.assault.round === 1 ? toBeatLine(world.assault) : ''].filter(Boolean).map((l) => `<div>${l}</div>`).join('')}</div>` : '';
+    const html = `${ad}<div class="teams">${team(0)}${team(1)}</div>`;
+    if (html !== this.lastBoardHtml) {
+      this.lastBoardHtml = html;
+      this.board.innerHTML = html;
+    }
   }
 }

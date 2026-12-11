@@ -62,6 +62,7 @@ interface Mark {
 
 const up = new THREE.Vector3(0, 0, 1);
 const tmpN = new THREE.Vector3();
+const tmpColor = new THREE.Color();
 
 /** Decals on the map: oldest are recycled once the pool is full. */
 export class Marks {
@@ -124,31 +125,44 @@ export class Marks {
     m.life = life;
     m.hot = hot;
     m.mat.opacity = 0.9;
-    if (m.glowMat) m.glowMat.color.setRGB(0, 0, 0);
+    if (m.glow && m.glowMat) {
+      m.glow.visible = hot > 0.001;
+      m.glowMat.color.setRGB(0, 0, 0);
+    }
   }
 
   /** Wipe every mark (new match). */
   clear(): void {
-    for (const m of [...this.pits, ...this.scorches]) m.mesh.visible = false;
+    for (let i = 0; i < this.pits.length; i++) this.pits[i].mesh.visible = false;
+    for (let i = 0; i < this.scorches.length; i++) this.scorches[i].mesh.visible = false;
   }
 
-  update(dt: number): void {
-    for (const list of [this.pits, this.scorches]) {
-      for (const m of list) {
-        if (!m.mesh.visible) continue;
-        m.age += dt;
-        if (m.age >= m.life) {
-          m.mesh.visible = false;
-          continue;
-        }
-        m.mat.opacity = 0.9 * Math.min(1, (m.life - m.age) / 2);
-        if (m.glowMat) {
-          // Hot metal: white-orange, cooling to dull red, then out (about a second and a half).
-          const k = Math.max(0, 1 - m.age / 1.5) * m.hot;
+  private updateList(list: Mark[], dt: number): void {
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      if (!m.mesh.visible) continue;
+      m.age += dt;
+      if (m.age >= m.life) {
+        m.mesh.visible = false;
+        continue;
+      }
+      m.mat.opacity = 0.9 * Math.min(1, (m.life - m.age) / 2);
+      if (m.glow && m.glowMat) {
+        // Hot metal: white-orange, cooling to dull red, then hidden (about a second and a half).
+        const k = Math.max(0, 1 - m.age / 1.5) * m.hot;
+        if (k <= 0.001) {
+          m.glow.visible = false;
+        } else {
+          m.glow.visible = true;
           m.glowMat.color.setRGB(3 * k * k + 1.2 * k, 0.9 * k * k * k + 0.25 * k * k, 0.25 * k * k * k).multiplyScalar(HDR * 0.6);
         }
       }
     }
+  }
+
+  update(dt: number): void {
+    this.updateList(this.pits, dt);
+    this.updateList(this.scorches, dt);
   }
 }
 
@@ -187,7 +201,7 @@ export class Sparks {
 
   /** `n` sparks from `pos`, thrown mostly along `dir` (a surface normal) in a cone of `spread`. */
   emit(pos: THREE.Vector3, dir: THREE.Vector3, n: number, speed: number, color: number, spread = 0.8, life = 0.35, len = 0.03): void {
-    const c = new THREE.Color(color).multiplyScalar(HDR * 1.3);
+    const c = tmpColor.setHex(color).multiplyScalar(HDR * 1.3);
     for (let i = 0; i < n; i++) {
       if (this.sparks.length >= this.max) return;
       const s = this.free.pop() ?? { pos: new THREE.Vector3(), vel: new THREE.Vector3(), life: 0, max: 0, r: 0, g: 0, b: 0, len: 0 };

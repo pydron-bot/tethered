@@ -85,7 +85,7 @@ export function buildFrame(team: number): FrameModel {
 }
 
 function frameFromArt(team: number): FrameModel | null {
-  const model = art(team === 0 ? 'frame_union' : 'frame_company', true);
+  const model = art(team === 0 ? 'frame_union' : 'frame_company', ['plate', 'trim']);
   if (!model) return null;
   const get = (n: string) => model.getObjectByName(n);
   const j = {} as Joints;
@@ -111,6 +111,8 @@ function frameFromArt(team: number): FrameModel | null {
   j.elbowR = extra('elbowR', j.armR);
   const spineLight = get('spineLight') as THREE.Mesh | undefined;
   if (!spineLight) return null;
+  // Clone only spineLight's material so each frame pulses independently without cloning all 11 frame materials.
+  spineLight.material = (spineLight.material as THREE.Material).clone();
   // Shadows from the bulky shell only: the trim, lights and stripes add ~20 shadow draws per frame for nothing visible.
   model.traverse((o) => {
     const m = o as THREE.Mesh;

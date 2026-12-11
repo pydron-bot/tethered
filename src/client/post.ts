@@ -11,7 +11,6 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { MotionBlurPass, WorldPass } from './motionblur.ts';
 
@@ -40,11 +39,12 @@ export const LOOK = {
   blurMax: 0.06,
 };
 
-/** Tone-mapped sRGB in → graded sRGB out (runs after OutputPass). */
-const GradeShader = {
-  name: 'TetherGrade',
+/** Combined ACES Filmic tone mapping + sRGB transfer + colour grade + vignette in one final pass. */
+const ToneGradeShader = {
+  name: 'TetherToneGrade',
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
+    toneMappingExposure: { value: 1.05 },
     contrast: { value: LOOK.contrast },
     saturation: { value: LOOK.saturation },
     lift: { value: LOOK.lift },
@@ -62,6 +62,8 @@ const GradeShader = {
     varying vec2 vUv;
     void main() {
       vec4 t = texture2D(tDiffuse, vUv);
+      t.rgb = ACESFilmicToneMapping(t.rgb);
+      t = sRGBTransferOETF(t);
       vec3 c = t.rgb;
       c = (c - 0.5) * contrast + 0.5;
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
@@ -73,11 +75,17 @@ const GradeShader = {
     }`,
 };
 
-/** GTAO that leaves out sprites, points, lines and see-through meshes (particles, beams, glows, gates). */
+/**
+ * GTAO that leaves out sprites, points, lines and see-through meshes (particles, beams, glows, gates)
+ * and runs its GBuffer + AO + denoise passes at half resolution (4× fewer AO pixels, smooth bilinear blend).
+ */
 class SolidGTAOPass extends GTAOPass {
   private hidden: THREE.Object3D[] = [];
+  setSize(width: number, height: number): void {
+    super.setSize(Math.max(1, Math.round(width * 0.5)), Math.max(1, Math.round(height * 0.5)));
+  }
   _overrideVisibility(): void {
-    this.hidden = [];
+    this.hidden.length = 0;
     this.scene.traverse((o) => {
       if (!o.visible) return;
       const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
@@ -89,8 +97,8 @@ class SolidGTAOPass extends GTAOPass {
     });
   }
   _restoreVisibility(): void {
-    for (const o of this.hidden) o.visible = true;
-    this.hidden = [];
+    for (let i = 0; i < this.hidden.length; i++) this.hidden[i].visible = true;
+    this.hidden.length = 0;
   }
   // Its depth/normal pass renders the scene again: don't redraw the shadow maps for it.
   _renderOverride(renderer: THREE.WebGLRenderer, ...rest: unknown[]): void {
@@ -114,6 +122,7 @@ export class Post {
   movers: () => Iterable<THREE.Object3D> = () => [];
   private bloom!: UnrealBloomPass;
   private grade!: ShaderPass;
+  private pr = 1;
 
   constructor(
     private gl: THREE.WebGLRenderer,
@@ -125,19 +134,26 @@ export class Post {
   ) {
     this.quality = quality;
     if (quality === 'low') return;
+    const pr = gl.getPixelRatio();
+    this.pr = pr;
     const size = gl.getDrawingBufferSize(new THREE.Vector2());
-    const target = new THREE.WebGLRenderTarget(size.x, size.y, {
+    const logW = Math.max(1, Math.round(size.x / pr));
+    const logH = Math.max(1, Math.round(size.y / pr));
+    const target = new THREE.WebGLRenderTarget(logW, logH, {
       type: THREE.HalfFloatType,
       samples: quality === 'high' ? 4 : 0,
       // Medium's motion blur reads the world's depth from here (High uses the AO pass's).
       // Leave the key out on High: an explicit undefined breaks three's null default.
-      ...(quality === 'medium' ? { depthTexture: new THREE.DepthTexture(size.x, size.y) } : {}),
+      ...(quality === 'medium' ? { depthTexture: new THREE.DepthTexture(logW, logH) } : {}),
     });
     const composer = new EffectComposer(gl, target);
+    // Size the composer targets once at logical * pr before adding passes (avoids DPR² over-allocation).
+    composer.setPixelRatio(pr);
+    composer.setSize(logW, logH);
     this.worldPass = new WorldPass(scene, camera);
     composer.addPass(this.worldPass);
     if (quality === 'high') {
-      this.ao = new SolidGTAOPass(scene, camera, size.x, size.y);
+      this.ao = new SolidGTAOPass(scene, camera, Math.max(1, Math.round(size.x * 0.5)), Math.max(1, Math.round(size.y * 0.5)));
       this.ao.updateGtaoMaterial({ radius: LOOK.aoRadius, distanceExponent: 1.5, thickness: 1.5, scale: 1, samples: 12 });
       this.ao.updatePdMaterial({ radius: 6, rings: 2, samples: 12 });
       this.ao.blendIntensity = LOOK.aoIntensity;
@@ -151,11 +167,14 @@ export class Post {
     this.vmPass.clear = false;
     this.vmPass.clearDepth = true;
     composer.addPass(this.vmPass);
-    // Bloom at half resolution is plenty (it's all blur) and much cheaper.
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), LOOK.bloomStrength, LOOK.bloomRadius, LOOK.bloomThreshold);
+    // Bloom at half drawing-buffer resolution (4× fewer pixels; it's all blur).
+    const bw = Math.max(1, Math.round(size.x * 0.5));
+    const bh = Math.max(1, Math.round(size.y * 0.5));
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(bw, bh), LOOK.bloomStrength, LOOK.bloomRadius, LOOK.bloomThreshold);
     composer.addPass(this.bloom);
-    composer.addPass(new OutputPass());
-    this.grade = new ShaderPass(GradeShader);
+    this.bloom.setSize(bw, bh);
+    this.grade = new ShaderPass(ToneGradeShader);
+    this.grade.uniforms.aspect.value = logW / Math.max(1, logH);
     composer.addPass(this.grade);
     this.composer = composer;
   }
@@ -173,9 +192,13 @@ export class Post {
   setSize(w: number, h: number): void {
     if (!this.composer) return;
     const pr = this.gl.getPixelRatio();
-    this.composer.setPixelRatio(pr);
+    if (pr !== this.pr) {
+      this.pr = pr;
+      this.composer.setPixelRatio(pr);
+    }
     this.composer.setSize(w, h);
-    this.bloom.resolution.set((w * pr) / 2, (h * pr) / 2);
+    // EffectComposer.setSize sizes every pass at full (w*pr, h*pr); re-apply half-res to bloom.
+    this.bloom.setSize(Math.max(1, Math.round(w * pr * 0.5)), Math.max(1, Math.round(h * pr * 0.5)));
     this.grade.uniforms.aspect.value = w / Math.max(1, h);
   }
 
@@ -197,6 +220,7 @@ export class Post {
     this.bloom.radius = LOOK.bloomRadius;
     this.bloom.threshold = LOOK.bloomThreshold;
     const u = this.grade.uniforms;
+    u.toneMappingExposure.value = this.gl.toneMappingExposure;
     u.contrast.value = LOOK.contrast;
     u.saturation.value = LOOK.saturation;
     u.vignette.value = LOOK.vignette;
@@ -210,5 +234,6 @@ export class Post {
     this.ao?.dispose();
     this.blur?.dispose();
     this.bloom?.dispose();
+    this.grade?.dispose();
   }
 }

@@ -5,7 +5,7 @@
 
 import type { GameMap } from './map.ts';
 import { heightAt } from './terrain.ts';
-import { distXZ, rayBox, type Box, type V3 } from './math.ts';
+import { distXZ, rayBoxT, type Box, type V3 } from './math.ts';
 import { accelerate, applyPads, bodyBox, Collider, HEIGHT, RADIUS, type Body, MOVE } from './physics.ts';
 
 export interface NavNode {
@@ -103,24 +103,35 @@ export function buildNav(map: GameMap, col = new Collider(map)): NavGraph {
   const CELL_N = 6;
   const grid = new Map<number, number[]>();
   const cellKey = (cx: number, cz: number) => (cx + 1000) * 2000 + (cz + 1000);
-  nodes.forEach((n, i) => {
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
     const k = cellKey(Math.floor(n.pos.x / CELL_N), Math.floor(n.pos.z / CELL_N));
     let list = grid.get(k);
     if (!list) grid.set(k, (list = []));
     list.push(i);
-  });
+  }
+  const near: number[] = [];
   for (let i = 0; i < nodes.length; i++) {
     const a = nodes[i];
     const r = a.pad ? 2 : 1; // pads reach 12 m, everything else 4.5 m
     const cx = Math.floor(a.pos.x / CELL_N);
     const cz = Math.floor(a.pos.z / CELL_N);
-    const near: number[] = [];
-    for (let ix = cx - r; ix <= cx + r; ix++) for (let iz = cz - r; iz <= cz + r; iz++) near.push(...(grid.get(cellKey(ix, iz)) ?? []));
+    near.length = 0;
+    for (let ix = cx - r; ix <= cx + r; ix++) {
+      for (let iz = cz - r; iz <= cz + r; iz++) {
+        const list = grid.get(cellKey(ix, iz));
+        if (!list) continue;
+        for (let k = 0; k < list.length; k++) near.push(list[k]);
+      }
+    }
     near.sort((x, y) => x - y);
-    for (const j of near) {
+    for (let ni = 0; ni < near.length; ni++) {
+      const j = near[ni];
       if (i === j) continue;
       const b = nodes[j];
-      const h = distXZ(a.pos, b.pos);
+      const dx = a.pos.x - b.pos.x;
+      const dz = a.pos.z - b.pos.z;
+      const h = Math.sqrt(dx * dx + dz * dz);
       const dy = b.pos.y - a.pos.y;
       // Up to 2 m: two grid nodes on a staircase can be that far apart in height.
       let candidate = h <= 2.9 && dy <= 2;
@@ -138,7 +149,7 @@ export function buildNav(map: GameMap, col = new Collider(map)): NavGraph {
     }
   }
   // Anything a frame can't get to from a spawn point is off-limits.
-  const start = nearestNode({ nodes }, map.spawns[0][0].pos);
+  const start = nearestNodeLinear(nodes, map.spawns[0][0].pos);
   const reach = new Uint8Array(nodes.length);
   const stack = [start];
   reach[start] = 1;
@@ -151,22 +162,211 @@ export function buildNav(map: GameMap, col = new Collider(map)): NavGraph {
       }
     }
   }
-  nodes.forEach((n, i) => (n.dead = !reach[i]));
-  return { nodes };
+  for (let i = 0; i < nodes.length; i++) nodes[i].dead = !reach[i];
+  const g: NavGraph = { nodes };
+  getAccel(g);
+  return g;
+}
+
+const NAV_CELL = 8;
+
+interface NavAccel {
+  n: number;
+  liveCount: number;
+  gx0: number;
+  gz0: number;
+  gx1: number;
+  gz1: number;
+  gnx: number;
+  gnz: number;
+  grid: (Int32Array | null)[];
+  // Reusable A* search buffers (stamped so findPath does zero allocations and zero O(V) fills).
+  gScore: Float64Array;
+  fScore: Float64Array;
+  came: Int32Array;
+  seen: Uint32Array;
+  closed: Uint32Array;
+  heap: Int32Array;
+  heapPos: Int32Array;
+  stamp: number;
+}
+
+const accelCache = new WeakMap<NavGraph, NavAccel>();
+
+function getAccel(g: NavGraph): NavAccel {
+  let acc = accelCache.get(g);
+  const nodes = g.nodes;
+  if (acc && acc.n === nodes.length) return acc;
+  let gx0 = Infinity;
+  let gz0 = Infinity;
+  let gx1 = -Infinity;
+  let gz1 = -Infinity;
+  let liveCount = 0;
+  for (let i = 0; i < nodes.length; i++) {
+    if (nodes[i].dead) continue;
+    liveCount++;
+    const p = nodes[i].pos;
+    const cx = Math.floor(p.x / NAV_CELL);
+    const cz = Math.floor(p.z / NAV_CELL);
+    if (cx < gx0) gx0 = cx;
+    if (cx > gx1) gx1 = cx;
+    if (cz < gz0) gz0 = cz;
+    if (cz > gz1) gz1 = cz;
+  }
+  let gnx = 0;
+  let gnz = 0;
+  let grid: (Int32Array | null)[] = [];
+  if (liveCount > 0) {
+    gnx = gx1 - gx0 + 1;
+    gnz = gz1 - gz0 + 1;
+    const tmp: (number[] | null)[] = new Array(gnx * gnz).fill(null);
+    for (let i = 0; i < nodes.length; i++) {
+      if (nodes[i].dead) continue;
+      const p = nodes[i].pos;
+      const idx = (Math.floor(p.z / NAV_CELL) - gz0) * gnx + (Math.floor(p.x / NAV_CELL) - gx0);
+      let list = tmp[idx];
+      if (!list) tmp[idx] = list = [];
+      list.push(i);
+    }
+    grid = tmp.map((list) => (list ? Int32Array.from(list) : null));
+  } else {
+    gx0 = gz0 = 0;
+    gx1 = gz1 = -1;
+  }
+  const n = nodes.length;
+  acc = {
+    n,
+    liveCount,
+    gx0,
+    gz0,
+    gx1,
+    gz1,
+    gnx,
+    gnz,
+    grid,
+    gScore: new Float64Array(n),
+    fScore: new Float64Array(n),
+    came: new Int32Array(n),
+    seen: new Uint32Array(n),
+    closed: new Uint32Array(n),
+    heap: new Int32Array(n),
+    heapPos: new Int32Array(n),
+    stamp: 0,
+  };
+  accelCache.set(g, acc);
+  return acc;
+}
+
+function nearestNodeLinear(nodes: NavNode[], p: V3): number {
+  let best = 0;
+  let bestD = Infinity;
+  for (let i = 0; i < nodes.length; i++) {
+    if (nodes[i].dead) continue;
+    const n = nodes[i].pos;
+    const dy = p.y - n.y;
+    const dx = p.x - n.x;
+    const dz = p.z - n.z;
+    const d = Math.sqrt(dx * dx + dz * dz) + (dy < -0.6 ? 8 - dy * 2 : Math.abs(dy) * 2);
+    if (d < bestD) {
+      bestD = d;
+      best = i;
+    }
+  }
+  return best;
+}
+
+/** Visit every live nav node whose spatial cell overlaps the square [x-r, x+r] × [z-r, z+r]. */
+export function forEachNavNear(g: NavGraph, x: number, z: number, radius: number, fn: (node: NavNode, index: number) => boolean | void): void {
+  const acc = getAccel(g);
+  if (!acc.gnx) return;
+  const x0 = Math.max(acc.gx0, Math.floor((x - radius) / NAV_CELL));
+  const x1 = Math.min(acc.gx1, Math.floor((x + radius) / NAV_CELL));
+  const z0 = Math.max(acc.gz0, Math.floor((z - radius) / NAV_CELL));
+  const z1 = Math.min(acc.gz1, Math.floor((z + radius) / NAV_CELL));
+  if (x0 > x1 || z0 > z1) return;
+  const { grid, gx0, gz0, gnx } = acc;
+  const nodes = g.nodes;
+  for (let iz = z0; iz <= z1; iz++) {
+    const row = (iz - gz0) * gnx;
+    for (let ix = x0; ix <= x1; ix++) {
+      const list = grid[row + (ix - gx0)];
+      if (!list) continue;
+      for (let k = 0; k < list.length; k++) {
+        const idx = list[k];
+        if (fn(nodes[idx], idx) === false) return;
+      }
+    }
+  }
 }
 
 /** Nearest node to a position (prefers nodes at a similar height). */
 export function nearestNode(g: NavGraph, p: V3): number {
+  const acc = getAccel(g);
+  if (!acc.liveCount) return 0;
+  const { grid, gx0, gz0, gx1, gz1, gnx } = acc;
+  const nodes = g.nodes;
+  const px = p.x;
+  const py = p.y;
+  const pz = p.z;
+  let cx = Math.floor(px / NAV_CELL);
+  let cz = Math.floor(pz / NAV_CELL);
+  if (cx < gx0) cx = gx0;
+  else if (cx > gx1) cx = gx1;
+  if (cz < gz0) cz = gz0;
+  else if (cz > gz1) cz = gz1;
+
   let best = 0;
   let bestD = Infinity;
-  for (let i = 0; i < g.nodes.length; i++) {
-    if (g.nodes[i].dead) continue;
-    const n = g.nodes[i].pos;
-    const dy = p.y - n.y;
-    const d = distXZ(p, n) + (dy < -0.6 ? 8 - dy * 2 : Math.abs(dy) * 2);
-    if (d < bestD) {
-      bestD = d;
-      best = i;
+
+  const checkCell = (ix: number, iz: number) => {
+    const list = grid[(iz - gz0) * gnx + (ix - gx0)];
+    if (!list) return;
+    for (let k = 0; k < list.length; k++) {
+      const i = list[k];
+      const n = nodes[i].pos;
+      const dy = py - n.y;
+      const dx = px - n.x;
+      const dz = pz - n.z;
+      const d = Math.sqrt(dx * dx + dz * dz) + (dy < -0.6 ? 8 - dy * 2 : Math.abs(dy) * 2);
+      if (d < bestD || (d === bestD && i < best)) {
+        bestD = d;
+        best = i;
+      }
+    }
+  };
+
+  for (let r = 0; ; r++) {
+    if (r === 0) {
+      checkCell(cx, cz);
+    } else {
+      // Lower bound on XZ distance from (px, pz) to any cell at Chebyshev ring >= r.
+      const dxLo = px - (cx - r + 1) * NAV_CELL;
+      const dxHi = (cx + r) * NAV_CELL - px;
+      const dzLo = pz - (cz - r + 1) * NAV_CELL;
+      const dzHi = (cz + r) * NAV_CELL - pz;
+      const minD = Math.min(dxLo > 0 ? dxLo : 0, dxHi > 0 ? dxHi : 0, dzLo > 0 ? dzLo : 0, dzHi > 0 ? dzHi : 0);
+      if (minD > bestD) break;
+      const x0 = cx - r;
+      const x1 = cx + r;
+      const z0 = cz - r;
+      const z1 = cz + r;
+      if (x0 < gx0 && x1 > gx1 && z0 < gz0 && z1 > gz1) break;
+      const ixMin = x0 < gx0 ? gx0 : x0;
+      const ixMax = x1 > gx1 ? gx1 : x1;
+      if (z0 >= gz0 && z0 <= gz1) {
+        for (let ix = ixMin; ix <= ixMax; ix++) checkCell(ix, z0);
+      }
+      if (z1 >= gz0 && z1 <= gz1) {
+        for (let ix = ixMin; ix <= ixMax; ix++) checkCell(ix, z1);
+      }
+      const izMin = z0 + 1 < gz0 ? gz0 : z0 + 1;
+      const izMax = z1 - 1 > gz1 ? gz1 : z1 - 1;
+      if (x0 >= gx0 && x0 <= gx1) {
+        for (let iz = izMin; iz <= izMax; iz++) checkCell(x0, iz);
+      }
+      if (x1 >= gx0 && x1 <= gx1) {
+        for (let iz = izMin; iz <= izMax; iz++) checkCell(x1, iz);
+      }
     }
   }
   return best;
@@ -177,25 +377,55 @@ export function nearestNode(g: NavGraph, p: V3): number {
  * gates open; bots skip tagged links while their gate is closed to them).
  */
 export function markGates(g: NavGraph, gates: readonly { box: Box }[]): void {
-  gates.forEach((gate, gi) => {
-    const fat: Box = {
-      min: { x: gate.box.min.x - RADIUS, y: gate.box.min.y - HEIGHT, z: gate.box.min.z - RADIUS },
-      max: { x: gate.box.max.x + RADIUS, y: gate.box.max.y, z: gate.box.max.z + RADIUS },
-    };
-    for (const a of g.nodes) {
-      for (const l of a.links) {
-        const b = g.nodes[l.to].pos;
-        const o = { x: a.pos.x, y: a.pos.y + 0.5, z: a.pos.z };
-        const dx = b.x - a.pos.x;
-        const dy = b.y - a.pos.y;
-        const dz = b.z - a.pos.z;
+  const nodes = g.nodes;
+  for (let gi = 0; gi < gates.length; gi++) {
+    const gb = gates[gi].box;
+    const minX = gb.min.x - RADIUS;
+    const minY = gb.min.y - HEIGHT;
+    const minZ = gb.min.z - RADIUS;
+    const maxX = gb.max.x + RADIUS;
+    const maxY = gb.max.y;
+    const maxZ = gb.max.z + RADIUS;
+    for (let ai = 0; ai < nodes.length; ai++) {
+      const a = nodes[ai];
+      const ax = a.pos.x;
+      const ay = a.pos.y + 0.5;
+      const az = a.pos.z;
+      const aIn = ax > minX && ax < maxX && az > minZ && az < maxZ && ay > minY && ay < maxY;
+      const links = a.links;
+      for (let li = 0; li < links.length; li++) {
+        const l = links[li];
+        const b = nodes[l.to].pos;
+        const bx = b.x;
+        const by = b.y + 0.5;
+        const bz = b.z;
+        // Fast segment AABB rejection before computing length / ray slab test.
+        if (!aIn) {
+          if ((ax < minX && bx < minX) || (ax > maxX && bx > maxX)) continue;
+          if ((az < minZ && bz < minZ) || (az > maxZ && bz > maxZ)) continue;
+          if ((ay < minY && by < minY) || (ay > maxY && by > maxY)) continue;
+        }
+        const dx = bx - ax;
+        const dy = by - ay;
+        const dz = bz - az;
         const len = Math.hypot(dx, dy, dz);
         if (len < 1e-6) continue;
-        const inside = (p: V3) => p.x > fat.min.x && p.x < fat.max.x && p.z > fat.min.z && p.z < fat.max.z && p.y + 0.5 > fat.min.y && p.y + 0.5 < fat.max.y;
-        if (inside(a.pos) || inside(b) || rayBox(o, { x: dx / len, y: dy / len, z: dz / len }, fat, len)) l.gate = gi;
+        const bIn = bx > minX && bx < maxX && bz > minZ && bz < maxZ && by > minY && by < maxY;
+        if (aIn || bIn) {
+          l.gate = gi;
+          continue;
+        }
+        const invL = 1 / len;
+        const ux = dx * invL;
+        const uy = dy * invL;
+        const uz = dz * invL;
+        const invX = Math.abs(ux) < 1e-12 ? 0 : 1 / ux;
+        const invY = Math.abs(uy) < 1e-12 ? 0 : 1 / uy;
+        const invZ = Math.abs(uz) < 1e-12 ? 0 : 1 / uz;
+        if (rayBoxT(ax, ay, az, invX, invY, invZ, minX, minY, minZ, maxX, maxY, maxZ, len) >= 0) l.gate = gi;
       }
     }
-  });
+  }
 }
 
 /**
@@ -210,22 +440,80 @@ export function findPath(
   blocked?: (link: NavLink) => boolean,
 ): number[] | null {
   if (from === to) return [from];
-  const n = g.nodes.length;
-  const gScore = new Float64Array(n).fill(Infinity);
-  const fScore = new Float64Array(n).fill(Infinity);
-  const came = new Int32Array(n).fill(-1);
-  const closed = new Uint8Array(n);
-  const open: number[] = [from];
-  const target = g.nodes[to].pos;
+  const acc = getAccel(g);
+  let stamp = ++acc.stamp;
+  if (stamp === 0) {
+    acc.seen.fill(0);
+    acc.closed.fill(0);
+    stamp = acc.stamp = 1;
+  }
+  const { gScore, fScore, came, seen, closed, heap, heapPos } = acc;
+  const nodes = g.nodes;
+  const target = nodes[to].pos;
+  const tx = target.x;
+  const tz = target.z;
+  const run = MOVE.run;
+
+  let heapLen = 0;
+  const better = (a: number, b: number) => {
+    const fa = fScore[a];
+    const fb = fScore[b];
+    return fa < fb || (fa === fb && gScore[a] > gScore[b]);
+  };
+  const siftUp = (i: number) => {
+    const node = heap[i];
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      const pn = heap[p];
+      if (!better(node, pn)) break;
+      heap[i] = pn;
+      heapPos[pn] = i;
+      i = p;
+    }
+    heap[i] = node;
+    heapPos[node] = i;
+  };
+  const siftDown = (i: number) => {
+    const node = heap[i];
+    const half = heapLen >> 1;
+    while (i < half) {
+      let c = (i << 1) + 1;
+      let cn = heap[c];
+      const r = c + 1;
+      if (r < heapLen) {
+        const rn = heap[r];
+        if (better(rn, cn)) {
+          c = r;
+          cn = rn;
+        }
+      }
+      if (!better(cn, node)) break;
+      heap[i] = cn;
+      heapPos[cn] = i;
+      i = c;
+    }
+    heap[i] = node;
+    heapPos[node] = i;
+  };
+
+  seen[from] = stamp;
+  came[from] = -1;
   gScore[from] = 0;
-  fScore[from] = distXZ(g.nodes[from].pos, target) / MOVE.run;
-  while (open.length) {
-    // Small graph: a linear scan beats maintaining a heap.
-    let bi = 0;
-    for (let i = 1; i < open.length; i++) if (fScore[open[i]] < fScore[open[bi]]) bi = i;
-    const cur = open[bi];
-    open[bi] = open[open.length - 1];
-    open.pop();
+  const fdx = nodes[from].pos.x - tx;
+  const fdz = nodes[from].pos.z - tz;
+  fScore[from] = Math.sqrt(fdx * fdx + fdz * fdz) / run;
+  heap[0] = from;
+  heapPos[from] = 0;
+  heapLen = 1;
+
+  while (heapLen > 0) {
+    const cur = heap[0];
+    const last = heap[--heapLen];
+    if (heapLen > 0) {
+      heap[0] = last;
+      heapPos[last] = 0;
+      siftDown(0);
+    }
     if (cur === to) {
       const path = [cur];
       let c = cur;
@@ -235,16 +523,31 @@ export function findPath(
       }
       return path.reverse();
     }
-    closed[cur] = 1;
-    for (const l of g.nodes[cur].links) {
-      if (closed[l.to]) continue;
+    closed[cur] = stamp;
+    const links = nodes[cur].links;
+    const curG = gScore[cur];
+    for (let li = 0; li < links.length; li++) {
+      const l = links[li];
+      const nxt = l.to;
+      if (closed[nxt] === stamp) continue;
       if (blocked && l.gate !== undefined && blocked(l)) continue;
-      const cost = gScore[cur] + l.cost + (extraCost ? extraCost(l.to) : 0);
-      if (cost < gScore[l.to]) {
-        if (gScore[l.to] === Infinity) open.push(l.to);
-        came[l.to] = cur;
-        gScore[l.to] = cost;
-        fScore[l.to] = cost + distXZ(g.nodes[l.to].pos, target) / MOVE.run;
+      const cost = curG + l.cost + (extraCost ? extraCost(nxt) : 0);
+      const isSeen = seen[nxt] === stamp;
+      if (!isSeen || cost < gScore[nxt]) {
+        came[nxt] = cur;
+        gScore[nxt] = cost;
+        const np = nodes[nxt].pos;
+        const dx = np.x - tx;
+        const dz = np.z - tz;
+        fScore[nxt] = cost + Math.sqrt(dx * dx + dz * dz) / run;
+        if (!isSeen) {
+          seen[nxt] = stamp;
+          heap[heapLen] = nxt;
+          heapPos[nxt] = heapLen;
+          siftUp(heapLen++);
+        } else {
+          siftUp(heapPos[nxt]);
+        }
       }
     }
   }

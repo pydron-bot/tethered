@@ -1362,6 +1362,16 @@ export function firingRange(): GameMap {
   return { id: 'range', name: 'Firing Range', boxes, spawns, pads, pickups, killY: -20, roamX: 40, lamps, teamSize: 8, scoreLimit: 1e9, practice };
 }
 
+/** Lightweight metadata for built-in maps so menus don't have to construct every map (and Basin's terrain) on boot. */
+export const MAP_META: Record<string, { name: string; assault?: boolean }> = {
+  terminal: { name: 'Ore Terminal' },
+  yard: { name: 'Refinery Yard' },
+  deepcut: { name: 'Deepcut Station', assault: true },
+  smelter: { name: 'Smelter Nine' },
+  railhead: { name: 'Railhead' },
+  basin: { name: 'Tailings Basin' },
+};
+
 /** Every arena by id (the ?map= query value). The first is the default. */
 export const MAPS: Record<string, () => GameMap> = {
   terminal: oreTerminal,

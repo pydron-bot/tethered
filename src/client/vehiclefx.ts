@@ -8,8 +8,9 @@
 // event (kind 'wreck') in render.ts.
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { lerp } from '../sim/math.ts';
-import { tuningOf, type Vehicle } from '../sim/vehicles.ts';
+import { tuningOf, VEHICLES, type Vehicle } from '../sim/vehicles.ts';
 import type { World } from '../sim/world.ts';
 import { TEAM_COLORS } from './models.ts';
 
@@ -40,10 +41,131 @@ interface BikeView {
   recoil?: number;
 }
 
+interface MergedSet {
+  dark: THREE.BufferGeometry;
+  plate: THREE.BufferGeometry;
+  trim: THREE.BufferGeometry;
+  seat?: THREE.BufferGeometry;
+  hazard: THREE.BufferGeometry;
+  lamp: THREE.BufferGeometry;
+  thrust: THREE.BufferGeometry;
+}
+
+interface ApcGeos {
+  hull: MergedSet;
+  beacon: THREE.BufferGeometry;
+  leg: THREE.BufferGeometry;
+  wheelTire: THREE.BufferGeometry;
+  wheelHub: THREE.BufferGeometry;
+  turretDark: THREE.BufferGeometry;
+  turretTrim: THREE.BufferGeometry;
+  barrelDark: THREE.BufferGeometry;
+}
+
 const wrapA = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+function bakePart(geo: THREE.BufferGeometry, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): THREE.BufferGeometry {
+  const m = new THREE.Matrix4().compose(
+    new THREE.Vector3(x, y, z),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)),
+    new THREE.Vector3(1, 1, 1),
+  );
+  geo.applyMatrix4(m);
+  const out = geo.index ? geo.toNonIndexed() : geo;
+  if (out !== geo) geo.dispose();
+  return out;
+}
+
+function mergeGroup(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const merged = mergeGeometries(parts)!;
+  for (const p of parts) p.dispose();
+  return merged;
+}
+
+function buildBikeGeos(): MergedSet {
+  const L = VEHICLES.bike.length;
+  const dark: THREE.BufferGeometry[] = [
+    bakePart(new THREE.BoxGeometry(0.5, 0.34, L * 0.72), 0, 0.2, 0.05),
+    bakePart(new THREE.CylinderGeometry(0.03, 0.03, 0.8, 8), 0, 0.78, -0.55, 0, 0, Math.PI / 2),
+    bakePart(new THREE.BoxGeometry(0.05, 0.28, 0.05), -0.12, 0.66, -0.52, 0.3),
+    bakePart(new THREE.BoxGeometry(0.05, 0.28, 0.05), 0.12, 0.66, -0.52, 0.3),
+  ];
+  const plate: THREE.BufferGeometry[] = [
+    bakePart(new THREE.BoxGeometry(0.62, 0.22, L * 0.5), 0, 0.42, -0.1),
+    bakePart(new THREE.BoxGeometry(0.5, 0.18, 0.7), 0, 0.3, -L * 0.42, -0.35),
+    bakePart(new THREE.BoxGeometry(0.44, 0.2, 0.5), 0, 0.6, -0.3),
+  ];
+  const trim: THREE.BufferGeometry[] = [bakePart(new THREE.BoxGeometry(0.04, 0.3, 0.35), 0, 0.55, L * 0.38, 0.4)];
+  const hazard: THREE.BufferGeometry[] = [];
+  const thrust: THREE.BufferGeometry[] = [];
+  for (const s of [-1, 1]) {
+    trim.push(bakePart(new THREE.CylinderGeometry(0.17, 0.2, L * 0.85, 12), s * 0.48, 0.12, 0, Math.PI / 2));
+    hazard.push(bakePart(new THREE.BoxGeometry(0.06, 0.1, L * 0.6), s * 0.66, 0.15, 0));
+    for (const z of [-L * 0.3, L * 0.3]) thrust.push(bakePart(new THREE.CylinderGeometry(0.13, 0.13, 0.03, 12), s * 0.48, -0.08, z));
+    thrust.push(bakePart(new THREE.CylinderGeometry(0.12, 0.09, 0.08, 12), s * 0.48, 0.12, L * 0.43, Math.PI / 2));
+  }
+  return {
+    dark: mergeGroup(dark),
+    plate: mergeGroup(plate),
+    trim: mergeGroup(trim),
+    seat: bakePart(new THREE.BoxGeometry(0.42, 0.12, 0.75), 0, 0.58, 0.35),
+    hazard: mergeGroup(hazard),
+    lamp: bakePart(new THREE.BoxGeometry(0.22, 0.08, 0.04), 0, 0.36, -L * 0.5 + 0.02),
+    thrust: mergeGroup(thrust),
+  };
+}
+
+function buildApcGeos(): ApcGeos {
+  const T = VEHICLES.apc;
+  const L = T.length;
+  const W = T.width;
+  const dark: THREE.BufferGeometry[] = [
+    bakePart(new THREE.BoxGeometry(W - 0.9, 0.5, L * 0.9), 0, 0.75, 0),
+    bakePart(new THREE.CylinderGeometry(0.04, 0.04, 0.6, 6), W * 0.35, 2.05, L * 0.36),
+  ];
+  const plate: THREE.BufferGeometry[] = [
+    bakePart(new THREE.BoxGeometry(W - 0.1, 0.9, L * 0.62), 0, 1.35, L * 0.12),
+    bakePart(new THREE.BoxGeometry(W - 0.1, 0.5, L * 0.36), 0, 1.15, -L * 0.3, -0.42),
+  ];
+  const trim: THREE.BufferGeometry[] = [bakePart(new THREE.BoxGeometry(W * 0.5, 0.8, 0.06), 0, 1.2, L * 0.43)];
+  const hazard: THREE.BufferGeometry[] = [];
+  const lamp: THREE.BufferGeometry[] = [bakePart(new THREE.BoxGeometry(W * 0.6, 0.1, 0.06), 0, 1.55, -L * 0.18)];
+  const thrust: THREE.BufferGeometry[] = [];
+  for (const s of [-1, 1]) {
+    trim.push(bakePart(new THREE.BoxGeometry(0.12, 0.42, L * 0.92), s * (W / 2 - 0.02), 1.0, 0));
+    hazard.push(bakePart(new THREE.BoxGeometry(0.04, 0.1, L * 0.5), s * (W / 2 + 0.05), 1.25, L * 0.1));
+    lamp.push(bakePart(new THREE.BoxGeometry(0.28, 0.12, 0.05), s * 0.85, 1.0, -L * 0.48));
+    thrust.push(bakePart(new THREE.CylinderGeometry(0.1, 0.08, 0.1, 10), s * 0.95, 1.55, L * 0.44, Math.PI / 2));
+  }
+  const barrelDark = mergeGroup([
+    bakePart(new THREE.CylinderGeometry(0.07, 0.08, 1.7, 10), -0.14, 0, -0.85, Math.PI / 2),
+    bakePart(new THREE.CylinderGeometry(0.07, 0.08, 1.7, 10), 0.14, 0, -0.85, Math.PI / 2),
+    bakePart(new THREE.BoxGeometry(0.5, 0.3, 0.5), 0, 0, 0),
+  ]);
+  return {
+    hull: {
+      dark: mergeGroup(dark),
+      plate: mergeGroup(plate),
+      trim: mergeGroup(trim),
+      hazard: mergeGroup(hazard),
+      lamp: mergeGroup(lamp),
+      thrust: mergeGroup(thrust),
+    },
+    beacon: bakePart(new THREE.SphereGeometry(0.12, 10, 8), W * 0.35, 2.4, L * 0.36),
+    leg: new THREE.BoxGeometry(0.22, 0.9, 0.22),
+    wheelTire: bakePart(new THREE.CylinderGeometry(0.55, 0.55, 0.42, 16), 0, 0, 0, 0, 0, Math.PI / 2),
+    wheelHub: new THREE.BoxGeometry(0.44, 0.5, 0.12),
+    turretDark: new THREE.CylinderGeometry(0.75, 0.85, 0.3, 16),
+    turretTrim: bakePart(new THREE.BoxGeometry(1.2, 0.55, 1.3), 0, 0.4, 0.1),
+    barrelDark,
+  };
+}
 
 export class VehicleFx {
   private views = new Map<number, BikeView>();
+  private alive = new Set<number>();
+  private bikeGeos: MergedSet | null = null;
+  private apcGeos: ApcGeos | null = null;
   private dark = new THREE.MeshStandardMaterial({ color: 0x24272c, metalness: 0.6, roughness: 0.45 });
   private seat = new THREE.MeshStandardMaterial({ color: 0x15161a, metalness: 0.1, roughness: 0.85 });
   private hazard = new THREE.MeshStandardMaterial({ color: 0xd9a400, metalness: 0.3, roughness: 0.6 });
@@ -51,8 +173,16 @@ export class VehicleFx {
 
   constructor(private scene: THREE.Scene) {}
 
+  private disposeView(v: BikeView): void {
+    this.scene.remove(v.root);
+    v.plate.dispose();
+    v.trim.dispose();
+    v.thrust.dispose();
+    v.beacon?.dispose();
+  }
+
   clear(): void {
-    for (const v of this.views.values()) this.scene.remove(v.root);
+    for (const v of this.views.values()) this.disposeView(v);
     this.views.clear();
   }
 
@@ -73,7 +203,8 @@ export class VehicleFx {
 
   /** `dust(pos, vel)`: kick up a dust puff (the renderer's particles). */
   update(world: World, alpha: number, time: number, dust: (x: number, y: number, z: number, vx: number, vz: number) => void): void {
-    const alive = new Set<number>();
+    const alive = this.alive;
+    alive.clear();
     for (const v of world.vehicles) {
       alive.add(v.id);
       let view = this.views.get(v.id);
@@ -110,15 +241,7 @@ export class VehicleFx {
     }
     for (const [id, view] of this.views) {
       if (alive.has(id)) continue;
-      this.scene.remove(view.root);
-      view.root.traverse((o) => {
-        const m = o as THREE.Mesh;
-        if (m.isMesh) m.geometry.dispose();
-      });
-      view.plate.dispose();
-      view.trim.dispose();
-      view.thrust.dispose();
-      view.beacon?.dispose();
+      this.disposeView(view);
       this.views.delete(id);
     }
   }
@@ -137,47 +260,30 @@ export class VehicleFx {
     view.team = team;
   }
 
+  private mesh(parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, castShadow = true): THREE.Mesh {
+    const m = new THREE.Mesh(geo, mat);
+    m.castShadow = castShadow;
+    m.receiveShadow = true;
+    parent.add(m);
+    return m;
+  }
+
   private build(v: Vehicle): BikeView {
     if (v.kind === 'apc') return this.buildApc(v);
-    const T = tuningOf(v);
-    const L = T.length;
+    const geos = (this.bikeGeos ??= buildBikeGeos());
     const root = new THREE.Group();
     const tilt = new THREE.Group();
     root.add(tilt);
     const plate = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.45, roughness: 0.45 });
     const trim = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.5, roughness: 0.5 });
     const thrust = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: 0xffffff, emissiveIntensity: 1.5 });
-    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0) => {
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(x, y, z);
-      m.rotation.set(rx, ry, rz);
-      m.castShadow = true;
-      m.receiveShadow = true;
-      tilt.add(m);
-      return m;
-    };
-    // Spine: a long low hull, nose (-z) tapering down.
-    add(new THREE.BoxGeometry(0.5, 0.34, L * 0.72), this.dark, 0, 0.2, 0.05);
-    add(new THREE.BoxGeometry(0.62, 0.22, L * 0.5), plate, 0, 0.42, -0.1);
-    add(new THREE.BoxGeometry(0.5, 0.18, 0.7), plate, 0, 0.3, -L * 0.42, -0.35);
-    // Side pods: the hover drives, long cylinders either side.
-    for (const s of [-1, 1]) {
-      const pod = add(new THREE.CylinderGeometry(0.17, 0.2, L * 0.85, 12), trim, s * 0.48, 0.12, 0, Math.PI / 2);
-      void pod;
-      add(new THREE.BoxGeometry(0.06, 0.1, L * 0.6), this.hazard, s * 0.66, 0.15, 0);
-      // Thruster pads under each pod, front and back.
-      for (const z of [-L * 0.3, L * 0.3]) add(new THREE.CylinderGeometry(0.13, 0.13, 0.03, 12), thrust, s * 0.48, -0.08, z);
-      // Rear nozzles.
-      add(new THREE.CylinderGeometry(0.12, 0.09, 0.08, 12), thrust, s * 0.48, 0.12, L * 0.43, Math.PI / 2);
-    }
-    // Seat, tank hump, handlebars, headlight.
-    add(new THREE.BoxGeometry(0.42, 0.12, 0.75), this.seat, 0, 0.58, 0.35);
-    add(new THREE.BoxGeometry(0.44, 0.2, 0.5), plate, 0, 0.6, -0.3);
-    add(new THREE.CylinderGeometry(0.03, 0.03, 0.8, 8), this.dark, 0, 0.78, -0.55, 0, 0, Math.PI / 2);
-    for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.05, 0.28, 0.05), this.dark, s * 0.12, 0.66, -0.52, 0.3);
-    add(new THREE.BoxGeometry(0.22, 0.08, 0.04), this.lamp, 0, 0.36, -L * 0.5 + 0.02);
-    // Fins at the back.
-    add(new THREE.BoxGeometry(0.04, 0.3, 0.35), trim, 0, 0.55, L * 0.38, 0.4);
+    this.mesh(tilt, geos.dark, this.dark);
+    this.mesh(tilt, geos.plate, plate);
+    this.mesh(tilt, geos.trim, trim);
+    this.mesh(tilt, geos.seat!, this.seat, false);
+    this.mesh(tilt, geos.hazard, this.hazard, false);
+    this.mesh(tilt, geos.lamp, this.lamp, false);
+    this.mesh(tilt, geos.thrust, thrust, false);
     const view: BikeView = { root, tilt, plate, trim, thrust, team: -2, phase: Math.random() * 10 };
     this.paint(view, v.team);
     return view;
@@ -189,6 +295,7 @@ export class VehicleFx {
     const L = T.length;
     const W = T.width;
     const g = T.gun!;
+    const geos = (this.apcGeos ??= buildApcGeos());
     const root = new THREE.Group();
     const tilt = new THREE.Group();
     root.add(tilt);
@@ -196,63 +303,46 @@ export class VehicleFx {
     const trim = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.5, roughness: 0.55 });
     const thrust = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: 0xffffff, emissiveIntensity: 1.2 });
     const beacon = new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xffffff, emissiveIntensity: 0.2 });
-    const add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0) => {
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(x, y, z);
-      m.rotation.set(rx, ry, rz);
-      m.castShadow = true;
-      m.receiveShadow = true;
-      parent.add(m);
-      return m;
-    };
-    // Six wheels, three a side.
+
+    // Six wheels, three a side (shared geometries).
     const wheels: THREE.Object3D[] = [];
     for (const s of [-1, 1]) {
       for (const z of [-L * 0.34, 0, L * 0.34]) {
         const wl = new THREE.Group();
         wl.position.set(s * (W / 2 - 0.25), 0.55, z);
         tilt.add(wl);
-        add(wl, new THREE.CylinderGeometry(0.55, 0.55, 0.42, 16), this.seat, 0, 0, 0, 0, 0, Math.PI / 2);
-        add(wl, new THREE.BoxGeometry(0.44, 0.5, 0.12), this.dark, 0, 0, 0); // hub cross (shows the spin)
+        this.mesh(wl, geos.wheelTire, this.seat);
+        this.mesh(wl, geos.wheelHub, this.dark, false);
         wheels.push(wl);
       }
     }
-    // Hull: a low belly, the main box, a sloped glacis at the nose, skirts over the wheels.
-    add(tilt, new THREE.BoxGeometry(W - 0.9, 0.5, L * 0.9), this.dark, 0, 0.75, 0);
-    add(tilt, new THREE.BoxGeometry(W - 0.1, 0.9, L * 0.62), plate, 0, 1.35, L * 0.12);
-    add(tilt, new THREE.BoxGeometry(W - 0.1, 0.5, L * 0.36), plate, 0, 1.15, -L * 0.3, -0.42);
-    for (const s of [-1, 1]) {
-      add(tilt, new THREE.BoxGeometry(0.12, 0.42, L * 0.92), trim, s * (W / 2 - 0.02), 1.0, 0);
-      add(tilt, new THREE.BoxGeometry(0.04, 0.1, L * 0.5), this.hazard, s * (W / 2 + 0.05), 1.25, L * 0.1);
-      // Headlights and the vision slit.
-      add(tilt, new THREE.BoxGeometry(0.28, 0.12, 0.05), this.lamp, s * 0.85, 1.0, -L * 0.48);
-    }
-    add(tilt, new THREE.BoxGeometry(W * 0.6, 0.1, 0.06), this.lamp, 0, 1.55, -L * 0.18);
-    // Rear: the hatch (the spawn bay) and exhaust glow.
-    add(tilt, new THREE.BoxGeometry(W * 0.5, 0.8, 0.06), trim, 0, 1.2, L * 0.43);
-    for (const s of [-1, 1]) add(tilt, new THREE.CylinderGeometry(0.1, 0.08, 0.1, 10), thrust, s * 0.95, 1.55, L * 0.44, Math.PI / 2);
-    // Beacon mast at the back corner.
-    add(tilt, new THREE.CylinderGeometry(0.04, 0.04, 0.6, 6), this.dark, W * 0.35, 2.05, L * 0.36);
-    add(tilt, new THREE.SphereGeometry(0.12, 10, 8), beacon, W * 0.35, 2.4, L * 0.36);
+    // Merged static hull buckets.
+    this.mesh(tilt, geos.hull.dark, this.dark);
+    this.mesh(tilt, geos.hull.plate, plate);
+    this.mesh(tilt, geos.hull.trim, trim);
+    this.mesh(tilt, geos.hull.hazard, this.hazard, false);
+    this.mesh(tilt, geos.hull.lamp, this.lamp, false);
+    this.mesh(tilt, geos.hull.thrust, thrust, false);
+    this.mesh(tilt, geos.beacon, beacon, false);
     // Stabiliser legs at the corners (drop when deployed).
     const legs: THREE.Object3D[] = [];
     for (const s of [-1, 1]) {
       for (const z of [-L * 0.45, L * 0.45]) {
-        const leg = add(tilt, new THREE.BoxGeometry(0.22, 0.9, 0.22), this.hazard, s * (W / 2 - 0.1), 0.55, z);
+        const leg = this.mesh(tilt, geos.leg, this.hazard, false);
+        leg.position.set(s * (W / 2 - 0.1), 0.55, z);
         legs.push(leg);
       }
     }
-    // Turret: a squat ring and housing at the gun seat, and a twin-barrel autocannon.
+    // Turret and merged twin-barrel autocannon.
     const turret = new THREE.Group();
     turret.position.set(0, 1.8, g.seatBack);
     tilt.add(turret);
-    add(turret, new THREE.CylinderGeometry(0.75, 0.85, 0.3, 16), this.dark, 0, 0, 0);
-    add(turret, new THREE.BoxGeometry(1.2, 0.55, 1.3), trim, 0, 0.4, 0.1);
+    this.mesh(turret, geos.turretDark, this.dark);
+    this.mesh(turret, geos.turretTrim, trim);
     const barrel = new THREE.Group();
-    barrel.position.set(0, g.muzzleUp - 1.8 - 0.0, -0.4);
+    barrel.position.set(0, g.muzzleUp - 1.8, -0.4);
     turret.add(barrel);
-    for (const s of [-1, 1]) add(barrel, new THREE.CylinderGeometry(0.07, 0.08, 1.7, 10), this.dark, s * 0.14, 0, -0.85, Math.PI / 2);
-    add(barrel, new THREE.BoxGeometry(0.5, 0.3, 0.5), this.dark, 0, 0, 0);
+    this.mesh(barrel, geos.barrelDark, this.dark);
     const view: BikeView = { root, tilt, plate, trim, thrust, team: -2, phase: Math.random() * 10, turret, barrel, legs, beacon, wheels, legT: v.deployed ? 1 : 0, recoil: 0 };
     this.paint(view, v.team);
     return view;

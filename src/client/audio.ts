@@ -38,24 +38,32 @@ export class Audio {
   private out(pos: { x: number; y: number; z: number } | null, gain: number): AudioNode | null {
     const ctx = this.ctx;
     if (!ctx) return null;
-    const g = ctx.createGain();
     let level = gain;
-    const pan = ctx.createStereoPanner();
+    let panVal = 0;
+    let panned = false;
     if (pos) {
       const dx = pos.x - this.listener.x;
       const dz = pos.z - this.listener.z;
       const d = Math.hypot(dx, pos.y - this.listener.y, dz);
       level *= 1 / (1 + d / 9);
+      if (level < 0.01) return null;
       if (d > 0.5) {
         // Right vector of the listener: (cos yaw, -sin yaw).
         const rx = Math.cos(this.listener.yaw);
         const rz = -Math.sin(this.listener.yaw);
-        pan.pan.value = Math.max(-0.85, Math.min(0.85, (dx * rx + dz * rz) / d));
+        panVal = Math.max(-0.85, Math.min(0.85, (dx * rx + dz * rz) / d));
+        panned = true;
       }
-    }
-    if (level < 0.01) return null;
+    } else if (level < 0.01) return null;
+    const g = ctx.createGain();
     g.gain.value = level;
-    g.connect(pan).connect(this.master);
+    if (panned) {
+      const pan = ctx.createStereoPanner();
+      pan.pan.value = panVal;
+      g.connect(pan).connect(this.master);
+    } else {
+      g.connect(this.master);
+    }
     return g;
   }
 
@@ -70,6 +78,10 @@ export class Audio {
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
     o.connect(g).connect(dest);
+    o.onended = () => {
+      o.disconnect();
+      g.disconnect();
+    };
     o.start(t);
     o.stop(t + dur + 0.02);
   }
@@ -89,6 +101,11 @@ export class Audio {
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
     s.connect(f).connect(g).connect(dest);
+    s.onended = () => {
+      s.disconnect();
+      f.disconnect();
+      g.disconnect();
+    };
     s.start(t, Math.random() * 0.5);
     s.stop(t + dur + 0.02);
   }
@@ -602,7 +619,7 @@ export class Audio {
    * nearest other moving one. Pitch follows speed, loudness the throttle and
    * distance. Call every frame.
    */
-  private engines: { gain: GainNode; oscs: OscillatorNode[]; filter: BiquadFilterNode; pan: StereoPannerNode }[] = [];
+  private engines: { gain: GainNode; oscs: OscillatorNode[]; filter: BiquadFilterNode; pan: StereoPannerNode; silent: boolean; lastF: number; lastFilt: number; lastLevel: number; lastPan: number }[] = [];
   setEngines(world: World, me: number, on = true): void {
     const ctx = this.ctx;
     if (!ctx) return;
@@ -626,43 +643,68 @@ export class Audio {
         return o;
       });
       filter.connect(gain).connect(pan).connect(this.master);
-      this.engines.push({ gain, oscs, filter, pan });
+      this.engines.push({ gain, oscs, filter, pan, silent: true, lastF: 50, lastFilt: 500, lastLevel: 0, lastPan: 0 });
     }
     const mine = on ? (world.vehicles.find((v) => v.driver === me || v.gunner === me) ?? null) : null;
     let other = null;
     let otherD = 70;
-    for (const v of on ? world.vehicles : []) {
-      if (v === mine || v.driver < 0) continue;
-      const d = Math.hypot(v.pos.x - this.listener.x, v.pos.z - this.listener.z);
-      if (d < otherD) {
-        other = v;
-        otherD = d;
+    if (on) {
+      for (const v of world.vehicles) {
+        if (v === mine || v.driver < 0) continue;
+        const d = Math.hypot(v.pos.x - this.listener.x, v.pos.z - this.listener.z);
+        if (d < otherD) {
+          other = v;
+          otherD = d;
+        }
       }
     }
     const t = ctx.currentTime;
-    [mine, other].forEach((v, i) => {
+    const voices = [mine, other];
+    for (let i = 0; i < 2; i++) {
+      const v = voices[i];
       const e = this.engines[i];
       if (!v) {
-        e.gain.gain.setTargetAtTime(0, t, 0.15);
-        return;
+        if (!e.silent) {
+          e.gain.gain.setTargetAtTime(0, t, 0.15);
+          e.silent = true;
+          e.lastLevel = 0;
+        }
+        continue;
       }
+      e.silent = false;
       const sp = Math.hypot(v.vel.x, v.vel.z) / 25;
       // The Bastion: a deeper diesel growl (and it idles even while parked crewed).
       const f = v.kind === 'apc' ? 26 + sp * 55 + Math.max(0, v.throttle) * 6 : 42 + sp * 70 + Math.max(0, v.throttle) * 8;
-      e.oscs[0].frequency.setTargetAtTime(f, t, 0.08);
-      e.oscs[1].frequency.setTargetAtTime(f * 2.01, t, 0.08);
-      e.oscs[2].frequency.setTargetAtTime(f * 0.5, t, 0.08);
-      e.filter.frequency.setTargetAtTime(350 + sp * 900 + Math.max(0, v.throttle) * 300, t, 0.1);
+      if (Math.abs(f - e.lastF) > 0.4) {
+        e.oscs[0].frequency.setTargetAtTime(f, t, 0.08);
+        e.oscs[1].frequency.setTargetAtTime(f * 2.01, t, 0.08);
+        e.oscs[2].frequency.setTargetAtTime(f * 0.5, t, 0.08);
+        e.lastF = f;
+      }
+      const filt = 350 + sp * 900 + Math.max(0, v.throttle) * 300;
+      if (Math.abs(filt - e.lastFilt) > 10) {
+        e.filter.frequency.setTargetAtTime(filt, t, 0.1);
+        e.lastFilt = filt;
+      }
       let level = 0.1 + sp * 0.12 + Math.max(0, v.throttle) * 0.06;
+      let panVal = 0;
       if (i === 1) {
         level *= 1 / (1 + otherD / 12);
         const dx = v.pos.x - this.listener.x;
         const dz = v.pos.z - this.listener.z;
         const d = Math.max(0.5, Math.hypot(dx, dz));
-        e.pan.pan.setTargetAtTime(Math.max(-0.85, Math.min(0.85, (dx * Math.cos(this.listener.yaw) - dz * Math.sin(this.listener.yaw)) / d)), t, 0.1);
-      } else e.pan.pan.setTargetAtTime(0, t, 0.1);
-      e.gain.gain.setTargetAtTime(level * 0.6, t, 0.1);
-    });
+        panVal = Math.max(-0.85, Math.min(0.85, (dx * Math.cos(this.listener.yaw) - dz * Math.sin(this.listener.yaw)) / d));
+      }
+      if (Math.abs(panVal - e.lastPan) > 0.02) {
+        e.pan.pan.setTargetAtTime(panVal, t, 0.1);
+        e.lastPan = panVal;
+      }
+      const gainVal = level * 0.6;
+      if (Math.abs(gainVal - e.lastLevel) > 0.005) {
+        e.gain.gain.setTargetAtTime(gainVal, t, 0.1);
+        e.lastLevel = gainVal;
+      }
+    }
   }
 
   private drone: { gain: GainNode; level: number; nextPulse: number } | null = null;

@@ -45,7 +45,16 @@ function serviceWorker(): Plugin {
       };
       walk(outDir);
       // index.html is cached as the scope root ("./"), which is how the page is opened.
-      const urls = ['./', ...files.filter((f) => f !== 'index.html' && f !== 'sw.js').sort()];
+      // Exclude auxiliary tool pages/workers (editor, lab, anim), unused GLBs, and half-res surface
+      // textures (cached on demand by cacheFirst on touch devices) from install-time precache.
+      const skipPrecache = (f: string) =>
+        f === 'index.html' ||
+        f === 'sw.js' ||
+        /^(editor|lab|anim)\.html$/.test(f) ||
+        /^assets\/(editor|lab|anim|sim\.worker|worker)-/.test(f) ||
+        /^assets\/tex\/half\//.test(f) ||
+        /^assets\/(prop_barrel|prop_barrel_rusty|prop_pipe_run)\.glb$/.test(f);
+      const urls = ['./', ...files.filter((f) => !skipPrecache(f)).sort()];
       const tpl = readFileSync(new URL('./src/sw.template.js', import.meta.url), 'utf8');
       writeFileSync(join(outDir, 'sw.js'), tpl.replace('__VERSION__', version).replace('__PRECACHE__', JSON.stringify(urls, null, 1)));
     },

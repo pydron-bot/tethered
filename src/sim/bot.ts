@@ -26,7 +26,7 @@ import {
   type V3,
   type Box,
 } from './math.ts';
-import { findPath, nearestNode, type NavGraph, type NavLink } from './nav.ts';
+import { findPath, forEachNavNear, nearestNode, type NavGraph, type NavLink } from './nav.ts';
 import { HEIGHT, MOVE } from './physics.ts';
 import { Rng } from './rng.ts';
 import { BLADE, HYDRA, MORTAR, PISTOL, RAIL, T, THROW, W, WEAPONS } from './weapons.ts';
@@ -385,6 +385,11 @@ export class Bot {
   private vehAim: Vehicle | null = null;
   /** Rail Rifle: charge to reach before letting go. */
   private railWant = 1;
+  /** Cached APC deploy spot (constant for the match's spawns and nav graph). */
+  private cachedDeploySpot: V3 | null = null;
+  /** Per-tick cached aimPoint(tgt) shared between aim() and shoot(). */
+  private tickAimTgt = -1;
+  private tickAimPt: V3 | null = null;
 
   constructor(world: World, nav: NavGraph, board: TeamBoard, id: number, profile: BotProfile, seed: number) {
     this.world = world;
@@ -454,6 +459,8 @@ export class Bot {
     const seen = tgt !== null && this.visible.has(tgt.id);
 
     this.chooseWeapon(dt, tgt, seen, inp);
+    this.tickAimTgt = -1;
+    this.tickAimPt = null;
     this.aim(dt, tgt, seen);
     inp.yaw = this.yaw;
     inp.pitch = this.pitch;
@@ -551,8 +558,18 @@ export class Bot {
         this.fade(q.id, dt);
         continue;
       }
-      const toQ = norm(sub(w.center(q), eye));
-      const cosOff = dot(toQ, view);
+      const qcx = q.pos.x;
+      const qcy = q.pos.y + q.height * 0.55;
+      const qcz = q.pos.z;
+      const tdx = qcx - eye.x;
+      const tdy = qcy - eye.y;
+      const tdz = qcz - eye.z;
+      const tl = Math.hypot(tdx, tdy, tdz);
+      const invTl = tl > 1e-9 ? 1 / tl : 0;
+      const toQx = tdx * invTl;
+      const toQy = tdy * invTl;
+      const toQz = tdz * invTl;
+      const cosOff = toQx * view.x + toQy * view.y + toQz * view.z;
       const touch = d < P.touch;
       const inFov = cosOff > cosFov || touch;
       const speed = Math.hypot(q.vel.x, q.vel.z);
@@ -569,28 +586,43 @@ export class Bot {
         continue;
       }
       // Haze hides frames (a zoomed Rail Rifle's thermal optics see through it); an Overload whites us out.
-      const los = (w.col.clear(eye, w.eye(q)) || w.col.clear(eye, w.center(q))) && (scoped || !w.hazeBlocks(eye, w.center(q)));
       let seen = false;
-      if (los && inFov && me.blindT < 0.4) {
-        // Noticing takes a moment, except for someone we were just fighting or bumped into.
-        // A cloaked Infiltrator (roles.ts) is barely there unless it's right on top of us
-        // (or seen through a zoomed Rail Rifle's thermal optics).
-        const cloaked = !scoped && w.cloakedTo(q, eye);
-        const known = !cloaked && w.time - (this.seenAt.get(q.id) ?? -99) < P.memory;
-        let a = this.aware.get(q.id) ?? 0;
-        if (cloaked) a = Math.min(a, 0.5);
-        if (known || touch) a = 1;
-        else {
-          const expected = lookingFor.some((p) => dot(norm(sub({ x: p.x, y: p.y + 1, z: p.z }, eye)), toQ) > 0.94);
-          const rate = spotRate(this.profile.notice, { angle: Math.acos(clamp(cosOff, -1, 1)), dist: d, speed, crouched, firing, expected, scoped }) * (cloaked ? ROLE_TUNING.cloak.spotMult : 1);
-          a = Math.min(1, a + rate * dt + (hurtByQ ? 0.35 : 0));
-        }
-        this.aware.set(q.id, a);
-        seen = a >= 1;
-        if (!seen && a > suspectA) {
-          suspect = q;
-          suspectA = a;
-        }
+      if (inFov && me.blindT < 0.4) {
+        const qCenter = { x: qcx, y: qcy, z: qcz };
+        const clearHaze = scoped || w.clouds.length === 0 || !w.hazeBlocks(eye, qCenter);
+        const los = clearHaze && (w.col.clear(eye, w.eye(q)) || w.col.clear(eye, qCenter));
+        if (los) {
+          // Noticing takes a moment, except for someone we were just fighting or bumped into.
+          // A cloaked Infiltrator (roles.ts) is barely there unless it's right on top of us
+          // (or seen through a zoomed Rail Rifle's thermal optics).
+          const cloaked = !scoped && w.cloakedTo(q, eye);
+          const known = !cloaked && w.time - (this.seenAt.get(q.id) ?? -99) < P.memory;
+          let a = this.aware.get(q.id) ?? 0;
+          if (cloaked) a = Math.min(a, 0.5);
+          if (known || touch) a = 1;
+          else {
+            let expected = false;
+            for (let li = 0; li < lookingFor.length; li++) {
+              const lp = lookingFor[li];
+              const lx = lp.x - eye.x;
+              const ly = lp.y + 1 - eye.y;
+              const lz = lp.z - eye.z;
+              const ll = Math.hypot(lx, ly, lz);
+              if (ll > 1e-9 && (lx * toQx + ly * toQy + lz * toQz) / ll > 0.94) {
+                expected = true;
+                break;
+              }
+            }
+            const rate = spotRate(this.profile.notice, { angle: Math.acos(clamp(cosOff, -1, 1)), dist: d, speed, crouched, firing, expected, scoped }) * (cloaked ? ROLE_TUNING.cloak.spotMult : 1);
+            a = Math.min(1, a + rate * dt + (hurtByQ ? 0.35 : 0));
+          }
+          this.aware.set(q.id, a);
+          seen = a >= 1;
+          if (!seen && a > suspectA) {
+            suspect = q;
+            suspectA = a;
+          }
+        } else this.fade(q.id, dt);
       } else this.fade(q.id, dt);
       if (seen) {
         this.visible.add(q.id);
@@ -680,7 +712,7 @@ export class Bot {
         if (m.dead || m.team === me.team) continue;
         const d = dist(eye, m.pos);
         if (d > 25 || d < 3) continue;
-        if (dot(norm(sub(m.pos, eye)), view) < Math.cos((BOT_FOV_DEG * Math.PI) / 180)) continue;
+        if (dot(norm(sub(m.pos, eye)), view) < cosFov) continue;
         if (!this.rng.chance(0.25 + this.profile.tactics * 0.5)) continue;
         if (!w.col.clear(eye, add(m.pos, scale(m.normal, 0.15)))) continue;
         this.mineAim = m;
@@ -900,6 +932,7 @@ export class Bot {
 
   /** Where a Bastion deploys: 40% of the way from home to the enemy's spawns, on the nav graph. */
   private deploySpot(): V3 {
+    if (this.cachedDeploySpot) return { ...this.cachedDeploySpot };
     const w = this.world;
     const me = this.me;
     const avg = (pts: { pos: V3 }[]) => {
@@ -923,6 +956,7 @@ export class Bot {
         best = n.pos;
       }
     }
+    this.cachedDeploySpot = best;
     return { ...best };
   }
 
@@ -1031,32 +1065,55 @@ export class Bot {
 
     // Clear for the whole width of the bike: rays down both its sides, not just the middle.
     const half = T.radius + 0.1;
+    const la = { x: 0, y: v.pos.y + 0.5, z: 0 };
+    const lb = { x: 0, y: 0, z: 0 };
     const lane = (n: V3): boolean => {
       const dx = n.x - v.pos.x;
       const dz = n.z - v.pos.z;
       const l = Math.hypot(dx, dz) || 1;
       const ox = (-dz / l) * half;
       const oz = (dx / l) * half;
-      for (const k of [0, 1, -1]) {
-        if (!w.col.clear({ x: v.pos.x + ox * k, y: v.pos.y + 0.5, z: v.pos.z + oz * k }, { x: n.x + ox * k, y: n.y + 0.5, z: n.z + oz * k })) return false;
-      }
-      return true;
+      lb.y = n.y + 0.5;
+      la.x = v.pos.x;
+      la.z = v.pos.z;
+      lb.x = n.x;
+      lb.z = n.z;
+      if (!w.col.clear(la, lb)) return false;
+      la.x = v.pos.x + ox;
+      la.z = v.pos.z + oz;
+      lb.x = n.x + ox;
+      lb.z = n.z + oz;
+      if (!w.col.clear(la, lb)) return false;
+      la.x = v.pos.x - ox;
+      la.z = v.pos.z - oz;
+      lb.x = n.x - ox;
+      lb.z = n.z - oz;
+      return w.col.clear(la, lb);
     };
     // Passed nodes: close by, and really on this side of whatever is between (not round a wall's end).
+    let firstBlocked = false;
     while (this.pathI < this.path.length) {
       const n = this.nav.nodes[this.path[this.pathI]].pos;
       const d = distXZ(me.pos, n);
-      if (d < 1.5 || (d < 4 && lane(n))) this.pathI++;
-      else break;
+      if (d < 1.5) this.pathI++;
+      else if (d < 4) {
+        if (lane(n)) this.pathI++;
+        else {
+          firstBlocked = true;
+          break;
+        }
+      } else break;
     }
     let bend = 0;
     if (!steerTo) {
       let pick = this.pathI < this.path.length ? this.pathI : -1;
-      for (let i = this.pathI; i < Math.min(this.path.length, this.pathI + 10); i++) {
-        const n = this.nav.nodes[this.path[i]].pos;
-        if (distXZ(me.pos, n) > 18) break;
-        if (!lane(n)) break;
-        pick = i;
+      if (!firstBlocked) {
+        for (let i = this.pathI; i < Math.min(this.path.length, this.pathI + 10); i++) {
+          const n = this.nav.nodes[this.path[i]].pos;
+          if (distXZ(me.pos, n) > 18) break;
+          if (!lane(n)) break;
+          pick = i;
+        }
       }
       // Can't see far down the path (tight spot): take it slowly.
       if (pick >= 0 && distXZ(me.pos, this.nav.nodes[this.path[pick]].pos) < 7) bend = Math.max(bend, 1.3);
@@ -1267,17 +1324,16 @@ export class Bot {
       if (!los || w.col.clear({ x: n.pos.x, y: n.pos.y + 1.5, z: n.pos.z }, { x: p.x, y: p.y + 1.2, z: p.z })) return n.pos;
       fallback ??= n.pos;
     }
-    // Random picks can miss a small area: scan for the nearest acceptable node instead.
+    // Random picks can miss a small area: scan nearby spatial cells for the nearest acceptable node.
     if (!fallback) {
       let best = Infinity;
-      for (const n of nodes) {
-        if (n.dead) continue;
+      forEachNavNear(this.nav, p.x, p.z, far, (n) => {
         const d = distXZ(n.pos, p);
         if (d >= near && d <= far && Math.abs(n.pos.y - p.y) <= 4 && d < best && this.reachable(n.pos)) {
           best = d;
           fallback = n.pos;
         }
-      }
+      });
     }
     return fallback;
   }
@@ -1309,7 +1365,7 @@ export class Bot {
     const w = this.world;
     const me = this.me;
     const a = w.assault;
-    if (!a) return null;
+    if (!a || !a.isAttacker(me.team)) return null;
     const eye = w.eye(me);
     const cands: { box: Box; range: number; r: number; pri: number }[] = [];
     const gen = a.shootable(me.team);
@@ -1428,10 +1484,13 @@ export class Bot {
       case 'pulse': {
         let need = 0;
         const c = w.center(me);
+        const maxR = ROLE_TUNING.pulse.radius * 0.9;
         for (const q of w.players) {
           if (!q.alive || q.team !== me.team || q === me) continue;
-          if (dist(c, w.center(q)) > ROLE_TUNING.pulse.radius * 0.9 || !w.col.clear(c, w.center(q))) continue;
-          if (q.health < 70 || q.armour < 25) need++;
+          if (q.health >= 70 && q.armour >= 25) continue;
+          const qc = w.center(q);
+          if (dist(c, qc) > maxR || !w.col.clear(c, qc)) continue;
+          need++;
         }
         if (need >= 2 || (need >= 1 && !seen) || me.health < 45) inp.ability = true;
         break;
@@ -1501,12 +1560,22 @@ export class Bot {
         return go(t > 0.7, mid, 0.05);
       }
     } else if (me.nade === T.Mine) {
-      if (tgt && seen) return;
-      const near = (pos: V3) => distXZ(me.pos, pos) < 3 && Math.abs(me.pos.y - pos.y) < 1;
-      const spot = w.pickups.some((pk) => (pk.def.kind === 'hydra' || pk.def.kind === 'rail' || pk.def.kind === 'shield' || pk.def.kind === 'mortar') && near(pk.def.pos));
+      if (!me.onGround || (tgt && seen)) return;
       const guarding = this.goalKind === 'guard' || this.goalKind === 'contest';
-      const crowded = w.mines.some((m) => m.team === me.team && distXZ(m.pos, me.pos) < 6);
-      if ((spot || guarding) && me.onGround && !crowded && this.rng.chance(0.02)) return go(false, null, 0.05);
+      let spot = guarding;
+      if (!spot) {
+        for (const pk of w.pickups) {
+          const k = pk.def.kind;
+          if (k !== 'hydra' && k !== 'rail' && k !== 'shield' && k !== 'mortar') continue;
+          if (Math.abs(me.pos.y - pk.def.pos.y) < 1 && distXZ(me.pos, pk.def.pos) < 3) {
+            spot = true;
+            break;
+          }
+        }
+      }
+      if (!spot) return;
+      for (const m of w.mines) if (m.team === me.team && distXZ(m.pos, me.pos) < 6) return;
+      if (this.rng.chance(0.02)) return go(false, null, 0.05);
     }
   }
 
@@ -1535,23 +1604,22 @@ export class Bot {
     const w = this.world;
     const me = this.me;
     const from = w.eye(tgt);
-    let best: V3 | null = null;
-    let bestScore = Infinity;
-    let checks = 0;
-    for (const n of this.nav.nodes) {
-      if (n.dead) continue;
+    const meTgtD = distXZ(me.pos, tgt.pos);
+    const cands: { pos: V3; score: number }[] = [];
+    forEachNavNear(this.nav, me.pos.x, me.pos.z, 11, (n) => {
       const d = distXZ(n.pos, me.pos);
-      if (d < 1.5 || d > 11 || Math.abs(n.pos.y - me.pos.y) > 1.5) continue;
-      const away = distXZ(n.pos, tgt.pos) - distXZ(me.pos, tgt.pos);
-      if (away < -2) continue; // not towards them
-      const score = d - away * 0.5;
-      if (score >= bestScore) continue;
-      if (++checks > 24) break;
-      if (w.col.clear(from, { x: n.pos.x, y: n.pos.y + 1.2, z: n.pos.z })) continue;
-      best = n.pos;
-      bestScore = score;
+      if (d < 1.5 || d > 11 || Math.abs(n.pos.y - me.pos.y) > 1.5) return;
+      const away = distXZ(n.pos, tgt.pos) - meTgtD;
+      if (away < -2) return; // not towards them
+      cands.push({ pos: n.pos, score: d - away * 0.5 });
+    });
+    cands.sort((a, b) => a.score - b.score);
+    const limit = Math.min(cands.length, 48);
+    for (let i = 0; i < limit; i++) {
+      const p = cands[i].pos;
+      if (!w.col.clear(from, { x: p.x, y: p.y + 1.2, z: p.z })) return p;
     }
-    return best;
+    return null;
   }
 
   /**
@@ -1740,6 +1808,8 @@ export class Bot {
     } else if (tgt && seen && w.time - this.acquiredAt > this.profile.reaction * 0.5) {
       // Reaction lag: the bot tracks a smoothed (late) estimate of where the target is.
       const actual = this.aimPoint(tgt);
+      this.tickAimTgt = tgt.id;
+      this.tickAimPt = actual;
       if (!this.trackPos) this.trackPos = { ...actual };
       const k = clamp(dt / Math.max(0.05, this.profile.reaction * 0.45), 0, 1);
       this.trackPos = add(this.trackPos, scale(sub(actual, this.trackPos), k));
@@ -1867,7 +1937,13 @@ export class Bot {
       for (const pr of w.projectiles) {
         if (pr.kind !== 'sticky' || pr.owner !== me.id || pr.age < MORTAR.sticky.arm) continue;
         const r = MORTAR.sticky.radius * 0.7;
-        const victim = [...this.visible].some((id) => dist(w.center(w.players[id]), pr.pos) < r);
+        let victim = false;
+        for (const id of this.visible) {
+          if (dist(w.center(w.players[id]), pr.pos) < r) {
+            victim = true;
+            break;
+          }
+        }
         if (!victim) continue;
         if (dist(w.center(me), pr.pos) > r) inp.alt = true;
         return;
@@ -1896,7 +1972,7 @@ export class Bot {
     if (this.adsFight && d > adsFrom && !this.losing(tgt)) inp.ads = true;
 
     if (me.weapon === W.Hydra) {
-      const p = this.aimPoint(tgt);
+      const p = this.tickAimTgt === tgt.id && this.tickAimPt ? this.tickAimPt : this.aimPoint(tgt);
       const off = Math.acos(clamp(dot(view, norm(sub(p, eye))), -1, 1));
       const safe = d > 4.5 && !w.col.ray(eye, view, 4.5);
       if (me.load > 0) {
@@ -1910,7 +1986,7 @@ export class Bot {
       return;
     }
     if (me.weapon === W.Mortar) {
-      const p = this.aimPoint(tgt);
+      const p = this.tickAimTgt === tgt.id && this.tickAimPt ? this.tickAimPt : this.aimPoint(tgt);
       const off = Math.acos(clamp(dot(view, norm(sub(p, eye))), -1, 1));
       if (off > Math.atan2(1.6, d) + 0.03 || d < 4.5) return;
       const stickyOut = w.projectiles.some((pr) => pr.kind === 'sticky' && pr.owner === me.id);
@@ -1922,7 +1998,7 @@ export class Bot {
     if (me.weapon === W.Rail) {
       // Hold the charge; let go once lined up and charged enough (unhurried bots wait for full).
       if (me.railCharge <= 0) this.railWant = tgt.lastAttacker === me.id || d < 18 ? 0.35 + this.profile.tactics * 0.4 : 1;
-      const aim = this.aimPoint(tgt);
+      const aim = this.tickAimTgt === tgt.id && this.tickAimPt ? this.tickAimPt : this.aimPoint(tgt);
       const off = Math.acos(clamp(dot(view, norm(sub(aim, eye))), -1, 1));
       // "Lined up" = within the chest, plus a bit of the bot's own wobble (it won't wait for perfect).
       const on = off < Math.atan2(0.5, d) + this.profile.aimError * 0.35;
@@ -2133,7 +2209,7 @@ export class Bot {
       const along = dot(toMe, dir);
       if (along < 0 || along > 16) continue;
       const tHit = along / sp;
-      const miss = Math.hypot(...([toMe.x - dir.x * along, toMe.y - dir.y * along, toMe.z - dir.z * along] as const));
+      const miss = Math.hypot(toMe.x - dir.x * along, toMe.y - dir.y * along, toMe.z - dir.z * along);
       if (tHit > 0.7 || miss > 3) continue;
       this.dodged.add(pr.id);
       if (!this.rng.chance(this.profile.evasion)) continue;

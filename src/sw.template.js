@@ -15,7 +15,16 @@ self.addEventListener('install', (event) => {
     caches
       .open(CACHE)
       // One by one, so a single failed file doesn't throw the whole cache away.
-      .then((cache) => Promise.all(PRECACHE.map((url) => cache.add(new Request(url, { cache: 'reload' })).catch(() => {}))))
+      // Hashed bundle files (assets/*-hash.*) reuse HTTP cache instead of double-downloading on first visit.
+      .then((cache) =>
+        Promise.all(
+          PRECACHE.map((url) =>
+            cache
+              .add(new Request(url, /^assets\/.*-[A-Za-z0-9_-]{8}\.(js|css)$/.test(url) ? undefined : { cache: 'reload' }))
+              .catch(() => {}),
+          ),
+        ),
+      )
       .then(() => self.skipWaiting()),
   );
 });

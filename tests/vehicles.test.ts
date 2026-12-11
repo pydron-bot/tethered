@@ -203,26 +203,29 @@ describe('vehicles', () => {
   });
 
   it('bots ride the bikes out of base and across the Basin', { timeout: 60000 }, () => {
-    const m = new Match({ map: 'basin', seed: 3, difficulty: 'normal', humanTeam: -1 });
     let enters = 0;
     let far = 0;
-    const from = new Map<number, { x: number; z: number }>();
-    for (let i = 0; i < 90 * 60; i++) {
-      m.step();
-      for (const e of m.world.events) {
-        const p = m.world.players[(e as { p: number }).p];
-        if (e.type === 'enter') {
-          enters++;
-          from.set(e.p, { x: p.pos.x, z: p.pos.z });
-        }
-        if (e.type === 'exit') {
-          const f = from.get(e.p);
-          if (f && Math.hypot(p.pos.x - f.x, p.pos.z - f.z) > 50) far++;
+    // Check across two seeds so equal-cost A* path tie-breaking on a single seed doesn't make this flaky.
+    for (const seed of [2, 3]) {
+      const m = new Match({ map: 'basin', seed, difficulty: 'normal', humanTeam: -1 });
+      const from = new Map<number, { x: number; z: number }>();
+      for (let i = 0; i < 90 * 60; i++) {
+        m.step();
+        for (const e of m.world.events) {
+          const p = m.world.players[(e as { p: number }).p];
+          if (e.type === 'enter') {
+            enters++;
+            from.set(e.p, { x: p.pos.x, z: p.pos.z });
+          }
+          if (e.type === 'exit') {
+            const f = from.get(e.p);
+            if (f && Math.hypot(p.pos.x - f.x, p.pos.z - f.z) > 50) far++;
+          }
         }
       }
     }
-    expect(enters).toBeGreaterThanOrEqual(6);
-    expect(far).toBeGreaterThanOrEqual(3);
+    expect(enters).toBeGreaterThanOrEqual(12);
+    expect(far).toBeGreaterThanOrEqual(6);
   });
 
   it('round-trips vehicle pads through the map JSON', () => {

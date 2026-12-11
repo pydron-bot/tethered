@@ -200,7 +200,7 @@ export class MotionBlurPass extends Pass {
       },
       vertexShader: VelocityShader.vertexShader,
       fragmentShader: VelocityShader.fragmentShader,
-      side: THREE.DoubleSide,
+      side: THREE.FrontSide,
     });
     this.mat = new THREE.ShaderMaterial(blurShader(samples));
     this.mat.depthTest = false;
@@ -209,8 +209,10 @@ export class MotionBlurPass extends Pass {
   }
 
   setSize(w: number, h: number): void {
-    this.velTarget.setSize(w, h);
-    this.velMat.uniforms.resolution.value.set(w, h);
+    const vw = Math.max(1, Math.round(w * 0.5));
+    const vh = Math.max(1, Math.round(h * 0.5));
+    this.velTarget.setSize(vw, vh);
+    this.velMat.uniforms.resolution.value.set(vw, vh);
     this.mat.uniforms.resolution.value.set(w, h);
     this.mat.uniforms.aspect.value = w / Math.max(1, h);
   }

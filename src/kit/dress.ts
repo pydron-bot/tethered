@@ -47,7 +47,7 @@ export async function loadKit(opts: LoadOptions = {}): Promise<Kit> {
     const t = await loader.loadAsync(`${base}${texDir}${name}.jpg`);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.repeat.set(1 / tile, 1 / tile);
-    t.anisotropy = 8;
+    t.anisotropy = opts.half ? 2 : 4;
     if (srgb) t.colorSpace = THREE.SRGBColorSpace;
     return t;
   };
@@ -139,13 +139,47 @@ function surfaceMaterial(kit: Kit, look: Look, cache: Map<string, THREE.MeshStan
   return m;
 }
 
+let kitNoiseTex: THREE.DataTexture | null = null;
+/** Tileable 64×64 RG8 noise texture (G is R shifted by (17, 37) for 1-fetch 3D smooth value noise). */
+function getKitNoiseTexture(): THREE.DataTexture {
+  if (kitNoiseTex) return kitNoiseTex;
+  const N = 64;
+  const r = new Uint8Array(N * N);
+  let seed = 0x9e3779b9;
+  for (let i = 0; i < N * N; i++) {
+    seed = Math.imul(seed ^ (seed >>> 15), 2246822519);
+    seed = Math.imul(seed ^ (seed >>> 13), 3266489917);
+    r[i] = ((seed ^ (seed >>> 16)) >>> 24) & 255;
+  }
+  const data = new Uint8Array(N * N * 4);
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const i = (y * N + x) * 4;
+      data[i] = r[y * N + x];
+      data[i + 1] = r[((y + 37) & 63) * N + ((x + 17) & 63)];
+      data[i + 2] = 0;
+      data[i + 3] = 255;
+    }
+  }
+  const t = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearFilter;
+  t.generateMipmaps = false;
+  t.needsUpdate = true;
+  kitNoiseTex = t;
+  return t;
+}
+
 /**
  * Large-scale variation so tiled surfaces don't repeat visibly: slow world-space
- * value noise (two octaves, ~9 m and ~31 m) darkens and warms the albedo by up to
- * ~20% and roughens grimy patches. Same shader for every kit material.
+ * 3D value noise backed by a 64×64 tileable noise texture (two octaves, ~9 m and ~31 m)
+ * darkens and warms the albedo by up to ~20% and roughens grimy patches.
  */
 function addMacroVariation(m: THREE.MeshStandardMaterial): void {
+  const noiseTex = getKitNoiseTexture();
   m.onBeforeCompile = (sh) => {
+    sh.uniforms.uKitNoise = { value: noiseTex };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vKitWorld;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvKitWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
@@ -153,12 +187,15 @@ function addMacroVariation(m: THREE.MeshStandardMaterial): void {
       .replace(
         '#include <common>',
         `#include <common>
+uniform sampler2D uKitNoise;
 varying vec3 vKitWorld;
-float kitHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float kitNoise(vec3 x) {
-  vec3 i = floor(x); vec3 f = fract(x); f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(mix(kitHash(i), kitHash(i + vec3(1,0,0)), f.x), mix(kitHash(i + vec3(0,1,0)), kitHash(i + vec3(1,1,0)), f.x), f.y),
-             mix(mix(kitHash(i + vec3(0,0,1)), kitHash(i + vec3(1,0,1)), f.x), mix(kitHash(i + vec3(0,1,1)), kitHash(i + vec3(1,1,1)), f.x), f.y), f.z);
+  vec3 i = floor(x);
+  vec3 f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  vec2 uv = (i.xy + vec2(17.0, 37.0) * i.z + f.xy + 0.5) / 64.0;
+  vec2 rg = texture2D(uKitNoise, uv).rg;
+  return mix(rg.r, rg.g, f.z);
 }
 float kitMacro() { return kitNoise(vKitWorld / 9.0) * 0.6 + kitNoise(vKitWorld / 31.0 + 7.3) * 0.4; }`,
       )
@@ -170,7 +207,7 @@ diffuseColor.rgb *= mix(vec3(0.78, 0.76, 0.74), vec3(1.06, 1.05, 1.03), smoothst
       )
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor + (0.5 - kitM) * 0.15, 0.04, 1.0);');
   };
-  m.customProgramCacheKey = () => 'kit-macro';
+  m.customProgramCacheKey = () => 'kit-macro-tex';
 }
 
 /** Box geometry with world-metre UVs, the same mapping as render.ts boxGeometry(). */
@@ -264,7 +301,7 @@ export function dressMap(map: GameMap, kit: Kit, opts: DressOptions = {}): THREE
   const group = new THREE.Group();
   group.name = 'dressing';
   const cache = new Map<string, THREE.MeshStandardMaterial>();
-  const buckets = new Map<THREE.Material, { cast: boolean; parts: THREE.BufferGeometry[] }>();
+  const buckets = new Map<string, { mat: THREE.Material; cast: boolean; parts: THREE.BufferGeometry[] }>();
   let crateI = 0;
 
   for (const b of map.boxes) {
@@ -275,7 +312,9 @@ export function dressMap(map: GameMap, kit: Kit, opts: DressOptions = {}): THREE
     if (b.team >= 0 && (b.kind === 'deck' || b.kind === 'step' || b.kind === 'catwalk')) side = { surface: 'plate', tint: TEAM_TINT[opts.teamOf ? opts.teamOf(b.team) : b.team] };
     // BoxGeometry face order: +x, -x, +y, -y, +z, -z.
     const faceLooks: Look[] = [side, side, L.top ?? side, L.bottom ?? side, side, side];
-    const g = boxGeo(b).toNonIndexed();
+    const raw = boxGeo(b);
+    const g = raw.toNonIndexed();
+    raw.dispose();
     const cast = b.kind !== 'floor' && b.kind !== 'wall';
     for (const grp of g.groups) {
       const mat = surfaceMaterial(kit, faceLooks[grp.materialIndex ?? 0], cache);
@@ -284,15 +323,18 @@ export function dressMap(map: GameMap, kit: Kit, opts: DressOptions = {}): THREE
         const src = g.getAttribute(name);
         part.setAttribute(name, new THREE.BufferAttribute((src.array as Float32Array).slice(grp.start * src.itemSize, (grp.start + grp.count) * src.itemSize), src.itemSize));
       }
-      let bk = buckets.get(mat);
-      if (!bk) buckets.set(mat, (bk = { cast, parts: [] }));
+      const bkKey = `${mat.name}:${cast}`;
+      let bk = buckets.get(bkKey);
+      if (!bk) buckets.set(bkKey, (bk = { mat, cast, parts: [] }));
       bk.parts.push(part);
     }
+    g.dispose();
   }
-  for (const [mat, bk] of buckets) {
+  for (const bk of buckets.values()) {
     const geo = mergeGeometries(bk.parts);
+    for (const p of bk.parts) p.dispose();
     if (!geo) continue;
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(geo, bk.mat);
     mesh.castShadow = bk.cast;
     mesh.receiveShadow = true;
     group.add(mesh);

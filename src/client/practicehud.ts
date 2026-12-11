@@ -133,7 +133,10 @@ export class PracticeHud {
       const n = pr.activeDummies().length;
       title += ` · ${n} ${st.duelSkill.toUpperCase()} BOT${n > 1 ? 'S' : ''} · YOU <b>${pr.duel[0]}</b> – <b>${pr.duel[1]}</b>`;
     }
-    this.title.innerHTML = title;
+    if (this.title.dataset.last !== title) {
+      this.title.dataset.last = title;
+      this.title.innerHTML = title;
+    }
 
     // Course clock.
     const course = st.drill === 'course';
@@ -142,28 +145,42 @@ export class PracticeHud {
     if (course) {
       const c = pr.course;
       const t = pr.courseTime();
-      this.clock.textContent = c.phase === 'idle' ? 'TO THE START' : c.phase === 'armed' ? 'READY' : fmtTime(t);
+      const clockStr = c.phase === 'idle' ? 'TO THE START' : c.phase === 'armed' ? 'READY' : fmtTime(t);
+      if (this.clock.textContent !== clockStr) this.clock.textContent = clockStr;
       this.clock.classList.toggle('done', c.phase === 'done');
       const cps = pr.def.course.checkpoints;
       const parts = cps.map((cp, i) => `<span class="${i < c.splits.length ? 'got' : i === c.next && c.phase === 'running' ? 'next' : ''}">${cp.name} ${i < c.splits.length ? fmtTime(c.splits[i]) : ''}</span>`);
       parts.push(`<span class="${c.phase === 'running' && c.next >= cps.length ? 'next' : ''}">Finish</span>`);
-      this.splits.innerHTML = `${parts.join(' › ')} <em>best ${fmtTime(c.best)}</em>`;
+      const splitHtml = `${parts.join(' › ')} <em>best ${fmtTime(c.best)}</em>`;
+      if (this.splits.dataset.last !== splitHtml) {
+        this.splits.dataset.last = splitHtml;
+        this.splits.innerHTML = splitHtml;
+      }
     }
 
     // The weapon in hand (or the throwable while cooking).
     const row = me.cookT >= 0 ? pr.stats.rows[WEAPONS.length] : pr.stats.rows[me.weapon];
     const name = me.cookT >= 0 ? THROWABLES[me.nade]?.name ?? 'Throwables' : WEAPONS[me.weapon].name;
+    let wHtml: string;
     if (row.shots + row.hits > 0) {
       const ttk = row.ttkN ? ` · TTK <b>${(row.ttkSum / row.ttkN).toFixed(2)} s</b> (best ${row.ttkBest.toFixed(2)})` : '';
       const head = row.hits ? ` · head ${Math.round((row.head / row.hits) * 100)}%` : '';
-      this.weaponLine.innerHTML = `<b>${name.toUpperCase()}</b> ${row.hits}/${row.shots} hits · <b>${Math.round(accuracy(row) * 100)}%</b>${head} · ${Math.round(row.damage)} dmg · ${row.kills} kills${ttk}`;
-    } else this.weaponLine.innerHTML = `<b>${name.toUpperCase()}</b> <span class="dim">no shots yet</span>`;
+      wHtml = `<b>${name.toUpperCase()}</b> ${row.hits}/${row.shots} hits · <b>${Math.round(accuracy(row) * 100)}%</b>${head} · ${Math.round(row.damage)} dmg · ${row.kills} kills${ttk}`;
+    } else wHtml = `<b>${name.toUpperCase()}</b> <span class="dim">no shots yet</span>`;
+    if (this.weaponLine.dataset.last !== wHtml) {
+      this.weaponLine.dataset.last = wHtml;
+      this.weaponLine.innerHTML = wHtml;
+    }
     const lh = pr.stats.lastHit;
     const lk = pr.stats.lastKill;
     const parts: string[] = [];
     if (lh) parts.push(`last hit <b>${Math.round(lh.damage)}</b>${lh.head ? ' HEAD' : ''} ${KILL_LABEL[lh.kind]} at ${lh.dist.toFixed(1)} m`);
     if (lk) parts.push(`last kill <b>${lk.ttk < 0.02 ? 'one hit' : `${lk.ttk.toFixed(2)} s`}</b> · ${lk.hits} hit${lk.hits === 1 ? '' : 's'} · ${KILL_LABEL[lk.kind]}${lk.head ? ' ◎' : ''}`);
-    this.lastLine.innerHTML = parts.join(' &nbsp;·&nbsp; ');
+    const lastHtml = parts.join(' &nbsp;·&nbsp; ');
+    if (this.lastLine.dataset.last !== lastHtml) {
+      this.lastLine.dataset.last = lastHtml;
+      this.lastLine.innerHTML = lastHtml;
+    }
 
     // Rangefinder: what's under the crosshair, and how far.
     if (me.alive) {
@@ -174,17 +191,21 @@ export class PracticeHud {
       let who = '';
       for (const q of w.players) {
         if (!q.alive || q.id === me.id) continue;
-        for (const b of [headBox(q), torsoBox(q)]) {
-          const r = rayBox(o, d, b, t);
-          if (r && r.t < t) {
-            t = r.t;
-            who = q.name;
-          }
+        const r1 = rayBox(o, d, headBox(q), t);
+        if (r1 && r1.t < t) {
+          t = r1.t;
+          who = q.name;
+        }
+        const r2 = rayBox(o, d, torsoBox(q), t);
+        if (r2 && r2.t < t) {
+          t = r2.t;
+          who = q.name;
         }
       }
-      this.range.textContent = Number.isFinite(t) ? `${t.toFixed(1)} m${who ? ` · ${who}` : ''}` : '';
+      const rangeStr = Number.isFinite(t) ? `${t.toFixed(1)} m${who ? ` · ${who}` : ''}` : '';
+      if (this.range.textContent !== rangeStr) this.range.textContent = rangeStr;
       this.range.classList.toggle('on-target', !!who);
-    } else this.range.textContent = '';
+    } else if (this.range.textContent !== '') this.range.textContent = '';
 
     if (this.toastT > 0) {
       this.toastT -= dt;
@@ -195,22 +216,28 @@ export class PracticeHud {
   }
 
   private updateNums(dt: number): void {
-    const el = document.getElementById('view');
-    const W = el?.clientWidth || innerWidth;
-    const H = el?.clientHeight || innerHeight;
+    if (!this.nums.length) return;
+    // Use window dimensions instead of reading #view clientWidth/clientHeight (avoids forced reflow after DOM writes).
+    const W = innerWidth;
+    const H = innerHeight;
+    let anyExpired = false;
     for (const n of this.nums) {
       n.age += dt;
       const life = n.victim < 0 ? 1.3 : 0.9;
+      if (n.age > life) {
+        n.el.remove();
+        anyExpired = true;
+        continue;
+      }
       const v = this.v.set(n.pos.x, n.pos.y + n.age * 0.9, n.pos.z).project(this.camera);
-      if (n.age > life || v.z > 1 || v.z < -1) {
+      if (v.z > 1 || v.z < -1) {
         n.el.style.opacity = '0';
-        if (n.age > life) n.el.remove();
         continue;
       }
       n.el.style.opacity = String(Math.min(1, (life - n.age) / 0.35));
       n.el.style.transform = `translate(${(v.x * 0.5 + 0.5) * W + n.dx}px, ${(-v.y * 0.5 + 0.5) * H}px) translate(-50%, -50%) scale(${1 + Math.max(0, 0.15 - n.age) * 3})`;
     }
-    this.nums = this.nums.filter((n) => n.age <= (n.victim < 0 ? 1.3 : 0.9));
+    if (anyExpired) this.nums = this.nums.filter((n) => n.age <= (n.victim < 0 ? 1.3 : 0.9));
   }
 
   private clearNums(): void {

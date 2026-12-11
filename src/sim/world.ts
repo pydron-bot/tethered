@@ -18,6 +18,7 @@ import {
   dot,
   norm,
   rayBox,
+  rayBoxT,
   scale,
   sub,
   v3,
@@ -439,6 +440,7 @@ export class World {
   clouds: Cloud[] = [];
   sentries: Sentry[] = [];
   vehicles: Vehicle[] = [];
+  private vehiclesById = new Map<number, Vehicle>();
   /** Per vehicle pad: when it may build its next vehicle. */
   padReadyAt: number[] = [];
   pickups: Pickup[];
@@ -689,7 +691,9 @@ export class World {
   }
 
   private stepPlayer(p: Player, inp: Input, dt: number): void {
-    p.prevPos = copy(p.pos);
+    p.prevPos.x = p.pos.x;
+    p.prevPos.y = p.pos.y;
+    p.prevPos.z = p.pos.z;
     if (!p.alive) {
       if (this.time >= p.respawnAt) this.spawn(p);
       return;
@@ -1237,7 +1241,9 @@ export class World {
           }
         }
     }
-    this.mines = this.mines.filter((x) => !x.dead);
+    let anyDead = false;
+    for (let i = 0; i < this.mines.length; i++) if (this.mines[i].dead) { anyDead = true; break; }
+    if (anyDead) this.mines = this.mines.filter((x) => !x.dead);
   }
 
   private detonateMine(mine: Mine): void {
@@ -1248,27 +1254,44 @@ export class World {
 
   /** Haze clouds expire; chaff scrambles enemy frames inside. */
   private stepClouds(): void {
+    if (this.clouds.length === 0) return;
+    let anyExpired = false;
     for (const c of this.clouds) {
+      if (this.time >= c.until) anyExpired = true;
       if (!c.chaff) continue;
       for (const q of this.players) {
         if (!q.alive || q.team === c.team || !this.hittable(q)) continue;
         if (dist(this.center(q), c.pos) < c.radius) q.scrambleT = Math.max(q.scrambleT, THROW.haze.scramble);
       }
     }
-    this.clouds = this.clouds.filter((c) => this.time < c.until);
+    if (anyExpired) this.clouds = this.clouds.filter((c) => this.time < c.until);
   }
 
   /** Does Haze block the sight line a→b? (A cloud's middle 85% is opaque.) */
   hazeBlocks(a: V3, b: V3): boolean {
-    if (this.clouds.length === 0) return false;
-    const ab = sub(b, a);
-    const len = Math.hypot(ab.x, ab.y, ab.z);
+    const n = this.clouds.length;
+    if (n === 0) return false;
+    const abx = b.x - a.x;
+    const aby = b.y - a.y;
+    const abz = b.z - a.z;
+    const len = Math.hypot(abx, aby, abz);
     if (len < 1e-6) return false;
-    const d = scale(ab, 1 / len);
-    for (const c of this.clouds) {
-      const r = c.radius * 0.85 * Math.min(1, (this.time - c.born) / 0.6);
-      const t = clamp(dot(sub(c.pos, a), d), 0, len);
-      if (dist(add(a, scale(d, t)), c.pos) < r) return true;
+    const invLen = 1 / len;
+    const dx = abx * invLen;
+    const dy = aby * invLen;
+    const dz = abz * invLen;
+    const now = this.time;
+    for (let i = 0; i < n; i++) {
+      const c = this.clouds[i];
+      const grow = (now - c.born) / 0.6;
+      const r = c.radius * 0.85 * (grow < 1 ? grow : 1);
+      let t = (c.pos.x - a.x) * dx + (c.pos.y - a.y) * dy + (c.pos.z - a.z) * dz;
+      if (t < 0) t = 0;
+      else if (t > len) t = len;
+      const ex = a.x + dx * t - c.pos.x;
+      const ey = a.y + dy * t - c.pos.y;
+      const ez = a.z + dz * t - c.pos.z;
+      if (ex * ex + ey * ey + ez * ez < r * r) return true;
     }
     return false;
   }
@@ -1378,19 +1401,29 @@ export class World {
   ): { pos: V3; wall: { t: number; normal: V3 } | null; dist: number } {
     const wall = this.col.ray(from, dir, range);
     let maxT = wall ? wall.t : range;
+    const fx = from.x;
+    const fy = from.y;
+    const fz = from.z;
+    const invX = Math.abs(dir.x) < 1e-12 ? 0 : 1 / dir.x;
+    const invY = Math.abs(dir.y) < 1e-12 ? 0 : 1 / dir.y;
+    const invZ = Math.abs(dir.z) < 1e-12 ? 0 : 1 / dir.z;
     let victim: Player | null = null;
     let head = false;
     for (const q of this.players) {
       if (!q.alive || q === p || q.team === p.team || !this.hittable(q)) continue;
-      const h1 = rayBox(from, dir, headBox(q), maxT);
-      if (h1) {
-        maxT = h1.t;
+      const qx = q.pos.x;
+      const qy = q.pos.y;
+      const qz = q.pos.z;
+      const top = qy + q.height;
+      const t1 = rayBoxT(fx, fy, fz, invX, invY, invZ, qx - HEAD_HALF, top - HEAD_DROP, qz - HEAD_HALF, qx + HEAD_HALF, top, qz + HEAD_HALF, maxT);
+      if (t1 >= 0) {
+        maxT = t1;
         victim = q;
         head = true;
       }
-      const h2 = rayBox(from, dir, torsoBox(q), maxT);
-      if (h2) {
-        maxT = h2.t;
+      const t2 = rayBoxT(fx, fy, fz, invX, invY, invZ, qx - RADIUS, qy, qz - RADIUS, qx + RADIUS, top - HEAD_DROP, qz + RADIUS, maxT);
+      if (t2 >= 0) {
+        maxT = t2;
         victim = q;
         head = false;
       }
@@ -1400,9 +1433,9 @@ export class World {
     for (const m of this.mines) {
       if (m.dead || m.team === p.team) continue;
       const r = 0.2;
-      const h = rayBox(from, dir, { min: { x: m.pos.x - r, y: m.pos.y - r, z: m.pos.z - r }, max: { x: m.pos.x + r, y: m.pos.y + r, z: m.pos.z + r } }, maxT);
-      if (h) {
-        maxT = h.t;
+      const t = rayBoxT(fx, fy, fz, invX, invY, invZ, m.pos.x - r, m.pos.y - r, m.pos.z - r, m.pos.x + r, m.pos.y + r, m.pos.z + r, maxT);
+      if (t >= 0) {
+        maxT = t;
         mineHit = m;
         victim = null;
       }
@@ -1411,9 +1444,9 @@ export class World {
     let sentryHit: Sentry | null = null;
     for (const s of this.sentries) {
       if (s.dead || s.team === p.team) continue;
-      const h = rayBox(from, dir, sentryBox(s), maxT);
-      if (h) {
-        maxT = h.t;
+      const t = rayBoxT(fx, fy, fz, invX, invY, invZ, s.pos.x - SENTRY_HALF, s.pos.y, s.pos.z - SENTRY_HALF, s.pos.x + SENTRY_HALF, s.pos.y + SENTRY_HEAD + 0.3, s.pos.z + SENTRY_HALF, maxT);
+      if (t >= 0) {
+        maxT = t;
         sentryHit = s;
         victim = null;
         mineHit = null;
@@ -1423,6 +1456,15 @@ export class World {
     let vehicleHit: Vehicle | null = null;
     for (const v of this.vehicles) {
       if (v.dead || v.team === p.team) continue;
+      const T = tuningOf(v);
+      const r = Math.max(T.length, T.width, T.height) * 0.75 + 0.5;
+      const vx = v.pos.x - fx;
+      const vy = v.pos.y + T.height * 0.5 - fy;
+      const vz = v.pos.z - fz;
+      const proj = vx * dir.x + vy * dir.y + vz * dir.z;
+      if (proj < -r || proj > maxT + r) continue;
+      const perpSq = vx * vx + vy * vy + vz * vz - proj * proj;
+      if (perpSq > r * r) continue;
       const h = rayVehicle(from, dir, v, maxT);
       if (h) {
         maxT = h.t;
@@ -1813,8 +1855,8 @@ export class World {
   // --------------------------------------------------------------- vehicles
 
   vehicleById(id: number): Vehicle | null {
-    for (const v of this.vehicles) if (v.id === id && !v.dead) return v;
-    return null;
+    const v = this.vehiclesById.get(id);
+    return v && !v.dead ? v : null;
   }
 
   /** Can shots, blasts and blades reach this frame? Not the crew inside an enclosed vehicle. */
@@ -1861,6 +1903,7 @@ export class World {
       dead: false,
     };
     this.vehicles.push(v);
+    this.vehiclesById.set(v.id, v);
     this.events.push({ type: 'vehicleSpawn', id: v.id });
     return true;
   }
@@ -2049,7 +2092,9 @@ export class World {
    */
   private driveVehicle(v: Vehicle, inp: Input | null, dt: number): void {
     const T = tuningOf(v);
-    v.prevPos = copy(v.pos);
+    v.prevPos.x = v.pos.x;
+    v.prevPos.y = v.pos.y;
+    v.prevPos.z = v.pos.z;
     v.prevYaw = v.yaw;
     const throttle = inp ? clamp(inp.mz, -1, 1) : 0;
     v.throttle = throttle;
@@ -2201,18 +2246,46 @@ export class World {
 
   /** Driverless vehicles coast and settle; wrecks are cleared; pads build replacements; abandoned ones are recalled. */
   private stepVehicles(dt: number): void {
+    let anyDead = false;
     for (const v of this.vehicles) {
-      if (v.dead || v.driver >= 0) continue;
-      this.driveVehicle(v, null, dt);
-      if (v.dead) continue;
+      if (v.dead) {
+        anyDead = true;
+        continue;
+      }
+      if (v.driver >= 0) continue;
+      // Fast path for motionless parked/deployed vehicles after they have settled.
+      const settled =
+        v.onGround &&
+        v.vel.x === 0 &&
+        v.vel.y === 0 &&
+        v.vel.z === 0 &&
+        Math.abs(v.roll) < 1e-5 &&
+        this.time - v.leftAt > 0.6;
+      if (settled) {
+        v.prevPos.x = v.pos.x;
+        v.prevPos.y = v.pos.y;
+        v.prevPos.z = v.pos.z;
+        v.prevYaw = v.yaw;
+        v.throttle = 0;
+      } else {
+        this.driveVehicle(v, null, dt);
+      }
+      if (v.dead) {
+        anyDead = true;
+        continue;
+      }
       const pad = this.map.vehicles![v.pad];
       if (v.gunner < 0 && !v.deployed && this.time - v.leftAt > tuningOf(v).abandon && distXZ(v.pos, pad.pos) > 6) {
         v.dead = true;
+        anyDead = true;
         this.padReadyAt[v.pad] = this.time + 3;
         this.events.push({ type: 'vehicleGone', id: v.id });
       }
     }
-    if (this.vehicles.some((v) => v.dead)) this.vehicles = this.vehicles.filter((v) => !v.dead);
+    if (anyDead) {
+      for (const v of this.vehicles) if (v.dead) this.vehiclesById.delete(v.id);
+      this.vehicles = this.vehicles.filter((v) => !v.dead);
+    }
     const pads = this.map.vehicles ?? [];
     for (let i = 0; i < pads.length; i++) {
       if (this.time < this.padReadyAt[i] || this.vehicles.some((v) => v.pad === i)) continue;
@@ -2242,9 +2315,16 @@ export class World {
   }
 
   private stepProjectiles(dt: number): void {
+    if (this.projectiles.length === 0) return;
+    let anyDead = false;
     for (const pr of this.projectiles) {
-      if (pr.dead) continue;
-      pr.prev = copy(pr.pos);
+      if (pr.dead) {
+        anyDead = true;
+        continue;
+      }
+      pr.prev.x = pr.pos.x;
+      pr.prev.y = pr.pos.y;
+      pr.prev.z = pr.pos.z;
       pr.age += dt;
       const owner = this.players[pr.owner] ?? null;
       if (pr.stuckTo !== undefined) {
@@ -2261,8 +2341,9 @@ export class World {
       if (pr.stuckTo === undefined) this.moveProjectile(pr, owner, dt);
       if (!pr.dead && pr.fuse > 0 && pr.age >= pr.fuse) this.burst(pr);
       if (!pr.dead && ((pr.fuse <= 0 && pr.age > 8) || pr.pos.y < this.map.killY)) pr.dead = true;
+      if (pr.dead) anyDead = true;
     }
-    this.projectiles = this.projectiles.filter((pr) => !pr.dead);
+    if (anyDead) this.projectiles = this.projectiles.filter((pr) => !pr.dead);
   }
 
   private moveProjectile(pr: Projectile, owner: Player | null, dt: number): void {
@@ -2272,14 +2353,24 @@ export class World {
     const d = norm(pr.vel);
     const wall = this.col.ray(pr.pos, d, stepLen);
     let tHit = wall ? wall.t : stepLen;
+    const px = pr.pos.x;
+    const py = pr.pos.y;
+    const pz = pr.pos.z;
+    const invX = Math.abs(d.x) < 1e-12 ? 0 : 1 / d.x;
+    const invY = Math.abs(d.y) < 1e-12 ? 0 : 1 / d.y;
+    const invZ = Math.abs(d.z) < 1e-12 ? 0 : 1 / d.z;
+    const padR = RADIUS + PROJECTILE_PAD;
+    const reach = tHit + padR;
     let hitPlayer: Player | null = null;
     for (const q of this.players) {
       if (!q.alive || q.id === pr.owner || !this.hittable(q)) continue;
       if (pr.kind !== 'rocket' && q.team === pr.team) continue;
-      const bb = bodyBox(q.pos, q.height, RADIUS + PROJECTILE_PAD);
-      const h = rayBox(pr.pos, d, bb, tHit);
-      if (h) {
-        tHit = h.t;
+      const qx = q.pos.x;
+      const qz = q.pos.z;
+      if (Math.abs(qx - px) > reach || Math.abs(qz - pz) > reach) continue;
+      const t = rayBoxT(px, py, pz, invX, invY, invZ, qx - padR, q.pos.y, qz - padR, qx + padR, q.pos.y + q.height, qz + padR, tHit);
+      if (t >= 0) {
+        tHit = t;
         hitPlayer = q;
       }
     }
@@ -2483,10 +2574,17 @@ export class World {
         }
         continue;
       }
+      const px = pk.def.pos.x;
+      const py = pk.def.pos.y;
+      const pz = pk.def.pos.z;
       for (const p of this.players) {
         if (!p.alive) continue;
-        const dy = p.pos.y - pk.def.pos.y;
-        if (distXZ(p.pos, pk.def.pos) > 1.1 || dy < -0.6 || dy > 1.6) continue;
+        const dx = p.pos.x - px;
+        if (dx > 1.1 || dx < -1.1) continue;
+        const dz = p.pos.z - pz;
+        if (dz > 1.1 || dz < -1.1) continue;
+        const dy = p.pos.y - py;
+        if (dy < -0.6 || dy > 1.6 || dx * dx + dz * dz > 1.21) continue;
         if (!this.applyPickup(p, pk.def.kind)) continue;
         pk.available = false;
         pk.timer = pk.def.respawn;

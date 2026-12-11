@@ -7,6 +7,13 @@ that the top entry matches `package.json`.
 
 Entry format: `## x.y.z — YYYY-MM-DD — Title`, then `- ` bullet lines (plain text, `**bold**` allowed).
 
+## 0.25.1 — 2026-12-11 — Performance pass
+
+- **Smoother gunfights and bot matches.** Simulation, pathfinding and collision checks now run around five times faster, keeping frame times steady even in full-lobby matches on large maps like Tailings Basin.
+- **Faster graphics on High, Medium and Low.** Bloom, ambient occlusion and motion-blur velocity passes now render at true half resolution, map surface shading is much lighter on the GPU, static props and vehicle parts are batched into fewer draw calls, and **Low** graphics turns off shadows and caps resolution for low-power devices.
+- **Less stutter and lower memory use.** HUD updates, kill-cam static and distant audio now skip unnecessary work, and match effects clean up their GPU memory properly between rounds.
+- **Quicker startup and smaller offline download.** The main menu no longer builds every map before you play, the Firing Range and dev tools load only when opened, and the offline cache is nearly 2 MB leaner.
+
 ## 0.25.0 — 2026-12-10 — Motion blur
 
 - **Motion blur.** The world now smears as you run, dodge and turn: walls rushing past at your side streak, the distance stays crisp. It sells the speed without getting in the way.

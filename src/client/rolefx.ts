@@ -15,9 +15,18 @@ interface SentryView {
 
 export class RoleFx {
   private sentries = new Map<number, SentryView>();
+  private alive = new Set<number>();
   private dark = new THREE.MeshStandardMaterial({ color: 0x2b2e33, metalness: 0.5, roughness: 0.55 });
   private hazard = new THREE.MeshStandardMaterial({ color: 0xd9a400, metalness: 0.3, roughness: 0.6 });
   private barrel = new THREE.MeshStandardMaterial({ color: 0x15171a, metalness: 0.7, roughness: 0.35 });
+  private teamPlates = TEAM_COLORS.map((c) => new THREE.MeshStandardMaterial({ color: c.plate, metalness: 0.45, roughness: 0.5 }));
+  // Shared sentry geometries (zero allocation / zero leak across deployments).
+  private legGeo = new THREE.BoxGeometry(0.08, 0.75, 0.08);
+  private postGeo = new THREE.CylinderGeometry(0.09, 0.12, SENTRY_HEAD - 0.2, 10);
+  private bodyGeo = new THREE.BoxGeometry(0.46, 0.3, 0.5);
+  private cheekGeo = new THREE.BoxGeometry(0.05, 0.22, 0.38);
+  private barrelGeo = new THREE.CylinderGeometry(0.035, 0.04, 0.55, 8);
+  private eyeGeo = new THREE.BoxGeometry(0.28, 0.06, 0.02);
   /** Cloak: a glassy, see-through skin (env reflections give the shimmer). Teammates see a little more of it. */
   private cloakMat = [
     new THREE.MeshStandardMaterial({ color: 0x0a0c10, metalness: 1, roughness: 0.08, transparent: true, opacity: 0.32, depthWrite: false, envMapIntensity: 2 }),
@@ -29,14 +38,18 @@ export class RoleFx {
 
   /** New match: drop every turret. */
   clear(): void {
-    for (const v of this.sentries.values()) this.scene.remove(v.root);
+    for (const v of this.sentries.values()) {
+      this.scene.remove(v.root);
+      v.light.dispose();
+    }
     this.sentries.clear();
   }
 
   /** `viewTeam`: the watching player's team (-1 spectating). */
   update(world: World, frames: (FrameModel | undefined)[], viewTeam: number, time: number, thermal = false): void {
     // Turrets: add new ones, drop dead ones, aim the heads.
-    const alive = new Set<number>();
+    const alive = this.alive;
+    alive.clear();
     for (const s of world.sentries) {
       alive.add(s.id);
       let v = this.sentries.get(s.id);
@@ -54,6 +67,7 @@ export class RoleFx {
     for (const [id, v] of this.sentries) {
       if (alive.has(id)) continue;
       this.scene.remove(v.root);
+      v.light.dispose();
       this.sentries.delete(id);
     }
 
@@ -88,37 +102,37 @@ export class RoleFx {
 
   private build(s: Sentry, now: number): SentryView {
     const team = TEAM_COLORS[s.team] ?? TEAM_COLORS[0];
+    const plate = this.teamPlates[s.team] ?? this.teamPlates[0];
     const root = new THREE.Group();
     root.position.set(s.pos.x, s.pos.y, s.pos.z);
     // Tripod legs and a post.
     for (let i = 0; i < 3; i++) {
       const a = (i / 3) * Math.PI * 2;
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.75, 0.08), this.dark);
+      const leg = new THREE.Mesh(this.legGeo, this.dark);
       leg.position.set(Math.sin(a) * 0.32, 0.3, Math.cos(a) * 0.32);
       leg.rotation.set(Math.cos(a) * 0.5, 0, -Math.sin(a) * 0.5);
       root.add(leg);
     }
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, SENTRY_HEAD - 0.2, 10), this.dark);
+    const post = new THREE.Mesh(this.postGeo, this.dark);
     post.position.y = (SENTRY_HEAD - 0.2) / 2;
     root.add(post);
     // The head: an armoured box with hazard cheeks, twin barrels and a team light.
     const head = new THREE.Group();
     head.position.y = SENTRY_HEAD;
     head.rotation.order = 'YXZ';
-    const plate = new THREE.MeshStandardMaterial({ color: team.plate, metalness: 0.45, roughness: 0.5 });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.3, 0.5), plate);
+    const body = new THREE.Mesh(this.bodyGeo, plate);
     head.add(body);
     for (const x of [-0.25, 0.25]) {
-      const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.22, 0.38), this.hazard);
+      const cheek = new THREE.Mesh(this.cheekGeo, this.hazard);
       cheek.position.x = x;
       head.add(cheek);
-      const b = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.55, 8), this.barrel);
+      const b = new THREE.Mesh(this.barrelGeo, this.barrel);
       b.rotation.x = Math.PI / 2;
       b.position.set(x * 0.35, -0.02, -0.45);
       head.add(b);
     }
     const light = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: team.light, emissiveIntensity: 2 });
-    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.06, 0.02), light);
+    const eye = new THREE.Mesh(this.eyeGeo, light);
     eye.position.set(0, 0.06, -0.26);
     head.add(eye);
     root.add(head);

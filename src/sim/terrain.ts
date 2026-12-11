@@ -78,33 +78,50 @@ export function terrainMax(t: Terrain): number {
  * First hit of a ray (unit dir) on the ground within maxT. Marches in half-cell
  * steps, then bisects the step that crossed under the surface.
  */
-export function rayTerrain(t: Terrain, o: V3, d: V3, maxT: number): RayHit | null {
-  const top = terrainMax(t);
+export function rayTerrain(t: Terrain, o: V3, d: V3, maxT: number, top = terrainMax(t)): RayHit | null {
   // Entirely above the highest ground: no hit.
   if (o.y > top && o.y + d.y * maxT > top) return null;
   const step = t.cell * 0.5;
   let prevT = 0;
   if (o.y < heightAt(t, o.x, o.z) - 1e-4) return { t: 0, normal: normalAt(t, o.x, o.z) };
+  const ox = o.x;
+  const oy = o.y;
+  const oz = o.z;
+  const dx = d.x;
+  const dy = d.y;
+  const dz = d.z;
   for (let s = step; ; s += step) {
-    const tt = Math.min(s, maxT);
-    const y = o.y + d.y * tt;
+    const tt = s < maxT ? s : maxT;
+    const y = oy + dy * tt;
     if (y <= top) {
-      const x = o.x + d.x * tt;
-      const z = o.z + d.z * tt;
+      const x = ox + dx * tt;
+      const z = oz + dz * tt;
       if (y < heightAt(t, x, z)) {
         let lo = prevT;
         let hi = tt;
         for (let k = 0; k < 10; k++) {
-          const mid = (lo + hi) / 2;
-          const p = { x: o.x + d.x * mid, y: o.y + d.y * mid, z: o.z + d.z * mid };
-          if (p.y < heightAt(t, p.x, p.z)) hi = mid;
+          const mid = (lo + hi) * 0.5;
+          if (oy + dy * mid < heightAt(t, ox + dx * mid, oz + dz * mid)) hi = mid;
           else lo = mid;
         }
-        return { t: lo, normal: normalAt(t, o.x + d.x * lo, o.z + d.z * lo) };
+        return { t: lo, normal: normalAt(t, ox + dx * lo, oz + dz * lo) };
       }
     }
     prevT = tt;
     if (tt >= maxT) return null;
+  }
+}
+
+/** Fast boolean version of rayTerrain for line-of-sight checks (no bisection or normal). */
+export function terrainBlocks(t: Terrain, ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, maxT: number, top = terrainMax(t)): boolean {
+  if (oy > top && oy + dy * maxT > top) return false;
+  if (oy < heightAt(t, ox, oz) - 1e-4) return true;
+  const step = t.cell * 0.5;
+  for (let s = step; ; s += step) {
+    const tt = s < maxT ? s : maxT;
+    const y = oy + dy * tt;
+    if (y <= top && y < heightAt(t, ox + dx * tt, oz + dz * tt)) return true;
+    if (tt >= maxT) return false;
   }
 }
 

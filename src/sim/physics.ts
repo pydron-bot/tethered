@@ -3,8 +3,8 @@
 // exactly the same rules, so bots never plan a route they can't move along).
 
 import type { GameMap, MapBox } from './map.ts';
-import { boxesOverlap, clamp, rayBox, type Box, type V3, type RayHit } from './math.ts';
-import { heightAt, rayTerrain, TERRAIN, type Terrain } from './terrain.ts';
+import { clamp, rayBox, rayBoxT, type Box, type V3, type RayHit } from './math.ts';
+import { heightAt, rayTerrain, terrainBlocks, terrainMax, TERRAIN, type Terrain } from './terrain.ts';
 
 export const RADIUS = 0.4;
 export const HEIGHT = 1.8;
@@ -83,93 +83,473 @@ export class Collider {
   gates: Gate[] = [];
   /** Team of the frame being moved right now (gates let their own team through); -1: every closed gate blocks. */
   mover = -1;
-  // Broadphase: boxes bucketed by 4 m ground cells.
-  private cells = new Map<number, number[]>();
+  // Broadphase: dense flat 2D grid of 4 m ground cells.
+  private grid: (Int32Array | null)[] = [];
+  private gx0 = 0;
+  private gz0 = 0;
+  private gx1 = -1;
+  private gz1 = -1;
+  private gnx = 0;
+  private gnz = 0;
   private stamp: Uint32Array;
   private stampN = 0;
 
   /** Heightfield ground (terrain.ts), if the map has one. Boxes sit on it. */
   readonly terrain: Terrain | null;
+  private readonly terrainTop: number;
 
   constructor(map: GameMap) {
     this.boxes = map.boxes;
     this.terrain = map.terrain ?? null;
+    this.terrainTop = this.terrain ? terrainMax(this.terrain) : -Infinity;
     this.stamp = new Uint32Array(this.boxes.length);
-    this.boxes.forEach((b, i) => {
-      for (let ix = Math.floor(b.min.x / CELL); ix <= Math.floor(b.max.x / CELL); ix++) {
-        for (let iz = Math.floor(b.min.z / CELL); iz <= Math.floor(b.max.z / CELL); iz++) {
-          const k = key(ix, iz);
-          let list = this.cells.get(k);
-          if (!list) this.cells.set(k, (list = []));
+    if (!this.boxes.length) return;
+    let gx0 = Infinity;
+    let gz0 = Infinity;
+    let gx1 = -Infinity;
+    let gz1 = -Infinity;
+    for (let i = 0; i < this.boxes.length; i++) {
+      const b = this.boxes[i];
+      const x0 = Math.floor(b.min.x / CELL);
+      const x1 = Math.floor(b.max.x / CELL);
+      const z0 = Math.floor(b.min.z / CELL);
+      const z1 = Math.floor(b.max.z / CELL);
+      if (x0 < gx0) gx0 = x0;
+      if (x1 > gx1) gx1 = x1;
+      if (z0 < gz0) gz0 = z0;
+      if (z1 > gz1) gz1 = z1;
+    }
+    this.gx0 = gx0;
+    this.gz0 = gz0;
+    this.gx1 = gx1;
+    this.gz1 = gz1;
+    this.gnx = gx1 - gx0 + 1;
+    this.gnz = gz1 - gz0 + 1;
+    const tmp: (number[] | null)[] = new Array(this.gnx * this.gnz).fill(null);
+    for (let i = 0; i < this.boxes.length; i++) {
+      const b = this.boxes[i];
+      const x0 = Math.floor(b.min.x / CELL) - gx0;
+      const x1 = Math.floor(b.max.x / CELL) - gx0;
+      const z0 = Math.floor(b.min.z / CELL) - gz0;
+      const z1 = Math.floor(b.max.z / CELL) - gz0;
+      for (let iz = z0; iz <= z1; iz++) {
+        const row = iz * this.gnx;
+        for (let ix = x0; ix <= x1; ix++) {
+          let list = tmp[row + ix];
+          if (!list) tmp[row + ix] = list = [];
           list.push(i);
         }
       }
-    });
+    }
+    this.grid = tmp.map((list) => (list ? Int32Array.from(list) : null));
+  }
+
+  private nextStamp(): number {
+    let s = ++this.stampN;
+    if (s === 0) {
+      this.stamp.fill(0);
+      s = this.stampN = 1;
+    }
+    return s;
   }
 
   /** Boxes whose ground cells touch b (a superset of the overlapping ones). */
   near(b: Box): MapBox[] {
     const out: MapBox[] = [];
-    const s = ++this.stampN;
-    for (let ix = Math.floor(b.min.x / CELL); ix <= Math.floor(b.max.x / CELL); ix++) {
-      for (let iz = Math.floor(b.min.z / CELL); iz <= Math.floor(b.max.z / CELL); iz++) {
-        const list = this.cells.get(key(ix, iz));
+    if (!this.gnx) return out;
+    const x0 = Math.max(this.gx0, Math.floor(b.min.x / CELL));
+    const x1 = Math.min(this.gx1, Math.floor(b.max.x / CELL));
+    const z0 = Math.max(this.gz0, Math.floor(b.min.z / CELL));
+    const z1 = Math.min(this.gz1, Math.floor(b.max.z / CELL));
+    if (x0 > x1 || z0 > z1) return out;
+    const s = this.nextStamp();
+    const { grid, stamp, boxes, gx0, gz0, gnx } = this;
+    for (let iz = z0; iz <= z1; iz++) {
+      const row = (iz - gz0) * gnx;
+      for (let ix = x0; ix <= x1; ix++) {
+        const list = grid[row + (ix - gx0)];
         if (!list) continue;
-        for (const i of list) {
-          if (this.stamp[i] === s) continue;
-          this.stamp[i] = s;
-          out.push(this.boxes[i]);
+        for (let k = 0; k < list.length; k++) {
+          const i = list[k];
+          if (stamp[i] === s) continue;
+          stamp[i] = s;
+          out.push(boxes[i]);
         }
       }
     }
     return out;
   }
 
-  overlaps(b: Box): MapBox | null {
-    for (const m of this.near(b)) if (boxesOverlap(b, m)) return m;
-    for (const g of this.gates) if (g.closed && g.pass !== this.mover && boxesOverlap(b, g)) return g;
+  private overlapsAABB(minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number): MapBox | null {
+    if (this.gnx) {
+      const x0 = Math.max(this.gx0, Math.floor(minX / CELL));
+      const x1 = Math.min(this.gx1, Math.floor(maxX / CELL));
+      const z0 = Math.max(this.gz0, Math.floor(minZ / CELL));
+      const z1 = Math.min(this.gz1, Math.floor(maxZ / CELL));
+      if (x0 <= x1 && z0 <= z1) {
+        const s = this.nextStamp();
+        const { grid, stamp, boxes, gx0, gz0, gnx } = this;
+        for (let iz = z0; iz <= z1; iz++) {
+          const row = (iz - gz0) * gnx;
+          for (let ix = x0; ix <= x1; ix++) {
+            const list = grid[row + (ix - gx0)];
+            if (!list) continue;
+            for (let k = 0; k < list.length; k++) {
+              const i = list[k];
+              if (stamp[i] === s) continue;
+              stamp[i] = s;
+              const m = boxes[i];
+              if (minX < m.max.x && maxX > m.min.x && minY < m.max.y && maxY > m.min.y && minZ < m.max.z && maxZ > m.min.z) return m;
+            }
+          }
+        }
+      }
+    }
+    const gates = this.gates;
+    const mover = this.mover;
+    for (let i = 0; i < gates.length; i++) {
+      const g = gates[i];
+      if (g.closed && g.pass !== mover && minX < g.max.x && maxX > g.min.x && minY < g.max.y && maxY > g.min.y && minZ < g.max.z && maxZ > g.min.z) return g;
+    }
     return null;
+  }
+
+  overlaps(b: Box): MapBox | null {
+    return this.overlapsAABB(b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z);
   }
 
   /** Nearest box (or closed gate) hit along a ray (unit dir) within maxT. */
   ray(o: V3, d: V3, maxT: number): RayHit | null {
-    let best: RayHit | null = null;
-    for (const m of this.boxes) {
-      const h = rayBox(o, d, m, best ? best.t : maxT);
-      if (h && (!best || h.t < best.t)) best = h;
-    }
-    for (const g of this.gates) {
+    const ox = o.x;
+    const oy = o.y;
+    const oz = o.z;
+    const dx = d.x;
+    const dy = d.y;
+    const dz = d.z;
+    const invX = Math.abs(dx) < 1e-12 ? 0 : 1 / dx;
+    const invY = Math.abs(dy) < 1e-12 ? 0 : 1 / dy;
+    const invZ = Math.abs(dz) < 1e-12 ? 0 : 1 / dz;
+    let bestT = maxT;
+    let bestBox: Box | null = null;
+
+    // Closed gates first (few): tightens bestT early.
+    const gates = this.gates;
+    for (let i = 0; i < gates.length; i++) {
+      const g = gates[i];
       if (!g.closed) continue;
-      const h = rayBox(o, d, g, best ? best.t : maxT);
-      if (h && (!best || h.t < best.t)) best = h;
+      const t = rayBoxT(ox, oy, oz, invX, invY, invZ, g.min.x, g.min.y, g.min.z, g.max.x, g.max.y, g.max.z, bestT);
+      if (t >= 0 && (bestBox === null || t < bestT)) {
+        bestT = t;
+        bestBox = g;
+      }
     }
+
+    // 2D Amanatides-Woo DDA across the ground cell grid.
+    if (this.gnx) {
+      const wMinX = this.gx0 * CELL;
+      const wMaxX = (this.gx1 + 1) * CELL;
+      const wMinZ = this.gz0 * CELL;
+      const wMaxZ = (this.gz1 + 1) * CELL;
+      let tEnter = 0;
+      let tExit = bestT;
+      let inside = true;
+      if (invX === 0) {
+        if (ox < wMinX || ox > wMaxX) inside = false;
+      } else {
+        let t1 = (wMinX - ox) * invX;
+        let t2 = (wMaxX - ox) * invX;
+        if (t1 > t2) {
+          const tmp = t1;
+          t1 = t2;
+          t2 = tmp;
+        }
+        if (t1 > tEnter) tEnter = t1;
+        if (t2 < tExit) tExit = t2;
+        if (tEnter > tExit) inside = false;
+      }
+      if (inside) {
+        if (invZ === 0) {
+          if (oz < wMinZ || oz > wMaxZ) inside = false;
+        } else {
+          let t1 = (wMinZ - oz) * invZ;
+          let t2 = (wMaxZ - oz) * invZ;
+          if (t1 > t2) {
+            const tmp = t1;
+            t1 = t2;
+            t2 = tmp;
+          }
+          if (t1 > tEnter) tEnter = t1;
+          if (t2 < tExit) tExit = t2;
+          if (tEnter > tExit) inside = false;
+        }
+      }
+      if (inside) {
+        const { grid, stamp, boxes, gx0, gz0, gx1, gz1, gnx } = this;
+        const s = this.nextStamp();
+        let ix = Math.floor((ox + dx * tEnter) / CELL);
+        let iz = Math.floor((oz + dz * tEnter) / CELL);
+        if (ix < gx0) ix = gx0;
+        else if (ix > gx1) ix = gx1;
+        if (iz < gz0) iz = gz0;
+        else if (iz > gz1) iz = gz1;
+
+        if (invX === 0 && invZ === 0) {
+          const list = grid[(iz - gz0) * gnx + (ix - gx0)];
+          if (list) {
+            for (let k = 0; k < list.length; k++) {
+              const i = list[k];
+              if (stamp[i] === s) continue;
+              stamp[i] = s;
+              const m = boxes[i];
+              const t = rayBoxT(ox, oy, oz, invX, invY, invZ, m.min.x, m.min.y, m.min.z, m.max.x, m.max.y, m.max.z, bestT);
+              if (t >= 0 && (bestBox === null || t < bestT)) {
+                bestT = t;
+                bestBox = m;
+              }
+            }
+          }
+        } else {
+          const stepX = dx > 0 ? 1 : -1;
+          const stepZ = dz > 0 ? 1 : -1;
+          let tMaxX = invX === 0 ? Infinity : ((dx > 0 ? (ix + 1) * CELL : ix * CELL) - ox) * invX;
+          let tMaxZ = invZ === 0 ? Infinity : ((dz > 0 ? (iz + 1) * CELL : iz * CELL) - oz) * invZ;
+          const tDeltaX = invX === 0 ? Infinity : Math.abs(CELL * invX);
+          const tDeltaZ = invZ === 0 ? Infinity : Math.abs(CELL * invZ);
+          for (;;) {
+            const list = grid[(iz - gz0) * gnx + (ix - gx0)];
+            if (list) {
+              for (let k = 0; k < list.length; k++) {
+                const i = list[k];
+                if (stamp[i] === s) continue;
+                stamp[i] = s;
+                const m = boxes[i];
+                const t = rayBoxT(ox, oy, oz, invX, invY, invZ, m.min.x, m.min.y, m.min.z, m.max.x, m.max.y, m.max.z, bestT);
+                if (t >= 0 && (bestBox === null || t < bestT)) {
+                  bestT = t;
+                  bestBox = m;
+                }
+              }
+            }
+            const tNext = tMaxX < tMaxZ ? tMaxX : tMaxZ;
+            if (tNext > bestT || tNext > tExit) break;
+            if (tMaxX < tMaxZ) {
+              ix += stepX;
+              tMaxX += tDeltaX;
+              if (ix < gx0 || ix > gx1) break;
+            } else {
+              iz += stepZ;
+              tMaxZ += tDeltaZ;
+              if (iz < gz0 || iz > gz1) break;
+            }
+          }
+        }
+      }
+    }
+
+    let best: RayHit | null = bestBox ? rayBox(o, d, bestBox, maxT) : null;
     if (this.terrain) {
-      const h = rayTerrain(this.terrain, o, d, best ? best.t : maxT);
+      const h = rayTerrain(this.terrain, o, d, best ? best.t : maxT, this.terrainTop);
       if (h && (!best || h.t < best.t)) best = h;
     }
     return best;
   }
 
-  /** True if nothing blocks the segment a→b. */
+  /** True if nothing blocks the segment a→b (early-exits on the first hit). */
   clear(a: V3, b: V3): boolean {
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const dz = b.z - a.z;
-    const l = Math.hypot(dx, dy, dz);
+    const ox = a.x;
+    const oy = a.y;
+    const oz = a.z;
+    const vx = b.x - ox;
+    const vy = b.y - oy;
+    const vz = b.z - oz;
+    const l = Math.hypot(vx, vy, vz);
     if (l < 1e-6) return true;
-    return this.ray(a, { x: dx / l, y: dy / l, z: dz / l }, l) === null;
+    const dx = vx / l;
+    const dy = vy / l;
+    const dz = vz / l;
+    const invX = Math.abs(dx) < 1e-12 ? 0 : 1 / dx;
+    const invY = Math.abs(dy) < 1e-12 ? 0 : 1 / dy;
+    const invZ = Math.abs(dz) < 1e-12 ? 0 : 1 / dz;
+
+    const gates = this.gates;
+    for (let i = 0; i < gates.length; i++) {
+      const g = gates[i];
+      if (!g.closed) continue;
+      if (rayBoxT(ox, oy, oz, invX, invY, invZ, g.min.x, g.min.y, g.min.z, g.max.x, g.max.y, g.max.z, l) >= 0) return false;
+    }
+
+    if (this.gnx) {
+      const wMinX = this.gx0 * CELL;
+      const wMaxX = (this.gx1 + 1) * CELL;
+      const wMinZ = this.gz0 * CELL;
+      const wMaxZ = (this.gz1 + 1) * CELL;
+      let tEnter = 0;
+      let tExit = l;
+      let inside = true;
+      if (invX === 0) {
+        if (ox < wMinX || ox > wMaxX) inside = false;
+      } else {
+        let t1 = (wMinX - ox) * invX;
+        let t2 = (wMaxX - ox) * invX;
+        if (t1 > t2) {
+          const tmp = t1;
+          t1 = t2;
+          t2 = tmp;
+        }
+        if (t1 > tEnter) tEnter = t1;
+        if (t2 < tExit) tExit = t2;
+        if (tEnter > tExit) inside = false;
+      }
+      if (inside) {
+        if (invZ === 0) {
+          if (oz < wMinZ || oz > wMaxZ) inside = false;
+        } else {
+          let t1 = (wMinZ - oz) * invZ;
+          let t2 = (wMaxZ - oz) * invZ;
+          if (t1 > t2) {
+            const tmp = t1;
+            t1 = t2;
+            t2 = tmp;
+          }
+          if (t1 > tEnter) tEnter = t1;
+          if (t2 < tExit) tExit = t2;
+          if (tEnter > tExit) inside = false;
+        }
+      }
+      if (inside) {
+        const { grid, stamp, boxes, gx0, gz0, gx1, gz1, gnx } = this;
+        const s = this.nextStamp();
+        let ix = Math.floor((ox + dx * tEnter) / CELL);
+        let iz = Math.floor((oz + dz * tEnter) / CELL);
+        if (ix < gx0) ix = gx0;
+        else if (ix > gx1) ix = gx1;
+        if (iz < gz0) iz = gz0;
+        else if (iz > gz1) iz = gz1;
+
+        if (invX === 0 && invZ === 0) {
+          const list = grid[(iz - gz0) * gnx + (ix - gx0)];
+          if (list) {
+            for (let k = 0; k < list.length; k++) {
+              const i = list[k];
+              if (stamp[i] === s) continue;
+              stamp[i] = s;
+              const m = boxes[i];
+              if (rayBoxT(ox, oy, oz, invX, invY, invZ, m.min.x, m.min.y, m.min.z, m.max.x, m.max.y, m.max.z, l) >= 0) return false;
+            }
+          }
+        } else {
+          const stepX = dx > 0 ? 1 : -1;
+          const stepZ = dz > 0 ? 1 : -1;
+          let tMaxX = invX === 0 ? Infinity : ((dx > 0 ? (ix + 1) * CELL : ix * CELL) - ox) * invX;
+          let tMaxZ = invZ === 0 ? Infinity : ((dz > 0 ? (iz + 1) * CELL : iz * CELL) - oz) * invZ;
+          const tDeltaX = invX === 0 ? Infinity : Math.abs(CELL * invX);
+          const tDeltaZ = invZ === 0 ? Infinity : Math.abs(CELL * invZ);
+          for (;;) {
+            const list = grid[(iz - gz0) * gnx + (ix - gx0)];
+            if (list) {
+              for (let k = 0; k < list.length; k++) {
+                const i = list[k];
+                if (stamp[i] === s) continue;
+                stamp[i] = s;
+                const m = boxes[i];
+                if (rayBoxT(ox, oy, oz, invX, invY, invZ, m.min.x, m.min.y, m.min.z, m.max.x, m.max.y, m.max.z, l) >= 0) return false;
+              }
+            }
+            const tNext = tMaxX < tMaxZ ? tMaxX : tMaxZ;
+            if (tNext > tExit) break;
+            if (tMaxX < tMaxZ) {
+              ix += stepX;
+              tMaxX += tDeltaX;
+              if (ix < gx0 || ix > gx1) break;
+            } else {
+              iz += stepZ;
+              tMaxZ += tDeltaZ;
+              if (iz < gz0 || iz > gz1) break;
+            }
+          }
+        }
+      }
+    }
+
+    if (this.terrain && terrainBlocks(this.terrain, ox, oy, oz, dx, dy, dz, l, this.terrainTop)) return false;
+    return true;
+  }
+
+  private groundBelowXYZ(px: number, py: number, pz: number, down: number): number | null {
+    const minX = px - RADIUS;
+    const maxX = px + RADIUS;
+    const minY = py - down;
+    const maxY = py + 0.01;
+    const minZ = pz - RADIUS;
+    const maxZ = pz + RADIUS;
+    let top: number | null = null;
+    if (this.gnx) {
+      const x0 = Math.max(this.gx0, Math.floor(minX / CELL));
+      const x1 = Math.min(this.gx1, Math.floor(maxX / CELL));
+      const z0 = Math.max(this.gz0, Math.floor(minZ / CELL));
+      const z1 = Math.min(this.gz1, Math.floor(maxZ / CELL));
+      if (x0 <= x1 && z0 <= z1) {
+        const s = this.nextStamp();
+        const { grid, stamp, boxes, gx0, gz0, gnx } = this;
+        for (let iz = z0; iz <= z1; iz++) {
+          const row = (iz - gz0) * gnx;
+          for (let ix = x0; ix <= x1; ix++) {
+            const list = grid[row + (ix - gx0)];
+            if (!list) continue;
+            for (let k = 0; k < list.length; k++) {
+              const i = list[k];
+              if (stamp[i] === s) continue;
+              stamp[i] = s;
+              const m = boxes[i];
+              if (minX < m.max.x && maxX > m.min.x && minY < m.max.y && maxY > m.min.y && minZ < m.max.z && maxZ > m.min.z && m.max.y <= maxY && (top === null || m.max.y > top)) {
+                top = m.max.y;
+              }
+            }
+          }
+        }
+      }
+    }
+    if (this.terrain) {
+      const g = heightAt(this.terrain, px, pz);
+      if (g <= maxY && g >= minY - 0.01 && (top === null || g > top)) top = g;
+    }
+    return top;
   }
 
   /** Highest box top under the footprint, between y-down and y (or null). */
   groundBelow(pos: V3, down: number): number | null {
-    const probe = bodyBox({ x: pos.x, y: pos.y - down, z: pos.z }, down + 0.01);
-    let top: number | null = null;
-    for (const m of this.near(probe)) {
-      if (boxesOverlap(probe, m) && m.max.y <= pos.y + 0.01 && (top === null || m.max.y > top)) top = m.max.y;
-    }
-    if (this.terrain) {
-      const g = heightAt(this.terrain, pos.x, pos.z);
-      if (g <= pos.y + 0.01 && g >= pos.y - down - 0.01 && (top === null || g > top)) top = g;
+    return this.groundBelowXYZ(pos.x, pos.y, pos.z, down);
+  }
+
+  private landingTop(px: number, py: number, pz: number, bh: number, r: number, top: number): number {
+    if (!this.gnx) return top;
+    const minX = px - r;
+    const maxX = px + r;
+    const maxY = py + bh;
+    const minZ = pz - r;
+    const maxZ = pz + r;
+    const x0 = Math.max(this.gx0, Math.floor(minX / CELL));
+    const x1 = Math.min(this.gx1, Math.floor(maxX / CELL));
+    const z0 = Math.max(this.gz0, Math.floor(minZ / CELL));
+    const z1 = Math.min(this.gz1, Math.floor(maxZ / CELL));
+    if (x0 > x1 || z0 > z1) return top;
+    const s = this.nextStamp();
+    const { grid, stamp, boxes, gx0, gz0, gnx } = this;
+    for (let iz = z0; iz <= z1; iz++) {
+      const row = (iz - gz0) * gnx;
+      for (let ix = x0; ix <= x1; ix++) {
+        const list = grid[row + (ix - gx0)];
+        if (!list) continue;
+        for (let k = 0; k < list.length; k++) {
+          const i = list[k];
+          if (stamp[i] === s) continue;
+          stamp[i] = s;
+          const m = boxes[i];
+          if (minX < m.max.x && maxX > m.min.x && py < m.max.y && maxY > m.min.y && minZ < m.max.z && maxZ > m.min.z && m.max.y > top) {
+            top = m.max.y;
+          }
+        }
+      }
     }
     return top;
   }
@@ -179,113 +559,124 @@ export class Collider {
    * Returns whether a wall was hit horizontally.
    */
   move(body: Body, dt: number): boolean {
-    const speed = Math.hypot(body.vel.x, body.vel.y, body.vel.z);
+    const pos = body.pos;
+    const vel = body.vel;
+    const bh = body.height;
+    const speed = Math.hypot(vel.x, vel.y, vel.z);
     const n = Math.max(1, Math.ceil((speed * dt) / 0.15));
     const h = dt / n;
     let hitWall = false;
     const r = body.radius ?? RADIUS;
     const wasGround = body.onGround;
+    const terrain = this.terrain;
     body.onGround = false;
     for (let i = 0; i < n; i++) {
-      for (const axis of ['x', 'z'] as const) {
-        const dv = body.vel[axis] * h;
+      // Unrolled horizontal axes: x then z.
+      for (let a = 0; a < 2; a++) {
+        const dv = (a === 0 ? vel.x : vel.z) * h;
         if (dv === 0) continue;
-        body.pos[axis] += dv;
-        if (this.overlaps(bodyBox(body.pos, body.height, r))) {
+        if (a === 0) pos.x += dv;
+        else pos.z += dv;
+        if (this.overlapsAABB(pos.x - r, pos.y, pos.z - r, pos.x + r, pos.y + bh, pos.z + r)) {
           // Try stepping up onto it. In the air this is a ledge catch: clipping the
           // lip of a step or crate with your feet lifts you onto it instead of
           // killing your speed against its edge.
           let stepped = false;
           const grounded = wasGround || body.onGround;
-          const up = { x: body.pos.x, y: body.pos.y + STEP, z: body.pos.z };
-          if (!this.overlaps(bodyBox(up, body.height, r))) {
-            const g = this.groundBelow(up, STEP);
-            if (g !== null && g > body.pos.y) {
-              body.pos.y = g;
+          const upY = pos.y + STEP;
+          if (!this.overlapsAABB(pos.x - r, upY, pos.z - r, pos.x + r, upY + bh, pos.z + r)) {
+            const g = this.groundBelowXYZ(pos.x, upY, pos.z, STEP);
+            if (g !== null && g > pos.y) {
+              pos.y = g;
               stepped = true;
-              if (grounded || body.vel.y <= 0) {
+              if (grounded || vel.y <= 0) {
                 body.onGround = true;
-                if (body.vel.y < 0) body.vel.y = 0;
+                if (vel.y < 0) vel.y = 0;
               }
             }
           }
           if (!stepped) {
-            body.pos[axis] -= dv;
-            body.vel[axis] = 0;
+            if (a === 0) {
+              pos.x -= dv;
+              vel.x = 0;
+            } else {
+              pos.z -= dv;
+              vel.z = 0;
+            }
             hitWall = true;
             continue;
           }
         }
         // Terrain: walk up a slope that isn't too steep; a steeper one stops you like a wall.
-        if (this.terrain) {
-          const g = heightAt(this.terrain, body.pos.x, body.pos.z);
-          if (g > body.pos.y) {
-            const rise = g - body.pos.y;
-            if (rise <= Math.abs(dv) * TERRAIN.maxSlope + 0.03 && !this.overlaps(bodyBox({ x: body.pos.x, y: g, z: body.pos.z }, body.height, r))) {
-              body.pos.y = g;
-              if (wasGround || body.onGround || body.vel.y <= 0) {
+        if (terrain) {
+          const g = heightAt(terrain, pos.x, pos.z);
+          if (g > pos.y) {
+            const rise = g - pos.y;
+            if (rise <= Math.abs(dv) * TERRAIN.maxSlope + 0.03 && !this.overlapsAABB(pos.x - r, g, pos.z - r, pos.x + r, g + bh, pos.z + r)) {
+              pos.y = g;
+              if (wasGround || body.onGround || vel.y <= 0) {
                 body.onGround = true;
-                if (body.vel.y < 0) body.vel.y = 0;
+                if (vel.y < 0) vel.y = 0;
               }
             } else {
-              body.pos[axis] -= dv;
-              body.vel[axis] = 0;
+              if (a === 0) {
+                pos.x -= dv;
+                vel.x = 0;
+              } else {
+                pos.z -= dv;
+                vel.z = 0;
+              }
               hitWall = true;
             }
           }
         }
       }
-      const dy = body.vel.y * h;
-      body.pos.y += dy;
-      const hit = this.overlaps(bodyBox(body.pos, body.height, r));
+      const dy = vel.y * h;
+      pos.y += dy;
+      const hit = this.overlapsAABB(pos.x - r, pos.y, pos.z - r, pos.x + r, pos.y + bh, pos.z + r);
       if (hit) {
         if (dy <= 0) {
           // Land on the highest top we're overlapping.
-          let top = hit.max.y;
-          const bb = bodyBox(body.pos, body.height, r);
-          for (const m of this.near(bb)) if (boxesOverlap(bb, m) && m.max.y > top) top = m.max.y;
-          body.pos.y = top;
-          body.vel.y = 0;
+          pos.y = this.landingTop(pos.x, pos.y, pos.z, bh, r, hit.max.y);
+          vel.y = 0;
           body.onGround = true;
         } else {
-          body.pos.y -= dy;
-          body.vel.y = 0;
+          pos.y -= dy;
+          vel.y = 0;
         }
       }
-      if (this.terrain) {
-        const g = heightAt(this.terrain, body.pos.x, body.pos.z);
-        if (body.pos.y < g) {
-          body.pos.y = g;
-          if (body.vel.y < 0) body.vel.y = 0;
+      if (terrain) {
+        const g = heightAt(terrain, pos.x, pos.z);
+        if (pos.y < g) {
+          pos.y = g;
+          if (vel.y < 0) vel.y = 0;
           body.onGround = true;
         }
       }
     }
     // Stay glued to the ground walking down steps/slight drops.
-    if (!body.onGround && wasGround && body.vel.y <= 0) {
-      const g = this.groundBelow(body.pos, STEP);
+    if (!body.onGround && wasGround && vel.y <= 0) {
+      const g = this.groundBelowXYZ(pos.x, pos.y, pos.z, STEP);
       if (g !== null) {
-        body.pos.y = g;
-        body.vel.y = 0;
+        pos.y = g;
+        vel.y = 0;
         body.onGround = true;
       }
     }
     if (!body.onGround) {
-      const g = this.groundBelow(body.pos, 0.02);
-      if (g !== null && body.vel.y <= 0) body.onGround = true;
+      const g = this.groundBelowXYZ(pos.x, pos.y, pos.z, 0.02);
+      if (g !== null && vel.y <= 0) body.onGround = true;
     }
     return hitWall;
   }
 
   /** Is there a wall within `reach` of the body in direction (dx,dz)? */
   wallNear(pos: V3, height: number, dx: number, dz: number, reach = MOVE.wallDodgeReach): boolean {
-    const p = { x: pos.x + dx * reach, y: pos.y + 0.2, z: pos.z + dz * reach };
-    return this.overlaps(bodyBox(p, height - 0.4)) !== null;
+    const px = pos.x + dx * reach;
+    const py = pos.y + 0.2;
+    const pz = pos.z + dz * reach;
+    return this.overlapsAABB(px - RADIUS, py, pz - RADIUS, px + RADIUS, py + height - 0.4, pz + RADIUS) !== null;
   }
-}
-
-function key(ix: number, iz: number): number {
-  return (ix + 512) * 1024 + (iz + 512);
 }
 
 /**

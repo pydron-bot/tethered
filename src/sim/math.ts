@@ -69,24 +69,82 @@ export interface RayHit {
   normal: V3;
 }
 
+/** Slab test returning entry distance along a unit dir (or -1 on miss). Zero allocations. */
+export function rayBoxT(
+  ox: number,
+  oy: number,
+  oz: number,
+  invX: number,
+  invY: number,
+  invZ: number,
+  minX: number,
+  minY: number,
+  minZ: number,
+  maxX: number,
+  maxY: number,
+  maxZ: number,
+  maxT: number,
+): number {
+  let tmin = 0;
+  let tmax = maxT;
+  if (invX === 0) {
+    if (ox < minX || ox > maxX) return -1;
+  } else {
+    let t1 = (minX - ox) * invX;
+    let t2 = (maxX - ox) * invX;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return -1;
+  }
+  if (invY === 0) {
+    if (oy < minY || oy > maxY) return -1;
+  } else {
+    let t1 = (minY - oy) * invY;
+    let t2 = (maxY - oy) * invY;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return -1;
+  }
+  if (invZ === 0) {
+    if (oz < minZ || oz > maxZ) return -1;
+  } else {
+    let t1 = (minZ - oz) * invZ;
+    let t2 = (maxZ - oz) * invZ;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return -1;
+  }
+  return tmin;
+}
+
 /** Slab test. Returns entry distance along a unit dir (and the face normal), or null. */
 export function rayBox(o: V3, d: V3, b: Box, maxT: number): RayHit | null {
   let tmin = 0;
   let tmax = maxT;
   let nAxis = -1;
   let nSign = 0;
-  const axes: ('x' | 'y' | 'z')[] = ['x', 'y', 'z'];
-  for (let i = 0; i < 3; i++) {
-    const k = axes[i];
-    const dk = d[k];
-    const ok = o[k];
-    if (Math.abs(dk) < 1e-12) {
-      if (ok < b.min[k] || ok > b.max[k]) return null;
-      continue;
-    }
-    const inv = 1 / dk;
-    let t1 = (b.min[k] - ok) * inv;
-    let t2 = (b.max[k] - ok) * inv;
+
+  if (Math.abs(d.x) < 1e-12) {
+    if (o.x < b.min.x || o.x > b.max.x) return null;
+  } else {
+    const inv = 1 / d.x;
+    let t1 = (b.min.x - o.x) * inv;
+    let t2 = (b.max.x - o.x) * inv;
     let sign = -1;
     if (t1 > t2) {
       const tmp = t1;
@@ -96,15 +154,60 @@ export function rayBox(o: V3, d: V3, b: Box, maxT: number): RayHit | null {
     }
     if (t1 > tmin) {
       tmin = t1;
-      nAxis = i;
+      nAxis = 0;
       nSign = sign;
     }
     if (t2 < tmax) tmax = t2;
     if (tmin > tmax) return null;
   }
+
+  if (Math.abs(d.y) < 1e-12) {
+    if (o.y < b.min.y || o.y > b.max.y) return null;
+  } else {
+    const inv = 1 / d.y;
+    let t1 = (b.min.y - o.y) * inv;
+    let t2 = (b.max.y - o.y) * inv;
+    let sign = -1;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+      sign = 1;
+    }
+    if (t1 > tmin) {
+      tmin = t1;
+      nAxis = 1;
+      nSign = sign;
+    }
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return null;
+  }
+
+  if (Math.abs(d.z) < 1e-12) {
+    if (o.z < b.min.z || o.z > b.max.z) return null;
+  } else {
+    const inv = 1 / d.z;
+    let t1 = (b.min.z - o.z) * inv;
+    let t2 = (b.max.z - o.z) * inv;
+    let sign = -1;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+      sign = 1;
+    }
+    if (t1 > tmin) {
+      tmin = t1;
+      nAxis = 2;
+      nSign = sign;
+    }
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return null;
+  }
+
   // Ray starting inside the box: report a hit at 0 with the reversed direction as normal.
   if (nAxis < 0) return { t: 0, normal: scale(d, -1) };
-  const normal = v3();
-  normal[axes[nAxis]] = nSign;
-  return { t: tmin, normal };
+  if (nAxis === 0) return { t: tmin, normal: { x: nSign, y: 0, z: 0 } };
+  if (nAxis === 1) return { t: tmin, normal: { x: 0, y: nSign, z: 0 } };
+  return { t: tmin, normal: { x: 0, y: 0, z: nSign } };
 }

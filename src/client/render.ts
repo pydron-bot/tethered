@@ -57,9 +57,16 @@ interface Debris {
   spin: THREE.Vector3;
   life: number;
   floor: number;
+  sx: number;
+  sy: number;
+  sz: number;
 }
 
 const tmpV = new THREE.Vector3();
+const tmpP1 = new THREE.Vector3();
+const tmpP2 = new THREE.Vector3();
+const tmpUp = new THREE.Vector3(0, 1, 0);
+const tmpZero = new THREE.Vector3();
 
 /** Smoothstep on the sim's linear ADS blend. */
 const easeAds = (t: number): number => t * t * (3 - 2 * t);
@@ -136,10 +143,33 @@ export class Renderer {
   private vmNade: { kind: number; root: THREE.Object3D; light: THREE.MeshStandardMaterial | null } | null = null;
   private particles: Particle[] = [];
   private freeParticles: Particle[] = [];
+  private particleGroup = new THREE.Group();
   private beams: Beam[] = [];
   private debris: Debris[] = [];
   private flashLights: { light: THREE.PointLight; life: number; max: number; peak: number }[] = [];
   private dot = softDot();
+  // Shared geometries & materials for dynamic FX (zero per-shot/per-kill GPU leaks).
+  private unitBox = new THREE.BoxGeometry(1, 1, 1);
+  private pickupRingGeo = new THREE.CylinderGeometry(0.65, 0.7, 0.08, 20);
+  private debrisMats = [
+    new THREE.MeshStandardMaterial({ color: TEAM_COLORS[0].plate, roughness: 0.5, metalness: 0.4 }),
+    new THREE.MeshStandardMaterial({ color: TEAM_COLORS[1].plate, roughness: 0.5, metalness: 0.4 }),
+    new THREE.MeshStandardMaterial({ color: 0x2c2e31, roughness: 0.5, metalness: 0.7 }),
+  ];
+  private rocketGeo = new THREE.CylinderGeometry(0.06, 0.06, 0.45, 8);
+  private rocketMat = new THREE.MeshStandardMaterial({ color: 0x8a8d90, metalness: 0.7, roughness: 0.4 });
+  private rocketGlowMat = new THREE.SpriteMaterial({ map: this.dot, color: 0xffb050, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+  private empGeo = new THREE.SphereGeometry(0.1, 10, 8);
+  private empMat = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: 0x6fb8ff, emissiveIntensity: 2 });
+  private empGlowMat = new THREE.SpriteMaterial({ map: this.dot, color: 0x6fb8ff, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+  private mortarGeo = new THREE.IcosahedronGeometry(0.1, 0);
+  private stickyGeo = new THREE.IcosahedronGeometry(0.12, 0);
+  private mortarMat = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: 0x3aa0ff, emissiveIntensity: 2 });
+  private stickyMat = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: 0x3aa0ff, emissiveIntensity: 1.2 });
+  private mortarGlowMat = new THREE.SpriteMaterial({ map: this.dot, color: 0x3aa0ff, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+  private liveProj = new Set<number>();
+  private liveMines = new Set<number>();
+  private liveClouds = new Set<number>();
   private viewWeapons: ViewWeapon[];
   private vmRoot = new THREE.Group();
   private muzzleFlash: THREE.Sprite;
@@ -228,7 +258,9 @@ export class Renderer {
     this.waves = new Shockwaves(this.scene);
     this.roleFx = new RoleFx(this.scene);
     this.vehicleFx = new VehicleFx(this.scene);
-    for (let i = 0; i < 4; i++) {
+    this.scene.add(this.particleGroup);
+    // Keep 2 pooled blast/muzzle flash lights (every PointLight in the scene adds a forward PBR loop).
+    for (let i = 0; i < 2; i++) {
       const light = new THREE.PointLight(0xffa040, 0, 18, 1.5);
       this.scene.add(light);
       this.flashLights.push({ light, life: 0, max: 1, peak: 0 });
@@ -270,10 +302,10 @@ export class Renderer {
       o.traverse((c) => {
         const m = c as THREE.Mesh;
         if (!m.isMesh || m.userData.art) return;
-        m.geometry.dispose();
+        if (!m.userData.sharedGeo) m.geometry.dispose();
         if (m.userData.sharedMaterial) return;
         for (const mat of Array.isArray(m.material) ? m.material : [m.material]) {
-          (mat as THREE.MeshStandardMaterial).map?.dispose();
+          if (!m.userData.sharedTexture) (mat as THREE.MeshStandardMaterial).map?.dispose();
           mat.dispose();
         }
       });
@@ -654,8 +686,14 @@ export class Renderer {
   setQuality(q: Quality): void {
     if (this.post?.quality === q) return;
     this.post?.dispose();
+    // Low quality disables shadows and caps DPR at 1 for genuinely fast rendering on weak GPUs.
+    const wantPr = q === 'low' ? 1 : Math.min(window.devicePixelRatio, TOUCH ? 1.5 : 2);
+    if (this.gl.getPixelRatio() !== wantPr) {
+      this.gl.setPixelRatio(wantPr);
+      this.gl.setSize(this.size.w, this.size.h, false);
+    }
+    this.gl.shadowMap.enabled = q !== 'low';
     this.post = new Post(this.gl, this.scene, this.camera, this.vmScene, this.vmCam, q);
-    this.post.setSize(this.size.w, this.size.h);
     this.post.motionBlur = this.blur;
     this.post.movers = () => this.movers();
   }
@@ -755,30 +793,9 @@ export class Renderer {
   }
 
   private buildMap(): void {
-    const conc = new THREE.MeshStandardMaterial({ map: concrete(), roughness: 0.92, metalness: 0.05 });
-    const wallMat = new THREE.MeshStandardMaterial({ map: steelPanels('#4a4e54', 3), roughness: 0.7, metalness: 0.55 });
-    const towerMat = new THREE.MeshStandardMaterial({ map: steelPanels('#5a5650', 4), roughness: 0.7, metalness: 0.5 });
-    const teamSteel = [
-      new THREE.MeshStandardMaterial({ map: steelPanels('#2c4670', 5), roughness: 0.65, metalness: 0.5 }),
-      new THREE.MeshStandardMaterial({ map: steelPanels('#9c9a94', 6), roughness: 0.65, metalness: 0.45 }),
-    ];
-    const haz = new THREE.MeshStandardMaterial({ map: hazard(), roughness: 0.7, metalness: 0.2 });
-    const grate = new THREE.MeshStandardMaterial({ map: grating(), roughness: 0.6, metalness: 0.7 });
-    const crates = ['#9c4a24', '#2f6b6b', '#a8861e', '#5b6b2a'].map(
-      (c, i) => new THREE.MeshStandardMaterial({ map: container(c, 9 + i), roughness: 0.75, metalness: 0.35 }),
-    );
-    const pillarMat = new THREE.MeshStandardMaterial({ map: steelPanels('#3a3d42', 8), roughness: 0.6, metalness: 0.7 });
-    const haulerMat = new THREE.MeshStandardMaterial({ map: steelPanels('#7a4e26', 12), roughness: 0.8, metalness: 0.4 });
-    const oreMat = new THREE.MeshStandardMaterial({ map: concrete(), color: 0x5a4c40, roughness: 1, metalness: 0 });
-    const tankMat = new THREE.MeshStandardMaterial({ map: steelPanels('#6c7074', 13), roughness: 0.55, metalness: 0.65 });
-    const rockMat = new THREE.MeshStandardMaterial({ map: concrete(), color: 0x7a6656, roughness: 1, metalness: 0 });
-    let crateI = 0;
-    // Static boxes are merged into one mesh per material (a few draw calls instead of hundreds).
-    const buckets = new Map<string, { mat: THREE.Material; cast: boolean; parts: THREE.BufferGeometry[] }>();
-
     const carts = artReady() && art('prop_ore_cart') !== null;
     // With the map kit loaded, every box is skinned by dressMap (baked surfaces +
-    // edge trims, docs/ASSETS.md) and the box loop below is skipped.
+    // edge trims, docs/ASSETS.md) and the grey-box procedural textures are skipped entirely.
     const kit = mapKit();
     if (kit) {
       const dressed = dressMap(this.world.map, kit, { skip: (b) => (b.kind === 'hauler' && carts) || isTerrainEdge(this.world.map, b), teamOf: (t) => this.endTeam(t) });
@@ -788,93 +805,132 @@ export class Renderer {
         else c.userData.sharedMaterial = true;
       });
       this.addLevel(dressed);
-    }
-    for (const b of kit ? [] : this.world.map.boxes) {
-      if (b.kind === 'hauler' && carts) continue; // drawn as ore carts (buildDressing)
-      if (b.kind === 'slag') continue; // drawn as a glowing pool below
-      if (isTerrainEdge(this.world.map, b)) continue; // the terrain skirt is the visible boundary
-      let mats: THREE.Material | THREE.Material[];
-      const side = (top: THREE.Material, sides: THREE.Material, bottom = sides) => [sides, sides, top, bottom, sides, sides];
-      const team = b.team >= 0 ? teamSteel[b.team] : towerMat;
-      switch (b.kind) {
-        case 'floor':
-          mats = conc;
-          break;
-        case 'wall':
-          mats = wallMat;
-          break;
-        case 'deck':
-          mats = side(grate, team);
-          break;
-        case 'step':
-          mats = side(grate, team);
-          break;
-        case 'tower':
-          mats = side(conc, towerMat);
-          break;
-        case 'catwalk':
-          mats = side(grate, haz, team);
-          break;
-        case 'crate':
-          mats = crates[crateI++ % crates.length];
-          break;
-        case 'pillar':
-          mats = pillarMat;
-          break;
-        case 'cover':
-          mats = side(haz, conc);
-          break;
-        case 'hauler':
-          mats = side(oreMat, haulerMat);
-          break;
-        case 'tank':
-          mats = side(towerMat, tankMat);
-          break;
-        case 'roof':
-          mats = side(towerMat, wallMat);
-          break;
-        case 'door':
-          mats = haz;
-          break;
-        case 'rock':
-          mats = rockMat;
-          break;
-        case 'generator':
-        case 'console':
-        case 'tube':
-        case 'turret':
-        case 'relay':
-          // Drawn as live objective props (buildObjectives); the collision box stays plain underneath.
-          mats = side(haz, pillarMat);
-          break;
-      }
-      const cast = b.kind !== 'floor' && b.kind !== 'wall';
-      const geo = boxGeometry(b).toNonIndexed();
-      for (const g of geo.groups) {
-        const mat = Array.isArray(mats) ? mats[g.materialIndex ?? 0] : mats;
-        const k = `${mat.uuid}:${cast}`;
-        let bucket = buckets.get(k);
-        if (!bucket) buckets.set(k, (bucket = { mat, cast, parts: [] }));
-        bucket.parts.push(sliceGeometry(geo, g.start, g.count));
-      }
-    }
-    for (const bk of buckets.values()) {
-      const mesh = new THREE.Mesh(mergeParts(bk.parts), bk.mat);
-      mesh.castShadow = bk.cast;
-      mesh.receiveShadow = true;
-      this.addLevel(mesh);
-    }
-
-    if (this.world.map.terrain) this.addLevel(terrainMesh(this.world.map.terrain));
-
-    // Decor (no collision): light strips along the walls, team signs, jump pads.
-    const strip = (color: number, x0: number, y: number, z0: number, x1: number, z1: number, t = 0.25) => {
-      const m = new THREE.Mesh(
-        new THREE.BoxGeometry(Math.max(t, Math.abs(x1 - x0)), t, Math.max(t, Math.abs(z1 - z0))),
-        new THREE.MeshStandardMaterial({ color: 0x111111, emissive: color, emissiveIntensity: 2.2 }),
+    } else {
+      const concTex = concrete();
+      const conc = new THREE.MeshStandardMaterial({ map: concTex, roughness: 0.92, metalness: 0.05 });
+      const wallMat = new THREE.MeshStandardMaterial({ map: steelPanels('#4a4e54', 3), roughness: 0.7, metalness: 0.55 });
+      const towerMat = new THREE.MeshStandardMaterial({ map: steelPanels('#5a5650', 4), roughness: 0.7, metalness: 0.5 });
+      const teamSteel = [
+        new THREE.MeshStandardMaterial({ map: steelPanels('#2c4670', 5), roughness: 0.65, metalness: 0.5 }),
+        new THREE.MeshStandardMaterial({ map: steelPanels('#9c9a94', 6), roughness: 0.65, metalness: 0.45 }),
+      ];
+      const haz = new THREE.MeshStandardMaterial({ map: hazard(), roughness: 0.7, metalness: 0.2 });
+      const grate = new THREE.MeshStandardMaterial({ map: grating(), roughness: 0.6, metalness: 0.7 });
+      const crates = ['#9c4a24', '#2f6b6b', '#a8861e', '#5b6b2a'].map(
+        (c, i) => new THREE.MeshStandardMaterial({ map: container(c, 9 + i), roughness: 0.75, metalness: 0.35 }),
       );
-      m.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
-      this.addLevel(m);
+      const pillarMat = new THREE.MeshStandardMaterial({ map: steelPanels('#3a3d42', 8), roughness: 0.6, metalness: 0.7 });
+      const haulerMat = new THREE.MeshStandardMaterial({ map: steelPanels('#7a4e26', 12), roughness: 0.8, metalness: 0.4 });
+      const oreMat = new THREE.MeshStandardMaterial({ map: concTex, color: 0x5a4c40, roughness: 1, metalness: 0 });
+      const tankMat = new THREE.MeshStandardMaterial({ map: steelPanels('#6c7074', 13), roughness: 0.55, metalness: 0.65 });
+      const rockMat = new THREE.MeshStandardMaterial({ map: concTex, color: 0x7a6656, roughness: 1, metalness: 0 });
+      let crateI = 0;
+      // Static boxes are merged into one mesh per material (a few draw calls instead of hundreds).
+      const buckets = new Map<string, { mat: THREE.Material; cast: boolean; parts: THREE.BufferGeometry[] }>();
+
+      for (const b of this.world.map.boxes) {
+        if (b.kind === 'hauler' && carts) continue; // drawn as ore carts (buildDressing)
+        if (b.kind === 'slag') continue; // drawn as a glowing pool below
+        if (isTerrainEdge(this.world.map, b)) continue; // the terrain skirt is the visible boundary
+        let mats: THREE.Material | THREE.Material[];
+        const side = (top: THREE.Material, sides: THREE.Material, bottom = sides) => [sides, sides, top, bottom, sides, sides];
+        const team = b.team >= 0 ? teamSteel[b.team] : towerMat;
+        switch (b.kind) {
+          case 'floor':
+            mats = conc;
+            break;
+          case 'wall':
+            mats = wallMat;
+            break;
+          case 'deck':
+            mats = side(grate, team);
+            break;
+          case 'step':
+            mats = side(grate, team);
+            break;
+          case 'tower':
+            mats = side(conc, towerMat);
+            break;
+          case 'catwalk':
+            mats = side(grate, haz, team);
+            break;
+          case 'crate':
+            mats = crates[crateI++ % crates.length];
+            break;
+          case 'pillar':
+            mats = pillarMat;
+            break;
+          case 'cover':
+            mats = side(haz, conc);
+            break;
+          case 'hauler':
+            mats = side(oreMat, haulerMat);
+            break;
+          case 'tank':
+            mats = side(towerMat, tankMat);
+            break;
+          case 'roof':
+            mats = side(towerMat, wallMat);
+            break;
+          case 'door':
+            mats = haz;
+            break;
+          case 'rock':
+            mats = rockMat;
+            break;
+          case 'generator':
+          case 'console':
+          case 'tube':
+          case 'turret':
+          case 'relay':
+            // Drawn as live objective props (buildObjectives); the collision box stays plain underneath.
+            mats = side(haz, pillarMat);
+            break;
+        }
+        const cast = b.kind !== 'floor' && b.kind !== 'wall';
+        const raw = boxGeometry(b);
+        const geo = raw.toNonIndexed();
+        raw.dispose();
+        for (const g of geo.groups) {
+          const mat = Array.isArray(mats) ? mats[g.materialIndex ?? 0] : mats;
+          const k = `${mat.uuid}:${cast}`;
+          let bucket = buckets.get(k);
+          if (!bucket) buckets.set(k, (bucket = { mat, cast, parts: [] }));
+          bucket.parts.push(sliceGeometry(geo, g.start, g.count));
+        }
+        geo.dispose();
+      }
+      for (const bk of buckets.values()) {
+        const mesh = new THREE.Mesh(mergeParts(bk.parts), bk.mat);
+        for (const p of bk.parts) p.dispose();
+        mesh.castShadow = bk.cast;
+        mesh.receiveShadow = true;
+        mesh.userData.sharedTexture = true;
+        this.addLevel(mesh);
+      }
+      // Dispose any unused grey-box materials created above that didn't enter a bucket.
+      const usedMats = new Set([...buckets.values()].map((b) => b.mat));
+      for (const m of [conc, wallMat, towerMat, ...teamSteel, haz, grate, ...crates, pillarMat, haulerMat, oreMat, tankMat, rockMat]) {
+        if (!usedMats.has(m)) m.dispose();
+      }
+    }
+
+    if (this.world.map.terrain) {
+      const tm = terrainMesh(this.world.map.terrain);
+      tm.userData.sharedTexture = true;
+      this.addLevel(tm);
+    }
+
+    // Decor (no collision): light strips along the walls, merged by colour.
+    const stripBuckets = new Map<number, THREE.BufferGeometry[]>();
+    const strip = (color: number, x0: number, y: number, z0: number, x1: number, z1: number, t = 0.25) => {
+      const raw = new THREE.BoxGeometry(Math.max(t, Math.abs(x1 - x0)), t, Math.max(t, Math.abs(z1 - z0)));
+      raw.translate((x0 + x1) / 2, y, (z0 + z1) / 2);
+      const g = raw.toNonIndexed();
+      raw.dispose();
+      let list = stripBuckets.get(color);
+      if (!list) stripBuckets.set(color, (list = []));
+      list.push(g);
     };
     // Slag pits: a molten pool (bright enough to bloom), a darker crust skin on the
     // pit walls just above it and a warm light, so the drop reads as deadly.
@@ -914,6 +970,11 @@ export class Renderer {
         strip(0xd9a400, b.min.x, b.max.y + 0.05, b.min.z, b.min.x, b.max.z, 0.12);
         strip(0xd9a400, b.max.x, b.max.y + 0.05, b.min.z, b.max.x, b.max.z, 0.12);
       }
+    }
+    for (const [color, parts] of stripBuckets) {
+      const mesh = new THREE.Mesh(mergeParts(parts), new THREE.MeshStandardMaterial({ color: 0x111111, emissive: color, emissiveIntensity: 2.2 }));
+      for (const p of parts) p.dispose();
+      this.addLevel(mesh);
     }
 
     const sign = (end: number) =>
@@ -973,9 +1034,10 @@ export class Renderer {
       item.position.set(pk.def.pos.x, base + 0.7, pk.def.pos.z);
       this.addLevel(item);
       const ring = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.65, 0.7, 0.08, 20),
+        this.pickupRingGeo,
         new THREE.MeshStandardMaterial({ color: 0x1c1d20, emissive: PICKUP_GLOW[pk.def.kind], emissiveIntensity: 1, metalness: 0.6, roughness: 0.4 }),
       );
+      ring.userData.sharedGeo = true;
       ring.position.set(pk.def.pos.x, base + 0.04, pk.def.pos.z);
       ring.receiveShadow = true;
       this.addLevel(ring);
@@ -1004,7 +1066,9 @@ export class Renderer {
     if (!p) {
       if (this.particles.length > 600) return;
       const mat = new THREE.SpriteMaterial({ map: this.dot, transparent: true, depthWrite: false });
-      p = { sprite: new THREE.Sprite(mat), mat, vel: new THREE.Vector3(), life: 0, max: 1, s0: 1, s1: 1, gravity: 0, drag: 0, alpha: 1 };
+      const sprite = new THREE.Sprite(mat);
+      this.particleGroup.add(sprite);
+      p = { sprite, mat, vel: new THREE.Vector3(), life: 0, max: 1, s0: 1, s1: 1, gravity: 0, drag: 0, alpha: 1 };
     }
     p.sprite.position.copy(pos);
     p.vel.copy(vel);
@@ -1020,21 +1084,21 @@ export class Renderer {
     p.mat.blending = opts.additive === false ? THREE.NormalBlending : THREE.AdditiveBlending;
     p.mat.opacity = p.alpha;
     p.sprite.scale.setScalar(s0);
-    this.scene.add(p.sprite);
+    p.sprite.visible = true;
     this.particles.push(p);
   }
 
   private burst(pos: THREE.Vector3, n: number, color: number, speed: number, life: number, size: number, gravity = 0, additive = true): void {
     for (let i = 0; i < n; i++) {
-      const v = new THREE.Vector3(Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1).normalize().multiplyScalar(speed * (0.3 + Math.random() * 0.7));
-      this.particle(pos, v, color, life * (0.6 + Math.random() * 0.6), size, size * 0.3, { gravity, drag: 1.5, additive });
+      tmpP1.set(Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1).normalize().multiplyScalar(speed * (0.3 + Math.random() * 0.7));
+      this.particle(pos, tmpP1, color, life * (0.6 + Math.random() * 0.6), size, size * 0.3, { gravity, drag: 1.5, additive });
     }
   }
 
   private smoke(pos: THREE.Vector3, n: number, size: number, life: number, color = 0x3a3836): void {
     for (let i = 0; i < n; i++) {
-      const v = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.8 + 0.2, Math.random() - 0.5).multiplyScalar(2);
-      this.particle(pos, v, color, life * (0.7 + Math.random() * 0.6), size * 0.6, size * 1.8, { drag: 1, alpha: 0.5, additive: false });
+      tmpP1.set(Math.random() - 0.5, Math.random() * 0.8 + 0.2, Math.random() - 0.5).multiplyScalar(2);
+      this.particle(pos, tmpP1, color, life * (0.7 + Math.random() * 0.6), size * 0.6, size * 1.8, { drag: 1, alpha: 0.5, additive: false });
     }
   }
 
@@ -1042,20 +1106,20 @@ export class Renderer {
   private blastMarks(pos: THREE.Vector3, radius: number, color: number, shrapnel: boolean): void {
     const g = this.groundBelow(pos.x, pos.y + 0.2, pos.z);
     if (g !== null && pos.y - g < radius * 0.7) {
-      const at = new THREE.Vector3(pos.x, g, pos.z);
-      this.marks.scorch(at, new THREE.Vector3(0, 1, 0), Math.min(4.5, radius * 0.9));
-      this.waves.emit(at.setY(g + 0.08), radius * 1.1, color);
+      tmpP1.set(pos.x, g, pos.z);
+      this.marks.scorch(tmpP1, tmpUp, Math.min(4.5, radius * 0.9));
+      this.waves.emit(tmpP1.setY(g + 0.08), radius * 1.1, color);
     }
     // A white-hot core that pops and fades before the fireball sprites take over.
-    this.particle(pos, new THREE.Vector3(), 0xffe0b0, 0.1, radius * 0.3, radius * 0.65, { alpha: 0.9 });
-    if (shrapnel) this.sparks.emit(pos, new THREE.Vector3(0, 0.4, 0), 26, 22, 0xffc070, 1.6, 0.55, 0.025);
+    this.particle(pos, tmpZero, 0xffe0b0, 0.1, radius * 0.3, radius * 0.65, { alpha: 0.9 });
+    if (shrapnel) this.sparks.emit(pos, tmpP2.set(0, 0.4, 0), 26, 22, 0xffc070, 1.6, 0.55, 0.025);
   }
 
   private beam(from: THREE.Vector3, to: THREE.Vector3, color: number, width: number, life: number): void {
     let b = this.beams.find((x) => x.life <= 0);
     if (!b) {
       const mat = new THREE.MeshBasicMaterial({ color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mat);
+      const mesh = new THREE.Mesh(this.unitBox, mat);
       this.scene.add(mesh);
       b = { mesh, mat, life: 0, max: 1 };
       this.beams.push(b);
@@ -1079,13 +1143,16 @@ export class Renderer {
   }
 
   private spawnDebris(p: Player): void {
-    const tc = TEAM_COLORS[p.team];
-    const mats = [new THREE.MeshStandardMaterial({ color: tc.plate, roughness: 0.5, metalness: 0.4 }), new THREE.MeshStandardMaterial({ color: 0x2c2e31, roughness: 0.5, metalness: 0.7 })];
+    const teamMat = this.debrisMats[p.team] ?? this.debrisMats[0];
+    const darkMat = this.debrisMats[2];
     for (let i = 0; i < 9; i++) {
       const s = 0.15 + Math.random() * 0.25;
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(s, s * 0.8, s * 1.2), mats[i % 2]);
+      const sx = s;
+      const sy = s * 0.8;
+      const sz = s * 1.2;
+      const mesh = new THREE.Mesh(this.unitBox, i % 2 === 0 ? teamMat : darkMat);
+      mesh.scale.set(sx, sy, sz);
       mesh.position.set(p.pos.x + (Math.random() - 0.5) * 0.6, p.pos.y + 0.4 + Math.random() * 1.3, p.pos.z + (Math.random() - 0.5) * 0.6);
-      mesh.castShadow = true;
       this.scene.add(mesh);
       this.debris.push({
         mesh,
@@ -1093,6 +1160,9 @@ export class Renderer {
         spin: new THREE.Vector3(Math.random() * 10, Math.random() * 10, Math.random() * 10),
         life: 4 + Math.random() * 2,
         floor: p.pos.y,
+        sx,
+        sy,
+        sz,
       });
     }
   }
@@ -1395,9 +1465,9 @@ export class Renderer {
   project(p: { x: number; y: number; z: number }): { x: number; y: number } | null {
     const v = this.projV.set(p.x, p.y, p.z).project(this.camera);
     if (v.z > 1 || v.z < -1) return null;
-    const el = this.gl.domElement;
-    const w = el.clientWidth || innerWidth;
-    const h = el.clientHeight || innerHeight;
+    // Use cached viewport size instead of reading clientWidth/clientHeight (avoids forced layout reflows).
+    const w = this.size.w || innerWidth;
+    const h = this.size.h || innerHeight;
     // Clamp to the edges so an off-screen objective still points the way.
     const x = Math.min(Math.max((v.x * 0.5 + 0.5) * w, 40), w - 40);
     const y = Math.min(Math.max((-v.y * 0.5 + 0.5) * h, 60), h - 60);
@@ -1463,11 +1533,12 @@ export class Renderer {
     // Rail optics' thermal shows cloaked enemies too.
     this.roleFx.update(w, this.frames, me ? me.team : -1, this.time, !!me && me.alive && me.weapon === W.Rail && me.ads > 0.5);
     this.vehicleFx.update(w, alpha, this.time, (x, y, z, vx, vz) =>
-      this.particle(new THREE.Vector3(x, y, z), new THREE.Vector3(vx + (Math.random() - 0.5), 0.6 + Math.random(), vz + (Math.random() - 0.5)), 0x9a8064, 0.9, 0.5, 1.6, { alpha: 0.35, additive: false, drag: 1.5 }),
+      this.particle(tmpP1.set(x, y, z), tmpP2.set(vx + (Math.random() - 0.5), 0.6 + Math.random(), vz + (Math.random() - 0.5)), 0x9a8064, 0.9, 0.5, 1.6, { alpha: 0.35, additive: false, drag: 1.5 }),
     );
 
     // Projectiles.
-    const live = new Set<number>();
+    const live = this.liveProj;
+    live.clear();
     for (const pr of w.projectiles) {
       live.add(pr.id);
       let m = this.projMeshes.get(pr.id);
@@ -1484,15 +1555,15 @@ export class Renderer {
         m.rotation.z += dt * sp * 0.7;
         const light = m.userData.light as THREE.MeshStandardMaterial | null;
         if (light) light.emissiveIntensity = Math.sin(this.time * (8 + 30 * Math.min(1, pr.age / Math.max(0.1, pr.fuse)))) > 0 ? 3 : 0.2;
-        if (pr.kind === 'haze' && Math.random() < 0.3) this.particle(m.position, new THREE.Vector3(0, 0.5, 0), 0x9aa0a8, 0.6, 0.1, 0.5, { alpha: 0.4, additive: false });
+        if (pr.kind === 'haze' && Math.random() < 0.3) this.particle(m.position, tmpP1.set(0, 0.5, 0), 0x9aa0a8, 0.6, 0.1, 0.5, { alpha: 0.4, additive: false });
       } else if (pr.kind === 'mortar' || pr.kind === 'sticky') {
         m.scale.setScalar(1 + Math.sin(this.time * (pr.kind === 'sticky' ? 12 : 30)) * 0.2);
-        if (pr.stuckTo === undefined && Math.random() < 0.6) this.particle(m.position, new THREE.Vector3(), 0x6fb8ff, 0.25, 0.25, 0.05);
+        if (pr.stuckTo === undefined && Math.random() < 0.6) this.particle(m.position, tmpZero, 0x6fb8ff, 0.25, 0.25, 0.05);
       } else if (pr.kind === 'rocket') {
         tmpV.set(pr.vel.x, pr.vel.y, pr.vel.z).normalize().add(m.position);
         m.lookAt(tmpV);
-        if (Math.random() < 0.9) this.particle(m.position, new THREE.Vector3((Math.random() - 0.5) * 0.4, 0.3, (Math.random() - 0.5) * 0.4), 0x8a8680, 0.7, 0.2, 0.7, { alpha: 0.45, additive: false, drag: 1 });
-        this.particle(m.position, new THREE.Vector3(), 0xffa040, 0.05, 0.45, 0.2);
+        if (Math.random() < 0.9) this.particle(m.position, tmpP1.set((Math.random() - 0.5) * 0.4, 0.3, (Math.random() - 0.5) * 0.4), 0x8a8680, 0.7, 0.2, 0.7, { alpha: 0.45, additive: false, drag: 1 });
+        this.particle(m.position, tmpZero, 0xffa040, 0.05, 0.45, 0.2);
       } else {
         m.scale.setScalar(1 + Math.sin(this.time * 30) * 0.2);
       }
@@ -1500,6 +1571,7 @@ export class Renderer {
     for (const [id, m] of this.projMeshes) {
       if (!live.has(id)) {
         this.scene.remove(m);
+        if (m.userData.ownMat) (m.userData.light as THREE.Material | null)?.dispose();
         this.projMeshes.delete(id);
       }
     }
@@ -1782,8 +1854,8 @@ export class Renderer {
     // Arc Mortar charges: an electric-blue ball (stickies a little bigger, with a dark core).
     const g = new THREE.Group();
     const sticky = kind === 'sticky';
-    g.add(new THREE.Mesh(new THREE.IcosahedronGeometry(sticky ? 0.12 : 0.1, 0), new THREE.MeshStandardMaterial({ color: 0x111111, emissive: 0x3aa0ff, emissiveIntensity: sticky ? 1.2 : 2 })));
-    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.dot, color: 0x3aa0ff, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+    g.add(new THREE.Mesh(sticky ? this.stickyGeo : this.mortarGeo, sticky ? this.stickyMat : this.mortarMat));
+    const glow = new THREE.Sprite(this.mortarGlowMat);
     glow.scale.setScalar(sticky ? 0.5 : 0.7);
     g.add(glow);
     return g;
@@ -1791,27 +1863,28 @@ export class Renderer {
 
   /** Planted Tripmines: the GLB (local +Y along the surface normal), blinking light, and the wire's laser. */
   private updateMines(): void {
-    const live = new Set<number>();
+    const live = this.liveMines;
+    live.clear();
     for (const m of this.world.mines) {
       live.add(m.id);
       let v = this.mineMeshes.get(m.id);
       if (!v) {
         const t = buildThrowable(T.Mine);
         t.root.position.set(m.pos.x, m.pos.y, m.pos.z);
-        t.root.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(m.normal.x, m.normal.y, m.normal.z));
+        t.root.quaternion.setFromUnitVectors(tmpUp, tmpP1.set(m.normal.x, m.normal.y, m.normal.z));
         t.root.scale.setScalar(1.3);
         this.scene.add(t.root);
         let laser: THREE.Mesh | null = null;
         if (m.wire) {
-          const from = new THREE.Vector3(m.pos.x, m.pos.y, m.pos.z);
-          const to = new THREE.Vector3(m.end.x, m.end.y, m.end.z);
+          tmpP1.set(m.pos.x, m.pos.y, m.pos.z);
+          tmpP2.set(m.end.x, m.end.y, m.end.z);
           laser = new THREE.Mesh(
-            new THREE.BoxGeometry(1, 1, 1),
+            this.unitBox,
             new THREE.MeshBasicMaterial({ color: TEAM_COLORS[m.team].light, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }),
           );
-          laser.position.copy(from).add(to).multiplyScalar(0.5);
-          laser.lookAt(to);
-          laser.scale.set(0.012, 0.012, Math.max(0.01, from.distanceTo(to)));
+          laser.position.copy(tmpP1).add(tmpP2).multiplyScalar(0.5);
+          laser.lookAt(tmpP2);
+          laser.scale.set(0.012, 0.012, Math.max(0.01, tmpP1.distanceTo(tmpP2)));
           this.scene.add(laser);
         }
         v = { root: t.root, light: t.light, laser };
@@ -1824,7 +1897,10 @@ export class Renderer {
     for (const [id, v] of this.mineMeshes) {
       if (live.has(id)) continue;
       this.scene.remove(v.root);
-      if (v.laser) this.scene.remove(v.laser);
+      if (v.laser) {
+        this.scene.remove(v.laser);
+        (v.laser.material as THREE.Material).dispose();
+      }
       this.mineMeshes.delete(id);
     }
   }
@@ -1832,7 +1908,8 @@ export class Renderer {
   /** Haze clouds: soft grey puffs that swell in, churn, and thin out at the end. Thermal optics see through them. */
   private updateClouds(thermal: boolean): void {
     const w = this.world;
-    const live = new Set<number>();
+    const live = this.liveClouds;
+    live.clear();
     for (const c of w.clouds) {
       live.add(c.id);
       let v = this.cloudMeshes.get(c.id);
@@ -1900,10 +1977,10 @@ export class Renderer {
 
   private rocketMesh(): THREE.Object3D {
     const g = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.45, 8), new THREE.MeshStandardMaterial({ color: 0x8a8d90, metalness: 0.7, roughness: 0.4 }));
+    const body = new THREE.Mesh(this.rocketGeo, this.rocketMat);
     body.rotation.x = Math.PI / 2;
     g.add(body);
-    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.dot, color: 0xffb050, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+    const glow = new THREE.Sprite(this.rocketGlowMat);
     glow.scale.setScalar(0.6);
     glow.position.z = 0.3;
     g.add(glow);
@@ -1912,8 +1989,8 @@ export class Renderer {
 
   private empMesh(): THREE.Object3D {
     const g = new THREE.Group();
-    g.add(new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), new THREE.MeshStandardMaterial({ color: 0x111111, emissive: 0x6fb8ff, emissiveIntensity: 2 })));
-    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.dot, color: 0x6fb8ff, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+    g.add(new THREE.Mesh(this.empGeo, this.empMat));
+    const glow = new THREE.Sprite(this.empGlowMat);
     glow.scale.setScalar(0.7);
     g.add(glow);
     return g;
@@ -1927,7 +2004,7 @@ export class Renderer {
       const p = this.particles[i];
       p.life -= dt;
       if (p.life <= 0) {
-        this.scene.remove(p.sprite);
+        p.sprite.visible = false;
         this.particles[i] = this.particles[this.particles.length - 1];
         this.particles.pop();
         this.freeParticles.push(p);
@@ -1965,7 +2042,10 @@ export class Renderer {
       d.mesh.rotation.x += d.spin.x * dt;
       d.mesh.rotation.y += d.spin.y * dt;
       d.mesh.rotation.z += d.spin.z * dt;
-      if (d.life < 1) d.mesh.scale.setScalar(Math.max(0.01, d.life));
+      if (d.life < 1) {
+        const s = Math.max(0.01, d.life);
+        d.mesh.scale.set(d.sx * s, d.sy * s, d.sz * s);
+      }
       if (d.life <= 0) {
         this.scene.remove(d.mesh);
         this.debris.splice(i, 1);

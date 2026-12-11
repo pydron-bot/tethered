@@ -41,8 +41,6 @@ export const ART_FILES = [
   'prop_sign_company',
   'prop_floodlight',
   'prop_ore_cart',
-  'prop_barrel',
-  'prop_barrel_rusty',
 ] as const;
 export type ArtName = (typeof ART_FILES)[number];
 
@@ -112,19 +110,21 @@ export function mapKit(): Kit | null {
 
 /**
  * A fresh copy of a loaded model (null if it isn't loaded). Geometry and
- * textures are shared; materials are shared too unless `ownMaterials`, which
- * gives this copy its own (needed to tint, flash or pulse one instance).
+ * textures are shared; materials are shared too unless `ownMaterials`:
+ * `true` clones every material, or pass a list of material names to clone only those.
  */
-export function art(name: ArtName, ownMaterials = false): THREE.Object3D | null {
+export function art(name: ArtName, ownMaterials: boolean | readonly string[] = false): THREE.Object3D | null {
   const src = scenes.get(name);
   if (!src) return null;
   const root = src.clone(true);
   if (ownMaterials) {
+    const filter = Array.isArray(ownMaterials) ? new Set(ownMaterials) : null;
     const copies = new Map<THREE.Material, THREE.Material>();
     root.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
       const one = (mat: THREE.Material) => {
+        if (filter && !filter.has(mat.name)) return mat;
         let c = copies.get(mat);
         if (!c) copies.set(mat, (c = mat.clone()));
         return c;
