@@ -205,7 +205,16 @@ float kitMacro() { return kitNoise(vKitWorld / 9.0) * 0.6 + kitNoise(vKitWorld /
 float kitM = kitMacro();
 diffuseColor.rgb *= mix(vec3(0.78, 0.76, 0.74), vec3(1.06, 1.05, 1.03), smoothstep(0.2, 0.8, kitM));`,
       )
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor + (0.5 - kitM) * 0.15, 0.04, 1.0);');
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+// Kaplanyan (SIGGRAPH 2016) screen-space geometric curvature Specular AA — kills grazing shimmer on grating & steel!
+vec3 kitDndu = dFdx(vNormal);
+vec3 kitDndv = dFdy(vNormal);
+float kitVar = 0.22 * (dot(kitDndu, kitDndu) + dot(kitDndv, kitDndv));
+float kitR = clamp(roughnessFactor + (0.5 - kitM) * 0.15, 0.04, 1.0);
+roughnessFactor = sqrt(clamp(kitR * kitR + min(2.0 * kitVar, 0.18), 0.002, 1.0));`,
+      );
   };
   m.customProgramCacheKey = () => 'kit-macro-tex';
 }

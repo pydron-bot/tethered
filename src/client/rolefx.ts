@@ -27,11 +27,21 @@ export class RoleFx {
   private cheekGeo = new THREE.BoxGeometry(0.05, 0.22, 0.38);
   private barrelGeo = new THREE.CylinderGeometry(0.035, 0.04, 0.55, 8);
   private eyeGeo = new THREE.BoxGeometry(0.28, 0.06, 0.02);
-  /** Cloak: a glassy, see-through skin (env reflections give the shimmer). Teammates see a little more of it. */
-  private cloakMat = [
-    new THREE.MeshStandardMaterial({ color: 0x0a0c10, metalness: 1, roughness: 0.08, transparent: true, opacity: 0.32, depthWrite: false, envMapIntensity: 2 }),
-    new THREE.MeshStandardMaterial({ color: 0x0a0c10, metalness: 1, roughness: 0.04, transparent: true, opacity: 0.1, depthWrite: false, envMapIntensity: 2.5 }),
-  ];
+  /** Cloak: predatory Fresnel grazing optical-camo shimmer (Render Lab) — nearly clear head-on, crisp refractive rim at silhouette edges. */
+  private cloakMat = [0.30, 0.09].map((op, idx) => {
+    const m = new THREE.MeshStandardMaterial({ color: 0x0a0e16, metalness: 1, roughness: idx === 0 ? 0.08 : 0.04, transparent: true, opacity: op, depthWrite: false, envMapIntensity: 2.2 });
+    m.onBeforeCompile = (sh) => {
+      sh.fragmentShader = sh.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+float clkNdv = clamp(dot(normalize(vNormal), normalize(vViewPosition)), 0.0, 1.0);
+float clkFres = pow(1.0 - clkNdv, 3.0);
+totalEmissiveRadiance += vec3(0.45, 0.78, 1.0) * clkFres * ${idx === 0 ? '0.85' : '0.45'};`,
+      );
+    };
+    m.customProgramCacheKey = () => `tether-optical-cloak-${idx}`;
+    return m;
+  });
   private cloaked = new WeakMap<FrameModel, number>();
 
   constructor(private scene: THREE.Scene) {}

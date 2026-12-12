@@ -10,8 +10,8 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { EnergyBloomPass } from './energyBloom.ts';
 import { MotionBlurPass, WorldPass } from './motionblur.ts';
 
 export type Quality = 'high' | 'medium' | 'low';
@@ -39,7 +39,7 @@ export const LOOK = {
   blurMax: 0.06,
 };
 
-/** Combined ACES Filmic tone mapping + sRGB transfer + colour grade + vignette in one final pass. */
+/** Combined AgX Filmic tone mapping (Render Lab) + sRGB transfer + colour grade + vignette in one final pass. */
 const ToneGradeShader = {
   name: 'TetherToneGrade',
   uniforms: {
@@ -60,14 +60,37 @@ const ToneGradeShader = {
     uniform float contrast, saturation, vignette, aspect;
     uniform vec3 lift, gain;
     varying vec2 vUv;
+    vec3 agxContrast(vec3 x) {
+      vec3 x2 = x * x;
+      vec3 x4 = x2 * x2;
+      return + 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+    }
+    vec3 agxToneMap(vec3 col) {
+      const mat3 mIn = mat3(
+        0.842479062253094, 0.0423282422610123, 0.0423756549057051,
+        0.0784335999999992, 0.878468636469772, 0.0784336,
+        0.0792237451477643, 0.0791661274605434, 0.879142973793104
+      );
+      const mat3 mOut = mat3(
+        1.19687900512017, -0.0528968517574562, -0.0529716355144438,
+        -0.0980208811401368, 1.15190312990417, -0.0980434501171241,
+        -0.0990297440797205, -0.0989611768448433, 1.15107367264116
+      );
+      vec3 v = max(col * toneMappingExposure, vec3(0.0));
+      v = mIn * v;
+      v = clamp(log2(max(v, vec3(1e-6))), -12.47393, 4.026069);
+      v = (v + 12.47393) * (1.0 / 16.5);
+      v = agxContrast(v);
+      return clamp(mOut * v, 0.0, 1.0);
+    }
     void main() {
       vec4 t = texture2D(tDiffuse, vUv);
-      t.rgb = ACESFilmicToneMapping(t.rgb);
+      t.rgb = agxToneMap(t.rgb);
       t = sRGBTransferOETF(t);
       vec3 c = t.rgb;
-      c = (c - 0.5) * contrast + 0.5;
+      c = (c - 0.5) * (contrast * 1.06) + 0.5;
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-      c = mix(vec3(l), c, saturation);
+      c = mix(vec3(l), c, saturation * 1.08);
       c = c * gain + lift * (1.0 - l);
       vec2 d = (vUv - 0.5) * vec2(aspect, 1.0);
       c *= 1.0 - vignette * smoothstep(0.35, 1.05, length(d));
@@ -120,7 +143,7 @@ export class Post {
   motionBlur = 0;
   /** Roots of the things that move by themselves (frames, bikes, projectiles) for the blur. */
   movers: () => Iterable<THREE.Object3D> = () => [];
-  private bloom!: UnrealBloomPass;
+  private bloom!: EnergyBloomPass;
   private grade!: ShaderPass;
   private pr = 1;
 
@@ -167,12 +190,11 @@ export class Post {
     this.vmPass.clear = false;
     this.vmPass.clearDepth = true;
     composer.addPass(this.vmPass);
-    // Bloom at half drawing-buffer resolution (4× fewer pixels; it's all blur).
-    const bw = Math.max(1, Math.round(size.x * 0.5));
-    const bh = Math.max(1, Math.round(size.y * 0.5));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(bw, bh), LOOK.bloomStrength, LOOK.bloomRadius, LOOK.bloomThreshold);
+    // CoD:AW Energy-conserving bloom pyramid (crisp Karis-weighted HDR glow on visors, rail beams & slag).
+    const bw = Math.max(2, Math.round(size.x));
+    const bh = Math.max(2, Math.round(size.y));
+    this.bloom = new EnergyBloomPass(new THREE.Vector2(bw, bh), LOOK.bloomStrength * 0.85, 1.15, LOOK.bloomThreshold, quality === 'high' ? 6 : 5);
     composer.addPass(this.bloom);
-    this.bloom.setSize(bw, bh);
     this.grade = new ShaderPass(ToneGradeShader);
     this.grade.uniforms.aspect.value = logW / Math.max(1, logH);
     composer.addPass(this.grade);
@@ -197,8 +219,6 @@ export class Post {
       this.composer.setPixelRatio(pr);
     }
     this.composer.setSize(w, h);
-    // EffectComposer.setSize sizes every pass at full (w*pr, h*pr); re-apply half-res to bloom.
-    this.bloom.setSize(Math.max(1, Math.round(w * pr * 0.5)), Math.max(1, Math.round(h * pr * 0.5)));
     this.grade.uniforms.aspect.value = w / Math.max(1, h);
   }
 
@@ -216,8 +236,8 @@ export class Post {
       this.blur.maxLen = LOOK.blurMax;
       this.blur.aimScale = aimScale;
     }
-    this.bloom.strength = LOOK.bloomStrength;
-    this.bloom.radius = LOOK.bloomRadius;
+    this.bloom.strength = LOOK.bloomStrength * 0.85;
+    this.bloom.radius = 0.7 + LOOK.bloomRadius;
     this.bloom.threshold = LOOK.bloomThreshold;
     const u = this.grade.uniforms;
     u.toneMappingExposure.value = this.gl.toneMappingExposure;

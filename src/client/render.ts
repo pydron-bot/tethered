@@ -208,6 +208,9 @@ export class Renderer {
   private rideCamD = 6;
   private skyline: Skyline | null = null;
   private envMap: THREE.Texture;
+  private sunLight: THREE.DirectionalLight | null = null;
+  private sunFollowOpen = false;
+  private readonly sunDirOffset = new THREE.Vector3(-30, 45, -40);
   private size = { w: 1280, h: 720 };
   fov = 75;
   /** Look-speed scale for the current ADS zoom (1 at the hip; main.ts hands it to the input). */
@@ -219,7 +222,7 @@ export class Renderer {
     this.gl.setPixelRatio(Math.min(window.devicePixelRatio, TOUCH ? 1.5 : 2));
     this.gl.shadowMap.enabled = true;
     this.gl.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.gl.toneMapping = THREE.ACESFilmicToneMapping;
+    this.gl.toneMapping = THREE.AgXToneMapping;
     this.gl.toneMappingExposure = 1.05;
     this.gl.autoClear = false;
     this.camera = new THREE.PerspectiveCamera(this.fov, 16 / 9, 0.05, 900);
@@ -748,31 +751,46 @@ export class Renderer {
     const mb = mapBounds(this.world.map);
     const cx = (mb.minX + mb.maxX) / 2;
     const cz = (mb.minZ + mb.maxZ) / 2;
+    const mapSpan = Math.max(mb.maxX - mb.minX, mb.maxZ - mb.minZ);
     sun.position.set(cx - 30, 45, cz - 40);
     sun.target.position.set(cx, 0, cz);
     sun.castShadow = true;
     sun.shadow.mapSize.set(TOUCH ? 1024 : 2048, TOUCH ? 1024 : 2048);
-    // Fit the shadow camera around the whole map, as seen from the sun.
+    // On open valleys (> 110 m like Tailings Basin), use a camera-following texel-snapped shadow frustum (~5 cm/texel)
+    // instead of stretching one map over 380 m (~18 cm/texel). Tight arenas stay fitted around the whole map.
+    this.sunLight = sun;
+    this.sunFollowOpen = mapSpan > 110;
     const c = sun.shadow.camera;
-    c.position.copy(sun.position);
-    c.lookAt(sun.target.position);
-    c.updateMatrixWorld();
-    const lo = new THREE.Vector3(Infinity, Infinity, Infinity);
-    const hi = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
-    for (const x of [mb.minX, mb.maxX])
-      for (const y of [mb.bottom, mb.top])
-        for (const z of [mb.minZ, mb.maxZ]) {
-          tmpV.set(x, y, z).applyMatrix4(c.matrixWorldInverse);
-          lo.min(tmpV);
-          hi.max(tmpV);
-        }
-    c.left = lo.x - 1;
-    c.right = hi.x + 1;
-    c.bottom = lo.y - 1;
-    c.top = hi.y + 1;
-    c.near = Math.max(0.5, -hi.z - 5);
-    c.far = -lo.z + 5;
-    c.updateProjectionMatrix();
+    if (this.sunFollowOpen) {
+      const half = 56;
+      c.left = -half;
+      c.right = half;
+      c.bottom = -half;
+      c.top = half;
+      c.near = 5;
+      c.far = 210;
+      c.updateProjectionMatrix();
+    } else {
+      c.position.copy(sun.position);
+      c.lookAt(sun.target.position);
+      c.updateMatrixWorld();
+      const lo = new THREE.Vector3(Infinity, Infinity, Infinity);
+      const hi = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+      for (const x of [mb.minX, mb.maxX])
+        for (const y of [mb.bottom, mb.top])
+          for (const z of [mb.minZ, mb.maxZ]) {
+            tmpV.set(x, y, z).applyMatrix4(c.matrixWorldInverse);
+            lo.min(tmpV);
+            hi.max(tmpV);
+          }
+      c.left = lo.x - 1;
+      c.right = hi.x + 1;
+      c.bottom = lo.y - 1;
+      c.top = hi.y + 1;
+      c.near = Math.max(0.5, -hi.z - 5);
+      c.far = -lo.z + 5;
+      c.updateProjectionMatrix();
+    }
     sun.shadow.bias = -0.0005;
     sun.shadow.normalBias = 0.03;
     this.addLight(sun, sun.target);
@@ -1730,6 +1748,17 @@ export class Renderer {
     }
     cam.updateMatrixWorld();
 
+    // Camera-following texel-snapped directional shadow frustum on open terrain maps (zero shadow swimming!)
+    if (this.sunFollowOpen && this.sunLight && this.gl.shadowMap.enabled) {
+      const texel = 112 / (TOUCH ? 1024 : 2048);
+      const sx = Math.round(cam.position.x / texel) * texel;
+      const sz = Math.round(cam.position.z / texel) * texel;
+      this.sunLight.target.position.set(sx, 0, sz);
+      this.sunLight.position.set(sx + this.sunDirOffset.x, this.sunDirOffset.y, sz + this.sunDirOffset.z);
+      this.sunLight.target.updateMatrixWorld();
+      this.sunLight.updateMatrixWorld();
+    }
+
     this.skyline?.update(dt, this.time);
     // Rail Rifle optics: through the scope, no gun in the way.
     const gun = !!me && me.alive && me.vehicle < 0 && !(me.weapon === W.Rail && me.ads > 0.6);
@@ -2220,7 +2249,68 @@ function terrainMesh(t: Terrain): THREE.Mesh {
     col[i * 3 + 2] = c.b;
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: ground(), vertexColors: true, roughness: 0.97, metalness: 0 }));
+  const tMat = new THREE.MeshStandardMaterial({ map: ground(), vertexColors: true, roughness: 0.94, metalness: 0.04 });
+  // Render Lab stochastic 3-tap Hex-Tiling + wet-silt basin puddles & Fresnel sky sheen (eliminates 8 m grid tiling!)
+  tMat.onBeforeCompile = (sh) => {
+    sh.uniforms.uBasinLo = { value: lo };
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vTerWorld;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTerWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uBasinLo;
+varying vec3 vTerWorld;
+vec2 _tHexHash(vec2 p) {
+  vec2 q = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+  return fract(sin(q) * 43758.5453);
+}
+vec4 _tSampleHex(sampler2D tex, vec2 uv) {
+  vec2 ddx = dFdx(uv);
+  vec2 ddy = dFdy(uv);
+  const mat2 skew = mat2(1.0, 0.0, -0.57735027, 1.15470054);
+  vec2 s = skew * (uv * 3.4641016);
+  vec2 cell = floor(s);
+  vec2 f = fract(s);
+  vec2 v1, v2, v3;
+  vec3 w;
+  if (f.x > f.y) { v1 = cell; v2 = cell + vec2(1.0, 0.0); v3 = cell + vec2(1.0, 1.0); w = vec3(1.0 - f.x, f.x - f.y, f.y); }
+  else { v1 = cell; v2 = cell + vec2(0.0, 1.0); v3 = cell + vec2(1.0, 1.0); w = vec3(1.0 - f.y, f.y - f.x, f.x); }
+  w = pow(w, vec3(7.0));
+  w /= max(w.x + w.y + w.z, 1e-5);
+  return textureGrad(tex, uv + _tHexHash(v1), ddx, ddy) * w.x
+       + textureGrad(tex, uv + _tHexHash(v2), ddx, ddy) * w.y
+       + textureGrad(tex, uv + _tHexHash(v3), ddx, ddy) * w.z;
+}
+float _tWetSilt() {
+  float h = clamp(1.0 - (vTerWorld.y - uBasinLo) / 2.8, 0.0, 1.0);
+  float p = sin(vTerWorld.x * 0.17 + cos(vTerWorld.z * 0.13) * 1.4) * sin(vTerWorld.z * 0.19 - sin(vTerWorld.x * 0.11));
+  return h * smoothstep(0.05, 0.55, p * 0.5 + 0.5);
+}`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#ifdef USE_MAP
+  vec4 sampledDiffuseColor = _tSampleHex(map, vMapUv);
+  float tWet = _tWetSilt();
+  sampledDiffuseColor.rgb *= mix(1.0, 0.62, tWet);
+  diffuseColor *= sampledDiffuseColor;
+#endif`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+float tWetR = _tWetSilt();
+vec3 tDndu = dFdx(vNormal);
+vec3 tDndv = dFdy(vNormal);
+float tSpecAa = min(0.44 * (dot(tDndu, tDndu) + dot(tDndv, tDndv)), 0.18);
+float tBaseR = mix(roughnessFactor, 0.14, tWetR);
+roughnessFactor = sqrt(clamp(tBaseR * tBaseR + tSpecAa, 0.015, 1.0));`,
+      );
+  };
+  tMat.customProgramCacheKey = () => 'tether-terrain-hex-wet';
+  const m = new THREE.Mesh(g, tMat);
   m.receiveShadow = true;
   m.castShadow = true;
   return m;

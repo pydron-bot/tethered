@@ -166,9 +166,29 @@ export class VehicleFx {
   private alive = new Set<number>();
   private bikeGeos: MergedSet | null = null;
   private apcGeos: ApcGeos | null = null;
-  private dark = new THREE.MeshStandardMaterial({ color: 0x24272c, metalness: 0.6, roughness: 0.45 });
+  private dark = new THREE.MeshStandardMaterial({ color: 0x24272c, metalness: 0.72, roughness: 0.36 });
   private seat = new THREE.MeshStandardMaterial({ color: 0x15161a, metalness: 0.1, roughness: 0.85 });
-  private hazard = new THREE.MeshStandardMaterial({ color: 0xd9a400, metalness: 0.3, roughness: 0.6 });
+  private hazard = (() => {
+    // Optical corner-cube retroreflective hazard striping (Render Lab) — catches bright amber return under arena lights & sightlines!
+    const m = new THREE.MeshStandardMaterial({ color: 0xd9a400, metalness: 0.28, roughness: 0.32 });
+    m.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vHazLocal;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvHazLocal = position;');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vHazLocal;')
+        .replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+float hzNdv = max(dot(normalize(vNormal), normalize(vViewPosition)), 0.0);
+vec3 hzCell = vHazLocal * 36.0;
+float hzPrism = 0.72 + smoothstep(0.15, 0.85, max(abs(fract(hzCell.x + hzCell.z) - 0.5), abs(fract(hzCell.y - hzCell.z) - 0.5)) * 2.0) * 0.5;
+totalEmissiveRadiance += vec3(1.0, 0.74, 0.08) * smoothstep(0.2, 0.75, hzNdv) * pow(hzNdv, 0.6) * hzPrism * 0.65;`,
+        );
+    };
+    m.customProgramCacheKey = () => 'tether-retro-hazard';
+    return m;
+  })();
   private lamp = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: 0xfff1d0, emissiveIntensity: 3 });
 
   constructor(private scene: THREE.Scene) {}
